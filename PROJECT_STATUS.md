@@ -59,6 +59,9 @@
 - Backend suite: **118 passed, 6 skipped**; the skipped tests require PostgreSQL integration configuration.
 - Ruff: `ruff check` and `ruff format --check` passed for the backend.
 - Frontend suite: **5 test files passed, 12 tests passed**.
+- Docker Compose local startup was verified after adding `backend/configuration` to `backend/Dockerfile`; the database, backend, frontend, and Caddy proxy are healthy.
+- Direct health checks passed for `http://127.0.0.1:8000/health`, `http://127.0.0.1:3000/api/health`, and `https://localhost/api/health`.
+- Local `.env` now contains a development-only JWT secret; `.env` remains git-ignored and no real secret is committed.
 - Documentation synchronized: `PROJECT_STATUS.md`, `README.md`, and `TEAM.md`.
 - Files changed in this documentation refresh: `PROJECT_STATUS.md`, `README.md`, `TEAM.md`, `CONTRIBUTING.md`.
 
