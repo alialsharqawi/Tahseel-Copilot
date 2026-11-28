@@ -1,16 +1,25 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.functional_serializers import PlainSerializer
 
 from auth.permissions import Role
 from auth.security import validate_password_strength
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+DecimalString = Annotated[
+    Decimal,
+    PlainSerializer(
+        lambda value: format(value, "f"), return_type=str, when_used="json"
+    ),
+]
 
 
 def _normalize_email(value: str) -> str:
@@ -198,3 +207,77 @@ class CustomerSummaryResponse(BaseModel):
     contact_person: str | None
     status: str
     created_at: datetime
+
+
+class DashboardMetricResponse(BaseModel):
+    availability: Literal["available", "unavailable"]
+    value: DecimalString | None
+    reason: str | None
+
+
+class DashboardDsoResponse(BaseModel):
+    value: DecimalString | None
+    opening_ar_assumed: bool
+    null_reason: Literal["zero_credit_sales"] | None
+
+
+class DashboardKpisResponse(BaseModel):
+    availability: Literal["available"]
+    total_receivables: DecimalString
+    overdue_receivables: DecimalString
+    overdue_ratio: DecimalString | None
+    disputed_outstanding: DecimalString
+    adbt_days: DecimalString | None
+    dso: DashboardDsoResponse
+    high_risk_exposure: DashboardMetricResponse
+
+
+class DashboardForecastWindowResponse(BaseModel):
+    low: DecimalString | None
+    expected: DecimalString | None
+    high: DecimalString | None
+    confidence: str | None
+
+
+class DashboardExpectedCashResponse(BaseModel):
+    availability: Literal["available", "unavailable"]
+    reason: str | None
+    next_7_days: DashboardForecastWindowResponse
+    next_30_days: DashboardForecastWindowResponse
+
+
+class DashboardAgingBucketResponse(BaseModel):
+    key: str
+    lower_day: int | None
+    upper_day: int | None
+    total: DecimalString
+    disputed: DecimalString
+
+
+class DashboardAgingResponse(BaseModel):
+    availability: Literal["available"]
+    buckets: list[DashboardAgingBucketResponse]
+
+
+class DashboardTopAccountResponse(BaseModel):
+    customer_id: UUID
+    customer_name: str
+    overdue_amount: DecimalString
+    disputed_overdue_amount: DecimalString
+
+
+class DashboardTopAccountsResponse(BaseModel):
+    availability: Literal["available"]
+    ordering: Literal["overdue_amount_descending"]
+    items: list[DashboardTopAccountResponse]
+
+
+class ExecutiveDashboardResponse(BaseModel):
+    report_date: date
+    period_start: date
+    period_end: date
+    data_state: Literal["available", "empty"]
+    kpis: DashboardKpisResponse
+    expected_cash: DashboardExpectedCashResponse
+    aging: DashboardAgingResponse
+    top_accounts: DashboardTopAccountsResponse

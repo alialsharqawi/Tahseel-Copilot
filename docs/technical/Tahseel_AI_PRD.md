@@ -1411,6 +1411,45 @@ GET /receivables/health-report
 
 Responses containing aging include the report date, the ordered bucket definitions, each bucket's outstanding total, and the disputed subtotal within each bucket. KPI responses return null/N/A for DSO when credit sales are zero and indicate when opening AR used the zero fallback.
 
+### Executive Dashboard
+
+```http
+GET /dashboard/executive?report_date=YYYY-MM-DD&period_start=YYYY-MM-DD&period_end=YYYY-MM-DD
+```
+
+Owner and Finance Manager only. All three dates are required; the server validates
+`period_start <= report_date <= period_end`. The tenant is derived from the
+authenticated user, never from a request parameter. The endpoint loads customers,
+invoices, and payments through the tenant-scoped data-access layer and delegates all
+receivables calculations to T-013. Payment records are the source of truth;
+`Invoice.paid_amount` is not used to calculate balances. A payment must match both
+customer and invoice number in T-013. A payment whose customer differs from its
+linked invoice is invalid stored data; the endpoint returns an error rather than
+silently ignoring the payment and returning misleading balances.
+
+The response contains `report_date`, `period_start`, `period_end`, and `data_state`
+(`available` or `empty`), plus:
+
+- `kpis`: total and overdue receivables, overdue ratio, disputed outstanding, ADBT,
+  DSO and the `opening_ar_assumed` flag, and high-risk exposure.
+- `aging`: the ordered D43 buckets, each with its total and disputed subtotal. The
+  disputed subtotal is included within the bucket total, not added to it.
+- `top_accounts`: up to five accounts ranked by overdue balance. Disputed overdue
+  balances are included in the total and shown as a separate subset; this is not a
+  risk or priority ranking.
+- `expected_cash`: 7-day and 30-day low/expected/high values and confidence.
+
+All Decimal values (amounts, ratios, ADBT, DSO, and any future forecast values) are
+serialized as decimal strings to preserve precision. When credit sales are zero,
+`kpis.dso.value` is null with
+`kpis.dso.null_reason="zero_credit_sales"`; the UI presents N/A. If opening AR is
+unknown, T-013 receives `opening_ar=null`, uses its documented zero assumption, and
+sets `opening_ar_assumed=true`.
+
+Until the T-014/T-015 risk output and T-017 forecast service are available,
+`kpis.high_risk_exposure` and `expected_cash` have `availability="unavailable"`;
+their numeric values and forecast confidence are null, not zero or estimates.
+
 ### Collection Queue and Risk
 
 ```http
