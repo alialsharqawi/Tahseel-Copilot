@@ -4,9 +4,11 @@ from fastapi import APIRouter
 
 from api.v1.auth import router as auth_router
 from api.v1.customers import router as customers_router
+from api.v1.dashboard import router as dashboard_router
 from api.v1.users import router as users_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(auth_router)
 router.include_router(users_router)
 router.include_router(customers_router)
+router.include_router(dashboard_router)

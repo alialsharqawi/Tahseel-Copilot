@@ -1,6 +1,6 @@
 # Project Status
 
-**Last updated:** 26 November 2026
+**Last updated:** 28 November 2026
 **Phase:** Documentation baseline is complete. The repository skeleton is complete through PR #69 (T-002, Issue #16); PRs #72 (T-003), #73 (T-022), and #74 (T-004) are merged, and Issues #18, #6, and #19 are closed. The 54 task issues are on the project board (43 open, 11 closed), and open tasks are assigned to D40 phase milestones by wave. T-003 provides the backend, PostgreSQL/pgvector, frontend, and Docker Compose integration. **Current phase: P1 — Setup and data foundation (due 30 November 2026). Final defense: Tuesday, 15 December 2026.**
 
 ## Done
@@ -51,6 +51,14 @@
 - Added focused tests for balances, disputed amounts, payment association, aging, ADBT, DSO, and validation.
 - Validation passed: `python -m pytest tests/test_receivables_engine.py -q` (59 passed); full backend suite (98 passed in CI, including the PostgreSQL integration tests); `ruff check backend`; and `ruff format --check backend`.
 - Changed files: `backend/core/receivables.py`, `backend/tests/test_receivables_engine.py`, `PROJECT_STATUS.md`.
+
+## T-062 executive dashboard backend API (28 November 2026)
+
+- Added the authenticated, Owner/Finance Manager-only `GET /api/v1/dashboard/executive` endpoint with required reporting dates and tenant-scoped reads.
+- The endpoint maps invoices/payments into T-013 inputs, returns D43 aging with disputed subtotals, and represents unavailable risk/forecast data explicitly.
+- Focused validation passed: auth/dashboard and receivables tests (76 passed, 1 skipped); Ruff check and format checks passed for changed Python files.
+- Frontend API/auth wiring and wireframe changes are not part of this backend phase. Expected Cash remains dependent on T-017; high-risk exposure remains dependent on T-014/T-015.
+- Changed files: `backend/api/v1/dashboard.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/tests/test_auth_and_roles.py`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 
 
 ## Open items

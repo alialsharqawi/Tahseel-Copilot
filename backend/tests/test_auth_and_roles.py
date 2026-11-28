@@ -3,10 +3,11 @@ from __future__ import annotations
 import operator
 import os
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt
 import pytest
@@ -42,7 +43,7 @@ from core.config import (
     get_auth_secret_key,
     get_database_url,
 )
-from db.models import AuditLog, Customer, Tenant, User
+from db.models import AuditLog, Customer, Invoice, Payment, Tenant, User
 from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
@@ -1490,3 +1491,278 @@ def test_postgresql_end_to_end_auth_users_and_collector_scope(
             )
     finally:
         app.dependency_overrides.clear()
+
+
+def _add_dashboard_invoice(
+    fake_db: InMemorySession,
+    *,
+    tenant_id: UUID,
+    customer_id: UUID,
+    invoice_number: str,
+    invoice_date: date,
+    due_date: date,
+    amount: Decimal,
+    paid_amount: Decimal = Decimal("0.00"),
+    status: str = "open",
+) -> Invoice:
+    invoice = Invoice(
+        tenant_id=tenant_id,
+        customer_id=customer_id,
+        invoice_number=invoice_number,
+        invoice_date=invoice_date,
+        due_date=due_date,
+        amount=amount,
+        paid_amount=paid_amount,
+        status=status,
+    )
+    fake_db.add(invoice)
+    return invoice
+
+
+def _add_dashboard_payment(
+    fake_db: InMemorySession,
+    *,
+    tenant_id: UUID,
+    customer_id: UUID,
+    invoice_id: UUID,
+    payment_date: date,
+    amount: Decimal,
+) -> None:
+    fake_db.add(
+        Payment(
+            tenant_id=tenant_id,
+            customer_id=customer_id,
+            invoice_id=invoice_id,
+            payment_date=payment_date,
+            amount=amount,
+            method="cash",
+        )
+    )
+
+
+def _dashboard_params(
+    *,
+    report_date: str = "2026-03-31",
+    period_start: str = "2026-01-01",
+    period_end: str = "2026-03-31",
+) -> dict[str, str]:
+    return {
+        "report_date": report_date,
+        "period_start": period_start,
+        "period_end": period_end,
+    }
+
+
+def test_executive_dashboard_requires_auth_and_manager_permission(
+    client: TestClient, fake_db: InMemorySession
+) -> None:
+    _seed_two_tenants(fake_db)
+    path = "/api/v1/dashboard/executive"
+    params = _dashboard_params()
+
+    assert client.get(path, params=params).status_code == 401
+
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+    manager_headers = _login_headers(
+        client, "manager.a@example.synthetic", "ManagerPass123!"
+    )
+    collector_headers = _login_headers(
+        client, "collector.a1@example.synthetic", "CollectorPass123!"
+    )
+
+    owner_response = client.get(path, params=params, headers=owner_headers)
+    manager_response = client.get(path, params=params, headers=manager_headers)
+    collector_response = client.get(path, params=params, headers=collector_headers)
+
+    assert owner_response.status_code == 200, owner_response.text
+    assert manager_response.status_code == 200, manager_response.text
+    assert collector_response.status_code == 403
+    assert owner_response.json()["data_state"] == "empty"
+
+
+def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
+    client: TestClient, fake_db: InMemorySession
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-DISPUTED-001",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("100.10"),
+        paid_amount=Decimal("100.10"),
+        status="disputed",
+    )
+    _add_dashboard_payment(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_id=invoice.id,
+        payment_date=date(2026, 3, 20),
+        amount=Decimal("25.25"),
+    )
+    _add_dashboard_payment(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a2"].id,
+        invoice_id=invoice.id,
+        payment_date=date(2026, 3, 20),
+        amount=Decimal("50.00"),
+    )
+    _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_b"].id,
+        customer_id=data["cust_b1"].id,
+        invoice_number="B-SECRET-001",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("9999.99"),
+    )
+
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+    response = client.get(
+        "/api/v1/dashboard/executive",
+        params={
+            **_dashboard_params(),
+            "tenant_id": str(data["tenant_b"].id),
+        },
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["kpis"]["total_receivables"] == "74.85"
+    assert body["kpis"]["overdue_receivables"] == "74.85"
+    assert body["kpis"]["disputed_outstanding"] == "74.85"
+    assert body["kpis"]["overdue_ratio"] == "1"
+    assert body["aging"]["buckets"][1] == {
+        "key": "1-30",
+        "lower_day": 1,
+        "upper_day": 30,
+        "total": "74.85",
+        "disputed": "74.85",
+    }
+    assert sum(
+        Decimal(bucket["total"]) for bucket in body["aging"]["buckets"]
+    ) == Decimal("74.85")
+    assert body["top_accounts"]["items"] == [
+        {
+            "customer_id": str(data["cust_a1"].id),
+            "customer_name": "Customer A Assigned",
+            "overdue_amount": "74.85",
+            "disputed_overdue_amount": "74.85",
+        }
+    ]
+    assert body["expected_cash"]["availability"] == "unavailable"
+    assert body["expected_cash"]["next_7_days"] == {
+        "low": None,
+        "expected": None,
+        "high": None,
+        "confidence": None,
+    }
+    assert body["expected_cash"]["next_30_days"] == {
+        "low": None,
+        "expected": None,
+        "high": None,
+        "confidence": None,
+    }
+    assert body["kpis"]["high_risk_exposure"] == {
+        "availability": "unavailable",
+        "value": None,
+        "reason": "risk_service_not_implemented",
+    }
+    assert "B-SECRET-001" not in response.text
+    assert "Customer B" not in response.text
+
+
+def test_executive_dashboard_validates_dates_and_returns_null_dso_for_zero_sales(
+    client: TestClient, fake_db: InMemorySession
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-OLD-001",
+        invoice_date=date(2026, 1, 15),
+        due_date=date(2026, 1, 30),
+        amount=Decimal("10.00"),
+    )
+    future_invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-FUTURE-INVALID",
+        invoice_date=date(2026, 3, 1),
+        due_date=date(2026, 2, 1),
+        amount=Decimal("-1.00"),
+        status="invalid",
+    )
+    _add_dashboard_payment(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_id=future_invoice.id,
+        payment_date=date(2026, 3, 1),
+        amount=Decimal("-1.00"),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+    path = "/api/v1/dashboard/executive"
+
+    assert client.get(path, headers=owner_headers).status_code == 422
+    assert (
+        client.get(
+            path,
+            params=_dashboard_params(
+                report_date="2026-02-28",
+                period_start="2026-03-01",
+                period_end="2026-02-28",
+            ),
+            headers=owner_headers,
+        ).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            path,
+            params=_dashboard_params(
+                report_date="2026-03-01",
+                period_start="2026-02-01",
+                period_end="2026-02-28",
+            ),
+            headers=owner_headers,
+        ).status_code
+        == 422
+    )
+
+    response = client.get(
+        path,
+        params=_dashboard_params(
+            report_date="2026-02-28",
+            period_start="2026-02-01",
+            period_end="2026-02-28",
+        ),
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["kpis"]["total_receivables"] == "10.00"
+    assert response.json()["kpis"]["dso"] == {
+        "value": None,
+        "opening_ar_assumed": True,
+        "null_reason": "zero_credit_sales",
+    }
+
+
+def test_executive_dashboard_openapi_contract(client: TestClient) -> None:
+    operation = client.get("/openapi.json").json()["paths"][
+        "/api/v1/dashboard/executive"
+    ]["get"]
+
+    assert operation["security"] == [{"HTTPBearer": []}]
+    assert set(operation["responses"]) == {"200", "401", "403", "422", "500"}
+    parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
+    assert set(parameters) == {"report_date", "period_start", "period_end"}
+    assert all(parameter["required"] for parameter in parameters.values())
