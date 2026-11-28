@@ -13,6 +13,7 @@ COPY api ./api
 COPY auth ./auth
 COPY core ./core
 COPY db ./db
+COPY configuration ./configuration
 COPY alembic.ini .
 COPY alembic ./alembic
 
