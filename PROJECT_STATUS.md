@@ -83,7 +83,8 @@
 
 - Added the authenticated, Owner/Finance Manager-only `GET /api/v1/dashboard/executive` endpoint with required reporting dates and tenant-scoped reads.
 - The endpoint maps invoices/payments into T-013 inputs, returns D43 aging with disputed subtotals, and represents unavailable risk/forecast data explicitly.
-- Focused validation passed: auth/dashboard and receivables tests (76 passed, 1 skipped); Ruff check and format checks passed for changed Python files.
+- Rejects payment records whose customer does not match the linked invoice, avoiding silently overstated receivables.
+- Focused validation passed: auth/dashboard and receivables tests (77 passed, 1 skipped); Ruff check and format checks passed for changed Python files.
 - Frontend API/auth wiring and wireframe changes are not part of this backend phase. Expected Cash remains dependent on T-017; high-risk exposure remains dependent on T-014/T-015.
 - Changed files: `backend/api/v1/dashboard.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/tests/test_auth_and_roles.py`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 

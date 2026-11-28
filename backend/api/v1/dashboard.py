@@ -111,6 +111,14 @@ def get_executive_dashboard(
                     "in the authenticated tenant."
                 ),
             )
+        if payment.customer_id != invoice.customer_id:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=(
+                    "Dashboard data contains a payment whose customer does not match "
+                    "its invoice."
+                ),
+            )
         payment_inputs.append(
             PaymentInput(
                 customer_id=str(payment.customer_id),

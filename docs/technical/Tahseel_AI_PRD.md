@@ -1423,7 +1423,9 @@ authenticated user, never from a request parameter. The endpoint loads customers
 invoices, and payments through the tenant-scoped data-access layer and delegates all
 receivables calculations to T-013. Payment records are the source of truth;
 `Invoice.paid_amount` is not used to calculate balances. A payment must match both
-customer and invoice number in T-013.
+customer and invoice number in T-013. A payment whose customer differs from its
+linked invoice is invalid stored data; the endpoint returns an error rather than
+silently ignoring the payment and returning misleading balances.
 
 The response contains `report_date`, `period_start`, `period_end`, and `data_state`
 (`available` or `empty`), plus:

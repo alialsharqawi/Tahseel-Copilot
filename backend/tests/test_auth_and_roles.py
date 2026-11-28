@@ -1603,14 +1603,6 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
         payment_date=date(2026, 3, 20),
         amount=Decimal("25.25"),
     )
-    _add_dashboard_payment(
-        fake_db,
-        tenant_id=data["tenant_a"].id,
-        customer_id=data["cust_a2"].id,
-        invoice_id=invoice.id,
-        payment_date=date(2026, 3, 20),
-        amount=Decimal("50.00"),
-    )
     _add_dashboard_invoice(
         fake_db,
         tenant_id=data["tenant_b"].id,
@@ -1675,6 +1667,41 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
     }
     assert "B-SECRET-001" not in response.text
     assert "Customer B" not in response.text
+
+
+def test_executive_dashboard_rejects_payment_for_different_customer(
+    client: TestClient, fake_db: InMemorySession
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-MISMATCHED-PAYMENT-001",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("100.00"),
+    )
+    _add_dashboard_payment(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a2"].id,
+        invoice_id=invoice.id,
+        payment_date=date(2026, 3, 20),
+        amount=Decimal("50.00"),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == (
+        "Dashboard data contains a payment whose customer does not match its invoice."
+    )
 
 
 def test_executive_dashboard_validates_dates_and_returns_null_dso_for_zero_sales(
