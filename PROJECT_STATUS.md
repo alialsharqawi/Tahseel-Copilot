@@ -100,6 +100,19 @@
 - Frontend API/auth wiring and wireframe changes are not part of this backend phase. Expected Cash remains dependent on T-017; high-risk exposure remains dependent on T-014/T-015.
 - Changed files: `backend/api/v1/dashboard.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/tests/test_auth_and_roles.py`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 
+## T-017 forecast clarification (30 November 2026)
+
+- Added proposed D46 rules for historical payment probability, insufficient-history behavior, inclusive windows, disputed invoices, promise allocation, Low/Expected/High, confidence, chronological backtesting, and the forecast API response.
+- Synchronized PRD section 18 with the proposed method. D46 is explicitly pending project-owner/team confirmation; these are not presented as previously approved rules.
+- Forecast remains unimplemented. After confirmation, implement T-017 against D46 and add focused tests; do not claim synthetic backtest results as real-world accuracy.
+- Files changed: `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
+
+## User guide (30 November 2026)
+
+- Added an end-user guide explaining the current executive dashboard, receivables formulas, report-date behavior, unavailable metrics, role access, and prototype limitations.
+- Kept risk and forecast behavior clearly marked as planned; D46 remains a proposal and is not described as an active forecast calculation.
+- Files changed: `docs/USER_GUIDE.md`, `README.md`, `PROJECT_STATUS.md`.
+
 ## T-062 frontend authentication UI (30 November 2026)
 
 - Added bilingual login, session loading/error/retry, and authenticated account states using the existing AuthProvider and BFF routes; profile details, role-based navigation, and logout are displayed without introducing another authentication flow.
