@@ -72,6 +72,10 @@
 - Tenant-filtered vector search applies `tenant_id` inside the SQL query before ranking and limiting.
 - PostgreSQL verification used the isolated `tahseel_t041_test` database with pgvector 0.8.7. After stabilizing the pre-existing settings timestamp test with a deterministic clock, the full backend suite passed three consecutive runs (165 passed, 0 failed, 0 skipped per run; 10 warnings).
 - The timestamp-test failure was reproduced on clean `origin/main`; only its test was changed, not T-016 application code.
+- Follow-up verification added a mock `IntegrityError` race test for the document unique constraint, confirming HTTP 409, rollback, and source-file cleanup.
+- Middleware and chunking coverage now includes chunked and mislabeled request bodies, exact-size requests, non-POST requests, and Arabic text with prefix/special-token budgeting.
+- The backend Docker image now installs CPU-only `torch` before the Python requirements. A rebuilt image ran with `torch 2.15.0+cpu`, CUDA unavailable, and no NVIDIA/CUDA/Triton distributions installed; measured image size was 439 MiB.
+- Post-follow-up verification passed **171 backend tests** against disposable PostgreSQL/pgvector and the RAG baseline scored **10/10 Recall@3**.
 
 ## Receivables calculation clarifications (26 November 2026)
 
