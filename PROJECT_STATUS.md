@@ -1,6 +1,6 @@
 # Project Status
 
-**Last updated:** 29 November 2026
+**Last updated:** 30 November 2026
 **Phase:** P1 setup and data foundation is substantially complete, while P2 implementation is under way. PR #93 delivered T-016 (tenant settings and policy-rule services), and PR #92 delivered T-013 (the receivables engine). GitHub currently reports **39 merged pull requests** and **54 task issues: 32 open and 22 closed**. Open tasks are assigned to D40 phase milestones by wave: P1 1 open / 14 closed, P2 14 open / 6 closed, P3 15 open, and P4 2 open. **Final defense: Tuesday, 15 December 2026.**
 
 ## Done
@@ -18,8 +18,9 @@
 - CI pipeline for T-004: backend and frontend lint/test jobs on pull requests to `main`, with required status checks configured
 - Repository skeleton for T-002: `backend/`, `frontend/`, `data/`, `evals/`, and `deploy/` directories; `.env.example`; `.pre-commit-config.yaml`; and expanded `.gitignore` protections
 - Idea, scope, tiers, and non-goals (`docs/foundation/Tahseel_AI_Final_Concept.md`)
-- 45 decisions with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D45)
+- 46 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D46; D46 remains proposed pending confirmation)
 - Detailed specification: scoring formulas, a 19-table data model, API, and acceptance criteria (`docs/technical/Tahseel_AI_PRD.md`, version 1.3)
+- User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`docs/USER_GUIDE.md`)
 - D43/D44 fix the MVP aging and DSO formulas and defer tenant-level reporting customization; T-013 remains independent of the settings service
 - D45 records the confirmed T-013 calculation rules and approved edge cases; currency remains an unenforced one-currency-per-tenant assumption, and D34 is unchanged
 - T-013 receivables engine: pure Decimal calculations for balances, aging, overdue KPIs, ADBT, and DSO, with focused tests
@@ -99,6 +100,19 @@
 - Focused validation passed: auth/dashboard and receivables tests (77 passed, 1 skipped); Ruff check and format checks passed for changed Python files.
 - Frontend API/auth wiring and wireframe changes are not part of this backend phase. Expected Cash remains dependent on T-017; high-risk exposure remains dependent on T-014/T-015.
 - Changed files: `backend/api/v1/dashboard.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/tests/test_auth_and_roles.py`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
+
+## T-017 forecast clarification (30 November 2026)
+
+- Added proposed D46 rules for historical payment probability, insufficient-history behavior, inclusive windows, disputed invoices, promise allocation, Low/Expected/High, confidence, chronological backtesting, and the forecast API response.
+- Synchronized PRD section 18 with the proposed method. D46 is explicitly pending project-owner/team confirmation; these are not presented as previously approved rules.
+- Forecast remains unimplemented. After confirmation, implement T-017 against D46 and add focused tests; do not claim synthetic backtest results as real-world accuracy.
+- Files changed: `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
+
+## User guide (30 November 2026)
+
+- Added an end-user guide explaining the current executive dashboard, receivables formulas, report-date behavior, unavailable metrics, role access, and prototype limitations.
+- Kept risk and forecast behavior clearly marked as planned; D46 remains a proposal and is not described as an active forecast calculation.
+- Files changed: `docs/USER_GUIDE.md`, `README.md`, `PROJECT_STATUS.md`.
 
 
 ## T-062 executive dashboard frontend (28 November 2026)
