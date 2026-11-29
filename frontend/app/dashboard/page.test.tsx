@@ -281,6 +281,32 @@ describe("ExecutiveDashboardPage", () => {
     expect((await screen.findAllByText("غير متاح")).length).toBeGreaterThan(0);
   });
 
+  it("translates the Over 90 aging bucket in English and Arabic", async () => {
+    const data = {
+      ...dashboardData,
+      aging: {
+        ...dashboardData.aging,
+        buckets: [
+          {
+            key: "Over 90",
+            lower_day: 91,
+            upper_day: null,
+            total: "0.00",
+            disputed: "0.00",
+          },
+        ],
+      },
+    };
+    mockDashboardResponse(data);
+    renderDashboard();
+
+    expect(await screen.findByText("Over 90 days overdue")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch language to Arabic" }),
+    );
+    expect(await screen.findByText("متأخر لأكثر من 90 يومًا")).toBeTruthy();
+  });
+
   it("does not fetch dashboard data for a collector", async () => {
     mockDashboardResponse(dashboardData, "COLLECTOR");
     renderDashboard();

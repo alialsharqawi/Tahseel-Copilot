@@ -40,7 +40,7 @@
 ## Next
 
 1. Close the remaining P1 dependencies, including the T-021 seed task and any integration gaps, before treating P1 as fully complete
-2. Continue P2 in dependency order: T-014 risk, T-017 forecast, T-030 import, T-042 policy retrieval, T-043 agent orchestration, T-044 agent tools, and the dashboard tasks
+2. Continue P2 in dependency order: T-014 risk, T-017 forecast, T-030 import, T-042 policy retrieval, T-043 agent orchestration, and T-044 agent tools; T-062's authenticated dashboard integration is implemented, with Expected Cash and high-risk exposure still blocked by those dependencies
 3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
 4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
 5. Add slides, demo video, and evaluation results from actual demo runs (updating the live Canva presentation link submitted on the LMS)
@@ -58,12 +58,24 @@
 - Restored the backend dependencies in `backend/.venv` from `backend/requirements-dev.txt`.
 - Backend suite: **118 passed, 6 skipped**; the skipped tests require PostgreSQL integration configuration.
 - Ruff: `ruff check` and `ruff format --check` passed for the backend.
-- Frontend suite: **5 test files passed, 12 tests passed**.
+- Frontend suite: **8 test files passed, 24 tests passed**.
 - Docker Compose local startup was verified after adding `backend/configuration` to `backend/Dockerfile`; the database, backend, frontend, and Caddy proxy are healthy.
 - Direct health checks passed for `http://127.0.0.1:8000/health`, `http://127.0.0.1:3000/api/health`, and `https://localhost/api/health`.
 - Local `.env` now contains a development-only JWT secret; `.env` remains git-ignored and no real secret is committed.
 - Documentation synchronized: `PROJECT_STATUS.md`, `README.md`, and `TEAM.md`.
 - Files changed in this documentation refresh: `PROJECT_STATUS.md`, `README.md`, `TEAM.md`, `CONTRIBUTING.md`.
+
+## T-041 policy ingestion (29 November 2026)
+
+- Implemented authenticated `.md`/`.txt` policy upload, UTF-8 validation, conservative Arabic/English text cleanup, section-aware chunking with 48-token overlap, 384-dimensional multilingual embeddings, tenant-scoped source storage, transactional pgvector writes, and duplicate-ingestion protection.
+- Selected `intfloat/multilingual-e5-small` under D16. The 10-case synthetic retrieval baseline scored Recall@3 10/10 across Arabic, English, and mixed-language queries; this is a curated baseline, not a native-speaker or production-quality claim.
+- Tenant-filtered vector search applies `tenant_id` inside the SQL query before ranking and limiting.
+- PostgreSQL verification used the isolated `tahseel_t041_test` database with pgvector 0.8.7. After stabilizing the pre-existing settings timestamp test with a deterministic clock, the full backend suite passed three consecutive runs (165 passed, 0 failed, 0 skipped per run; 10 warnings).
+- The timestamp-test failure was reproduced on clean `origin/main`; only its test was changed, not T-016 application code.
+- Follow-up verification added a mock `IntegrityError` race test for the document unique constraint, confirming HTTP 409, rollback, and source-file cleanup.
+- Middleware and chunking coverage now includes chunked and mislabeled request bodies, exact-size requests, non-POST requests, and Arabic text with prefix/special-token budgeting.
+- The backend Docker image now installs CPU-only `torch` before the Python requirements. A rebuilt image ran with `torch 2.15.0+cpu`, CUDA unavailable, and no NVIDIA/CUDA/Triton distributions installed; measured image size was 439 MiB.
+- Post-follow-up verification passed **171 backend tests** against disposable PostgreSQL/pgvector and the RAG baseline scored **10/10 Recall@3**.
 
 ## Receivables calculation clarifications (26 November 2026)
 
@@ -108,11 +120,19 @@
 - Files updated in this verification pass: `docs/diagrams/wireframes/2_executive_dashboard_en.html`, `docs/diagrams/wireframes/2_executive_dashboard_en.png`, `docs/diagrams/wireframes/2_executive_dashboard_ar.html`, `docs/diagrams/wireframes/2_executive_dashboard_ar.png`, and `PROJECT_STATUS.md`.
 - Changed files: `frontend/app/bff/dashboard/executive/route.ts`, `frontend/app/bff/dashboard/executive/route.test.ts`, `frontend/app/dashboard/page.tsx`, `frontend/app/dashboard/page.test.tsx`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
 
+## T-062 integration reconciliation with main (30 November 2026)
+
+- Reconciled the dashboard conflicts while retaining the existing AuthProvider and cookie-backed BFF flow. Caddy preserves the `/api` prefix for backend routes and includes main's 6 MiB policy-upload limit and 413 handling.
+- Kept the localized D43 aging labels; the Arabic Over-90 label now follows main's translation fix and has a focused UI test. Both 1440 × 900 wireframe PNGs were regenerated from their HTML and visually checked for the disputed subtotal note and Arabic RTL layout.
+- Validation: `npx tsc --noEmit`, `npm run build`, and `git diff --check HEAD` passed. `npm run lint` passed with the existing unused-variable warning in `frontend/app/lib/auth.test.ts`. Dashboard BFF/API route tests passed (17 tests).
+- Backend suite passed (164 passed, 7 skipped, 3 warnings); PostgreSQL-dependent tests were skipped in this environment. Dashboard and authentication UI tests could not start because Node 20.17.0 is incompatible with installed jsdom 31 (`ERR_REQUIRE_ESM`). Docker/Caddy runtime validation was not available.
+
 
 ## Open items
 
 | Item | Detail |
 |---|---|
+| T-062 dependent dashboard metrics | Expected Cash remains unavailable pending T-017 (#34); high-risk exposure remains unavailable pending T-014 (#33) and T-015 (#44) |
 | T-080 public deployment | Compose/Caddy HTTPS routing and backup/restore documentation are prepared; public certificate and URL verification still require a configured domain, DNS, and VPS |
 | Project Documentation Guidelines | We do not have a copy. We work from an assumed structure (`LMS_Requirements.md`, section 3). Ask the instructor for it if possible |
 | OpenRouter models | Choose after testing tool calling, structured output, and Arabic quality (D12) |
@@ -125,7 +145,7 @@
 
 ## Known gaps in the material
 
-- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, and the receivables engine exist, but risk/priority, import, policy RAG, the agent, memory, drafts, approval, tasks, and end-to-end dashboards remain to be built or integrated
+- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, policy ingestion, the receivables engine, and the authenticated T-062 dashboard integration exist. Risk/priority, import, policy retrieval, the agent, memory, drafts, approval, tasks, and the dashboard's dependency-backed metrics remain to be built or integrated.
 - No evaluation results, slides, or demo video yet
 - The core business hypothesis (that a meaningful share of lateness comes from late follow-up, A8) is untested
 - Whether global collection tools offer policy citations or factor-level explanations is not verified

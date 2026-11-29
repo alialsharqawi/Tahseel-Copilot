@@ -21,6 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PostgreSQLUUID
 from sqlalchemy.orm import (
@@ -604,6 +605,23 @@ class Document(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
             ),
         ),
         UniqueConstraint("tenant_id", "id", name="uq_documents_tenant_id"),
+        Index(
+            "uq_documents_tenant_name_type_effective_date",
+            "tenant_id",
+            "name",
+            "type",
+            "effective_date",
+            unique=True,
+            postgresql_where=text("effective_date IS NOT NULL"),
+        ),
+        Index(
+            "uq_documents_tenant_name_type_null_effective_date",
+            "tenant_id",
+            "name",
+            "type",
+            unique=True,
+            postgresql_where=text("effective_date IS NULL"),
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "uploaded_by"],
             ["users.tenant_id", "users.id"],

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from decimal import Decimal
+from enum import Enum
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -207,6 +208,24 @@ class CustomerSummaryResponse(BaseModel):
     contact_person: str | None
     status: str
     created_at: datetime
+
+
+class PolicyDocumentType(str, Enum):
+    CREDIT_POLICY = "credit_policy"
+    COLLECTION_POLICY = "collection_policy"
+    PAYMENT_TERMS = "payment_terms"
+    TEMPLATE = "template"
+    CONTRACT = "contract"
+    OTHER = "other"
+
+
+class PolicyDocumentResponse(BaseModel):
+    id: UUID
+    tenant_id: UUID
+    name: str
+    type: PolicyDocumentType
+    effective_date: date | None
+    chunk_count: int
 
 
 class DashboardMetricResponse(BaseModel):

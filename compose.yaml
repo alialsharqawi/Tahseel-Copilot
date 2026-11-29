@@ -32,6 +32,12 @@ services:
       DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER:-tahseel}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}@db:5432/${POSTGRES_DB:-tahseel}"
       APP_SECRET_KEY: "${APP_SECRET_KEY:-}"
       ACCESS_TOKEN_TTL_MINUTES: "${ACCESS_TOKEN_TTL_MINUTES:-60}"
+      DOCUMENT_STORAGE_DIR: /var/lib/tahseel/documents
+      HF_HOME: /var/cache/huggingface
+      EMBEDDING_MODEL: "${EMBEDDING_MODEL:-intfloat/multilingual-e5-small}"
+    volumes:
+      - policy_documents:/var/lib/tahseel/documents
+      - embedding_cache:/var/cache/huggingface
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -110,6 +116,8 @@ volumes:
   postgres_data:
   caddy_data:
   caddy_config:
+  policy_documents:
+  embedding_cache:
 
 networks:
   database:

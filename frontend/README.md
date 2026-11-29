@@ -18,10 +18,10 @@ provider updates the document language and direction (`en`/LTR or `ar`/RTL). Use
 logical properties for layouts that must work in both directions.
 
 The role navigation is a reusable component that requires a `Role` from the
-authenticated user; it does not select or establish a user's identity. It is not
-mounted on the public welcome page; mount it in an authenticated layout when the
-auth integration and protected routes exist. The Collection Queue is Collector-only
-because it is the Collector's home screen in the [UI/UX design](../docs/lms/parts/06_UI_UX_Design.md).
+authenticated user; it does not select or establish a user's identity. The
+authenticated home page displays it after `AuthProvider` verifies the session. The
+Collection Queue is Collector-only because it is the Collector's home screen in the
+[UI/UX design](../docs/lms/parts/06_UI_UX_Design.md).
 The generic Tasks link is visible to all roles; D15 permits task assignment only
 to the Owner and Finance Manager, so a future task screen must distinguish task
 access from assignment actions. Customer data remains assigned-only for Collectors.
@@ -31,6 +31,24 @@ record scoping and every protected operation.
 Use the shared `formatNumber`, `formatDate`, and `formatCurrency` utilities for
 localized values. They use `Intl` with the `latn` numbering system so Arabic output
 retains Western digits.
+
+## Executive dashboard
+
+Authentication is implemented through `AuthProvider` and the same-origin
+`/bff/auth/login`, `/bff/auth/me`, and `/bff/auth/logout` routes. The access token is
+stored in an HttpOnly cookie and is not exposed to browser JavaScript or stored in
+`sessionStorage`. `AuthProvider` restores the session through the BFF and provides
+the authenticated user to the UI.
+
+The `/dashboard` page requests live data from `/bff/dashboard/executive`, including
+the report date and reporting-period dates. The BFF reads the HttpOnly cookie and
+forwards the token to the backend as a Bearer token; the browser does not send a
+tenant identifier or role. The backend remains authoritative for tenant isolation
+and Owner/Finance Manager authorization.
+
+Expected Cash and high-risk exposure remain explicitly unavailable pending their
+backend dependencies. DSO displays N/A when credit sales are zero; financial values
+are rendered from backend-provided decimal strings.
 
 `GET /api/health` returns `{"status":"ok"}` for the Compose health check.
 
@@ -49,4 +67,5 @@ npm run build
 
 The tests cover the language toggle, document direction and preference persistence,
 role-specific navigation, Intl formatting and Western digits, logical CSS, and the
-health API route.
+health API route, AuthProvider and cookie-backed BFF behavior, dashboard
+loading/empty/error/success states, and bilingual dashboard rendering.

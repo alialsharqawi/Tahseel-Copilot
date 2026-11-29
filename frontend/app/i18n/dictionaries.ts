@@ -166,7 +166,7 @@
     "dashboard.aging.disputed": "المتنازع عليه",
     "dashboard.aging.current": "غير متأخر",
     "dashboard.aging.days": "يومًا من التأخير",
-    "dashboard.aging.overDays": "أكثر من {days} يومًا من التأخير",
+    "dashboard.aging.overDays": "متأخر لأكثر من {days} يومًا",
     "dashboard.aging.includedInTotal": "محتسب ضمن الإجمالي",
     "dashboard.topAccounts.title": "أعلى 5 عملاء تأخرًا",
     "dashboard.topAccounts.empty": "لا يوجد عملاء متأخرون خلال هذه الفترة.",

@@ -5,8 +5,10 @@ from fastapi.responses import JSONResponse
 
 from api.v1 import router as api_v1_router
 from core.config import AuthConfigurationError
+from core.request_size_limit import PolicyUploadRequestSizeLimitMiddleware
 
 app = FastAPI(title=os.getenv("TAHSEEL_APP_TITLE", "Tahseel API"))
+app.add_middleware(PolicyUploadRequestSizeLimitMiddleware)
 
 
 @app.exception_handler(AuthConfigurationError)

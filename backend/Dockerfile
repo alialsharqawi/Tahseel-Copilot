@@ -6,6 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt .
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY main.py .
@@ -14,6 +15,7 @@ COPY auth ./auth
 COPY core ./core
 COPY db ./db
 COPY configuration ./configuration
+COPY services ./services
 COPY alembic.ini .
 COPY alembic ./alembic
 
