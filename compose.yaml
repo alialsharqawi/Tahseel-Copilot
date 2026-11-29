@@ -56,8 +56,10 @@ services:
     restart: unless-stopped
     networks:
       - frontend_proxy
+      - backend_proxy
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
+      BACKEND_INTERNAL_URL: "http://backend:8000"
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

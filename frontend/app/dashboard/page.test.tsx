@@ -1,0 +1,298 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import ExecutiveDashboardPage from "./page";
+import { AuthProvider } from "../components/auth-provider";
+import { LocaleProvider } from "../i18n/locale-provider";
+
+const authenticatedUser = {
+  id: "user-123",
+  tenant_id: "tenant-456",
+  name: "Test User",
+  email: "test@example.com",
+  role: "OWNER",
+  created_at: "2026-11-29T10:00:00Z",
+};
+
+const dashboardData = {
+  report_date: "2026-11-30",
+  period_start: "2026-11-01",
+  period_end: "2026-11-30",
+  data_state: "available",
+  kpis: {
+    availability: "available",
+    total_receivables: "9007199254740993.05",
+    overdue_receivables: "74.85",
+    overdue_ratio: "0.375",
+    disputed_outstanding: "25.25",
+    adbt_days: "-2.5",
+    dso: {
+      value: null,
+      opening_ar_assumed: true,
+      null_reason: "zero_credit_sales",
+    },
+    high_risk_exposure: {
+      availability: "unavailable",
+      value: null,
+      reason: "risk_service_not_implemented",
+    },
+  },
+  expected_cash: {
+    availability: "unavailable",
+    reason: "forecast_service_not_implemented",
+    next_7_days: {
+      low: null,
+      expected: null,
+      high: null,
+      confidence: null,
+    },
+    next_30_days: {
+      low: null,
+      expected: null,
+      high: null,
+      confidence: null,
+    },
+  },
+  aging: {
+    availability: "available",
+    buckets: [
+      {
+        key: "Current",
+        lower_day: null,
+        upper_day: null,
+        total: "0.00",
+        disputed: "0.00",
+      },
+      {
+        key: "1-30",
+        lower_day: 1,
+        upper_day: 30,
+        total: "74.85",
+        disputed: "25.25",
+      },
+      {
+        key: "31-60",
+        lower_day: 31,
+        upper_day: 60,
+        total: "0.00",
+        disputed: "0.00",
+      },
+      {
+        key: "61-90",
+        lower_day: 61,
+        upper_day: 90,
+        total: "0.00",
+        disputed: "0.00",
+      },
+      {
+        key: "Over 90",
+        lower_day: 91,
+        upper_day: null,
+        total: "0.00",
+        disputed: "0.00",
+      },
+    ],
+  },
+  top_accounts: {
+    availability: "available",
+    ordering: "overdue_amount_descending",
+    items: [
+      {
+        customer_id: "customer-1",
+        customer_name: "Disputed Customer",
+        overdue_amount: "74.85",
+        disputed_overdue_amount: "25.25",
+      },
+    ],
+  },
+};
+
+const emptyDashboardData = {
+  ...dashboardData,
+  data_state: "empty",
+  kpis: {
+    ...dashboardData.kpis,
+    total_receivables: "0.00",
+    overdue_receivables: "0.00",
+    overdue_ratio: null,
+    disputed_outstanding: "0.00",
+    adbt_days: null,
+  },
+  aging: {
+    ...dashboardData.aging,
+    buckets: dashboardData.aging.buckets.map((bucket) => ({
+      ...bucket,
+      total: "0.00",
+      disputed: "0.00",
+    })),
+  },
+  top_accounts: {
+    ...dashboardData.top_accounts,
+    items: [],
+  },
+};
+
+const fetchMock = vi.fn<typeof fetch>();
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function renderDashboard() {
+  return render(
+    <LocaleProvider>
+      <AuthProvider>
+        <ExecutiveDashboardPage />
+      </AuthProvider>
+    </LocaleProvider>,
+  );
+}
+
+function mockDashboardResponse(
+  body: unknown = dashboardData,
+  role = "OWNER",
+) {
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    if (url === "/bff/auth/me") {
+      return Promise.resolve(
+        jsonResponse({ user: { ...authenticatedUser, role } }),
+      );
+    }
+    if (url.startsWith("/bff/dashboard/executive?")) {
+      return Promise.resolve(jsonResponse(body));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+describe("ExecutiveDashboardPage", () => {
+  it("shows a loading state while the dashboard request is pending", async () => {
+    let resolveDashboard!: (response: Response) => void;
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ user: authenticatedUser }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDashboard = resolve;
+          }),
+      );
+
+    renderDashboard();
+
+    expect(await screen.findByText("Loading dashboard...")).toBeTruthy();
+    resolveDashboard(jsonResponse(dashboardData));
+    expect(await screen.findByText("EGP 9007199254740993.05")).toBeTruthy();
+  });
+
+  it("renders live decimal strings, disputed subtotals, and unavailable metrics", async () => {
+    mockDashboardResponse();
+    renderDashboard();
+
+    expect(await screen.findByText("EGP 9007199254740993.05")).toBeTruthy();
+    expect(screen.getAllByText("EGP 74.85").length).toBeGreaterThan(1);
+    expect(screen.getAllByText("EGP 25.25").length).toBeGreaterThan(1);
+    expect(screen.getByText("37.5%")).toBeTruthy();
+    expect(screen.getByText("-2.5 days")).toBeTruthy();
+
+    const overdueBucket = screen.getByRole("row", {
+      name: /1–30 days overdue/,
+    });
+    expect(within(overdueBucket).getByText("EGP 74.85")).toBeTruthy();
+    expect(within(overdueBucket).getByText("EGP 25.25")).toBeTruthy();
+    expect(
+      within(overdueBucket).getByText("Included in total"),
+    ).toBeTruthy();
+
+    const topAccount = screen.getByRole("row", { name: /Disputed Customer/ });
+    expect(within(topAccount).getByText("EGP 74.85")).toBeTruthy();
+    expect(within(topAccount).getByText("EGP 25.25")).toBeTruthy();
+    expect(screen.getAllByText("Unavailable").length).toBeGreaterThanOrEqual(7);
+    expect(screen.getByText("N/A")).toBeTruthy();
+  });
+
+  it("shows an empty state while retaining backend-provided zero values", async () => {
+    mockDashboardResponse(emptyDashboardData);
+    renderDashboard();
+
+    expect(
+      await screen.findByText(
+        "No receivables were found for this reporting period.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getAllByText("EGP 0.00").length).toBeGreaterThan(0);
+  });
+
+  it("shows a translated service error and retries the BFF request", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ user: authenticatedUser }))
+      .mockResolvedValueOnce(
+        jsonResponse({ detail: "Dashboard service unavailable" }, 503),
+      )
+      .mockResolvedValueOnce(jsonResponse(dashboardData));
+
+    renderDashboard();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "The dashboard service is unavailable. Please try again.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText("EGP 9007199254740993.05"),
+    ).toBeTruthy();
+  });
+
+  it("preserves Arabic translations and RTL direction", async () => {
+    mockDashboardResponse();
+    window.localStorage.setItem("tahseel-locale", "ar");
+    renderDashboard();
+
+    const main = await screen.findByRole("main");
+    await waitFor(() => {
+      expect(main.getAttribute("dir")).toBe("rtl");
+      expect(main.getAttribute("lang")).toBe("ar");
+    });
+    expect(
+      screen.getByRole("heading", { name: "لوحة المعلومات التنفيذية" }),
+    ).toBeTruthy();
+    expect((await screen.findAllByText("غير متاح")).length).toBeGreaterThan(0);
+  });
+
+  it("does not fetch dashboard data for a collector", async () => {
+    mockDashboardResponse(dashboardData, "COLLECTOR");
+    renderDashboard();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "You do not have permission to view this dashboard.",
+    );
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).startsWith("/bff/dashboard/executive?"),
+      ),
+    ).toBe(false);
+  });
+});

@@ -1,6 +1,6 @@
 # Project Status
 
-**Last updated:** 28 November 2026
+**Last updated:** 30 November 2026
 **Phase:** P1 setup and data foundation is substantially complete, while P2 implementation is under way. PR #93 delivered T-016 (tenant settings and policy-rule services), and PR #92 delivered T-013 (the receivables engine). GitHub currently reports **39 merged pull requests** and **54 task issues: 32 open and 22 closed**. Open tasks are assigned to D40 phase milestones by wave: P1 1 open / 14 closed, P2 14 open / 6 closed, P3 15 open, and P4 2 open. **Final defense: Tuesday, 15 December 2026.**
 
 ## Done
@@ -87,6 +87,26 @@
 - Focused validation passed: auth/dashboard and receivables tests (77 passed, 1 skipped); Ruff check and format checks passed for changed Python files.
 - Frontend API/auth wiring and wireframe changes are not part of this backend phase. Expected Cash remains dependent on T-017; high-risk exposure remains dependent on T-014/T-015.
 - Changed files: `backend/api/v1/dashboard.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/tests/test_auth_and_roles.py`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
+
+## T-062 frontend authentication UI (30 November 2026)
+
+- Added bilingual login, session loading/error/retry, and authenticated account states using the existing AuthProvider and BFF routes; profile details, role-based navigation, and logout are displayed without introducing another authentication flow.
+- Added responsive form/account styling and localized role labels; login and logout failures are announced accessibly.
+- Updated page tests to cover mocked BFF session restoration, retry, login/logout, profile/navigation, and language switching. `npx tsc --noEmit` passed. `npm run lint` passed with one existing unused-variable warning in `frontend/app/lib/auth.test.ts`.
+- Authentication UI tests remain blocked before test startup because the environment uses Node 20.17.0, while installed jsdom 31 requires Node 22.22.2 or newer and fails loading its ESM dependency. Run those tests under a supported Node version.
+- Dashboard API integration is in progress; see the following T-062 update.
+- Changed files: `frontend/app/page.tsx`, `frontend/app/page.test.tsx`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
+
+## T-062 live executive dashboard integration (30 November 2026)
+
+- Added the authenticated dashboard BFF route, which validates the reporting dates, forwards only those dates with the session Bearer token, rejects browser-provided tenant/role values, and clears both session cookies for an expired backend token.
+- Added the bilingual dashboard page with live receivables KPIs, D43 aging, disputed subtotals shown within totals, top overdue accounts, and explicit unavailable states for Expected Cash and high-risk exposure. Financial values stay as decimal strings; DSO is `N/A` when credit sales are zero.
+- Updated both English and Arabic executive-dashboard wireframes and their PNGs to show a disputed subtotal inside each aging bucket, explicitly included in the total. The screenshot placeholders avoid inventing disputed values; both language layouts and RTL were visually checked.
+- GitHub dependency status was verified: T-017 (#34), T-014 (#33), and T-015 (#44) remain open with no linked closed implementation PRs. Open PR #101 is documentation-only and explicitly does not implement T-017. Expected Cash and high-risk exposure therefore remain explicitly Unavailable; no dependent calculations were added.
+- Validation: `npx tsc --noEmit` and `npm run build` passed; `npm run lint` passed with one pre-existing unused-variable warning in `frontend/app/lib/auth.test.ts`. Node-compatible frontend tests passed (7 files, 37 tests); the full `npm test` run could not start six jsdom-based workers because Node 20.17.0 cannot `require()` an ESM dependency used by installed jsdom 31. Backend dashboard/auth and receivables tests passed (77 passed, 1 skipped; 3 dependency deprecation warnings).
+- Issue #41 remains open and incomplete. Remaining criteria: implement Expected Cash only after T-017 is completed; implement high-risk exposure only after T-014/T-015 are completed; run the blocked UI tests under a compatible Node runtime; complete CI and reviewer/PR workflow.
+- Files updated in this verification pass: `docs/diagrams/wireframes/2_executive_dashboard_en.html`, `docs/diagrams/wireframes/2_executive_dashboard_en.png`, `docs/diagrams/wireframes/2_executive_dashboard_ar.html`, `docs/diagrams/wireframes/2_executive_dashboard_ar.png`, and `PROJECT_STATUS.md`.
+- Changed files: `frontend/app/bff/dashboard/executive/route.ts`, `frontend/app/bff/dashboard/executive/route.test.ts`, `frontend/app/dashboard/page.tsx`, `frontend/app/dashboard/page.test.tsx`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
 
 
 ## Open items

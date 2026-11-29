@@ -34,14 +34,68 @@ main {
   place-items: center;
 }
 
-.welcome {
-  width: min(100%, 34rem);
+.auth-panel,
+.account-panel {
+  width: min(100%, 42rem);
   padding-block: 2.5rem;
   padding-inline: 1.5rem;
   border: 1px solid #dce7df;
   border-radius: 1rem;
   background: #fff;
   text-align: start;
+}
+
+.auth-panel > p,
+.account-heading p {
+  line-height: 1.6;
+}
+
+.auth-form {
+  display: grid;
+  margin-block-start: 1.5rem;
+  gap: 0.75rem;
+}
+
+.auth-form input {
+  width: 100%;
+  min-block-size: 2.75rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.75rem;
+  border: 1px solid #b8c9bd;
+  border-radius: 0.5rem;
+  color: inherit;
+  font: inherit;
+}
+
+.auth-form input:focus-visible {
+  outline: 3px solid #93c5a5;
+  outline-offset: 2px;
+}
+
+.account-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.account-heading h1 {
+  margin-block-end: 0.5rem;
+}
+
+.account-heading p {
+  margin-block: 0.25rem;
+}
+
+.account-name {
+  font-weight: 700;
+}
+
+.account-panel .app-navigation {
+  margin-block-start: 1.5rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid #dce7df;
 }
 
 .brand {
@@ -54,11 +108,6 @@ main {
 h1 {
   margin-block: 0 0.75rem;
   font-size: clamp(1.75rem, 5vw, 2.5rem);
-}
-
-.welcome > p {
-  margin-block-end: 0;
-  line-height: 1.6;
 }
 
 button {
@@ -77,8 +126,14 @@ button:focus-visible {
   outline-offset: 3px;
 }
 
+button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
 .app-navigation ul {
   display: flex;
+  flex-wrap: wrap;
   margin: 0;
   padding: 0;
   gap: 0.5rem;
@@ -96,4 +151,168 @@ button:focus-visible {
 
 .app-navigation a:hover {
   background: #e8f0ea;
+}
+
+@media (max-width: 40rem) {
+  .auth-panel,
+  .account-panel {
+    padding-block: 1.75rem;
+    padding-inline: 1rem;
+  }
+
+  .account-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .app-navigation ul {
+    flex-direction: column;
+  }
+}
+
+.dashboard-main {
+  align-items: start;
+}
+
+.dashboard-shell {
+  width: min(100%, 72rem);
+  margin-inline: auto;
+  text-align: start;
+}
+
+.dashboard-date-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  margin-block: 1.5rem;
+  padding: 1rem;
+  align-items: end;
+  gap: 1rem;
+  border: 1px solid #dce7df;
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+.dashboard-date-form label {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.dashboard-date-form input {
+  min-block-size: 2.75rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.65rem;
+  border: 1px solid #b8c9bd;
+  border-radius: 0.5rem;
+  color: inherit;
+  font: inherit;
+}
+
+.dashboard-date-form input:focus-visible {
+  outline: 3px solid #93c5a5;
+  outline-offset: 2px;
+}
+
+.dashboard-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1rem;
+}
+
+.dashboard-card,
+.dashboard-message {
+  min-inline-size: 0;
+  padding: 1.25rem;
+  border: 1px solid #dce7df;
+  border-radius: 0.75rem;
+  background: #fff;
+  text-align: start;
+}
+
+.dashboard-card h2 {
+  margin-block: 0 0.75rem;
+  font-size: 1.05rem;
+}
+
+.dashboard-card p {
+  line-height: 1.5;
+}
+
+.dashboard-value {
+  margin-block: 0.5rem;
+  font-size: clamp(1.25rem, 3vw, 1.75rem);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-section {
+  margin-block-start: 1rem;
+}
+
+.dashboard-forecast {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1rem;
+}
+
+.dashboard-forecast article {
+  padding: 1rem;
+  border: 1px solid #dce7df;
+  border-radius: 0.5rem;
+}
+
+.dashboard-forecast h3 {
+  margin-block: 0 0.75rem;
+}
+
+.dashboard-forecast p:last-child {
+  margin-block-end: 0;
+}
+
+.dashboard-table-scroll {
+  overflow-x: auto;
+}
+
+.dashboard-table-scroll table {
+  width: 100%;
+  min-inline-size: 38rem;
+  border-collapse: collapse;
+}
+
+.dashboard-table-scroll th,
+.dashboard-table-scroll td {
+  padding-block: 0.75rem;
+  padding-inline: 0.65rem;
+  border-block-end: 1px solid #dce7df;
+  text-align: start;
+  vertical-align: top;
+}
+
+.dashboard-subtotal-note {
+  display: block;
+  margin-block-start: 0.25rem;
+  color: #53675b;
+}
+
+.dashboard-message {
+  width: min(100%, 42rem);
+  margin-inline: auto;
+}
+
+.dashboard-empty {
+  padding: 1rem;
+  border-inline-start: 4px solid #34704e;
+  background: #e8f0ea;
+  line-height: 1.5;
+}
+
+.dashboard-error {
+  color: #8a1f1f;
+  line-height: 1.5;
+}
+
+@media (max-width: 40rem) {
+  .dashboard-card,
+  .dashboard-message {
+    padding: 1rem;
+  }
 }

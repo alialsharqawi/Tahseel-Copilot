@@ -171,7 +171,7 @@ The other database settings are optional. Their defaults are:
 Set `DOMAIN=localhost` for local use. For a public deployment, replace it with the
 public DNS name. The remaining variables in `.env.example` are for future application
 configuration and are not required to start the current Docker Compose stack. This
-includes OpenRouter, embedding, application, and `NEXT_PUBLIC_API_URL` settings.
+includes OpenRouter, embedding, and application settings.
 
 ### 3. Start the stack
 
