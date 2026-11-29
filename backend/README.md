@@ -73,6 +73,20 @@ dimension are selected. No approximate-nearest-neighbor index is created.
 Downgrading to `base` drops these tables, so only use it on a disposable database
 or when intentionally removing the schema.
 
+## Policy document ingestion (T-041)
+
+Owners and Finance Managers can upload UTF-8 Markdown or plain-text policy
+documents through `POST /api/v1/documents`. The endpoint accepts a `file`,
+`document_type`, and optional `effective_date`. It preserves the original source,
+chunks at sentence boundaries with 48-token overlap, generates
+`intfloat/multilingual-e5-small` vectors, and stores chunks transactionally with
+tenant and document metadata. Markdown and text files have no page number.
+
+The per-file limit is 5 MiB and the complete multipart request limit is 6 MiB.
+Unsupported, binary, invalid UTF-8, empty, and unchunkable documents return clear
+client errors. Duplicate document names, types, and effective dates are rejected
+inside a tenant; database unique indexes also protect concurrent uploads.
+
 ## Tenant settings and policy rules
 
 The tenant configuration endpoints are available to Owners and Finance Managers:

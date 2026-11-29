@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 MIN_SECRET_KEY_BYTES = 32
 DEFAULT_ACCESS_TOKEN_TTL_MINUTES = 60
+DEFAULT_DOCUMENT_STORAGE_DIR = "~/.local/share/tahseel/documents"
+DEFAULT_EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
 
 
 class AuthConfigurationError(RuntimeError):
@@ -48,3 +51,15 @@ def get_access_token_ttl_minutes() -> int:
     if ttl < 1:
         raise AuthConfigurationError("ACCESS_TOKEN_TTL_MINUTES must be at least 1.")
     return ttl
+
+
+def get_document_storage_dir() -> Path:
+    """Return the configured persistent directory for original policy documents."""
+    configured = os.getenv("DOCUMENT_STORAGE_DIR", DEFAULT_DOCUMENT_STORAGE_DIR)
+    return Path(configured).expanduser().resolve()
+
+
+def get_embedding_model_name() -> str:
+    """Return the configured multilingual embedding model name."""
+    model_name = os.getenv("EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip()
+    return model_name or DEFAULT_EMBEDDING_MODEL

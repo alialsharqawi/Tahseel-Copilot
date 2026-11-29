@@ -662,13 +662,30 @@ Metadata:
 ```text
 tenant_id
 document_id
-document_type
 policy_type
 customer_id
 effective_date
 section
 page
+text
+embedding
 ```
+
+For T-041, `POST /api/v1/documents` accepts UTF-8 Markdown and plain-text files up
+to 5 MiB. The endpoint is restricted to Owners and Finance Managers. It preserves
+the original in tenant-scoped file storage, parses Markdown headings as section
+metadata, chunks at sentence boundaries, and stores 384-dimensional embeddings
+with the existing `documents` and `document_chunks` fields. Markdown and text
+sources have no page number. Invalid formats, binary content, invalid UTF-8, empty
+documents, and unchunkable content are rejected before database completion.
+The complete multipart request is capped at 6 MiB.
+
+The selected local model is `intfloat/multilingual-e5-small`. Passage vectors use
+the `passage:` prefix and search vectors use `query:`. Chunks are bounded by the
+model's 512-token input limit with up to 48 tokenizer-token overlap. Duplicate
+uploads within one tenant return `409`; database unique indexes enforce the same
+rule for concurrent requests. The existing tenant-scoped data-access layer applies
+the tenant predicate inside vector SQL before ranking and limiting results.
 
 ### RAG safety
 

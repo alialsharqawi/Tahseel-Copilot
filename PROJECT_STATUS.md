@@ -1,6 +1,6 @@
 # Project Status
 
-**Last updated:** 28 November 2026
+**Last updated:** 29 November 2026
 **Phase:** P1 setup and data foundation is substantially complete, while P2 implementation is under way. PR #93 delivered T-016 (tenant settings and policy-rule services), and PR #92 delivered T-013 (the receivables engine). GitHub currently reports **39 merged pull requests** and **54 task issues: 32 open and 22 closed**. Open tasks are assigned to D40 phase milestones by wave: P1 1 open / 14 closed, P2 14 open / 6 closed, P3 15 open, and P4 2 open. **Final defense: Tuesday, 15 December 2026.**
 
 ## Done
@@ -64,6 +64,14 @@
 - Local `.env` now contains a development-only JWT secret; `.env` remains git-ignored and no real secret is committed.
 - Documentation synchronized: `PROJECT_STATUS.md`, `README.md`, and `TEAM.md`.
 - Files changed in this documentation refresh: `PROJECT_STATUS.md`, `README.md`, `TEAM.md`, `CONTRIBUTING.md`.
+
+## T-041 policy ingestion (29 November 2026)
+
+- Implemented authenticated `.md`/`.txt` policy upload, UTF-8 validation, conservative Arabic/English text cleanup, section-aware chunking with 48-token overlap, 384-dimensional multilingual embeddings, tenant-scoped source storage, transactional pgvector writes, and duplicate-ingestion protection.
+- Selected `intfloat/multilingual-e5-small` under D16. The 10-case synthetic retrieval baseline scored Recall@3 10/10 across Arabic, English, and mixed-language queries; this is a curated baseline, not a native-speaker or production-quality claim.
+- Tenant-filtered vector search applies `tenant_id` inside the SQL query before ranking and limiting.
+- PostgreSQL verification used the isolated `tahseel_t041_test` database with pgvector 0.8.7. After stabilizing the pre-existing settings timestamp test with a deterministic clock, the full backend suite passed three consecutive runs (165 passed, 0 failed, 0 skipped per run; 10 warnings).
+- The timestamp-test failure was reproduced on clean `origin/main`; only its test was changed, not T-016 application code.
 
 ## Receivables calculation clarifications (26 November 2026)
 
