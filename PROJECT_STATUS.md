@@ -40,7 +40,7 @@
 ## Next
 
 1. Close the remaining P1 dependencies, including the T-021 seed task and any integration gaps, before treating P1 as fully complete
-2. Continue P2 in dependency order: T-014 risk, T-017 forecast, T-030 import, T-042 policy retrieval, T-043 agent orchestration, T-044 agent tools, and the dashboard tasks
+2. Continue P2 in dependency order: T-014 risk, T-017 forecast, T-030 import, T-042 policy retrieval, T-043 agent orchestration, T-044 agent tools, and the dashboard tasks; T-062's frontend page is implemented, but its sign-in handoff remains open
 3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
 4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
 5. Add slides, demo video, and evaluation results from actual demo runs (updating the live Canva presentation link submitted on the LMS)
@@ -58,7 +58,7 @@
 - Restored the backend dependencies in `backend/.venv` from `backend/requirements-dev.txt`.
 - Backend suite: **118 passed, 6 skipped**; the skipped tests require PostgreSQL integration configuration.
 - Ruff: `ruff check` and `ruff format --check` passed for the backend.
-- Frontend suite: **5 test files passed, 12 tests passed**.
+- Frontend suite: **8 test files passed, 24 tests passed**.
 - Docker Compose local startup was verified after adding `backend/configuration` to `backend/Dockerfile`; the database, backend, frontend, and Caddy proxy are healthy.
 - Direct health checks passed for `http://127.0.0.1:8000/health`, `http://127.0.0.1:3000/api/health`, and `https://localhost/api/health`.
 - Local `.env` now contains a development-only JWT secret; `.env` remains git-ignored and no real secret is committed.
@@ -89,10 +89,19 @@
 - Changed files: `backend/api/v1/dashboard.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/tests/test_auth_and_roles.py`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 
 
+## T-062 executive dashboard frontend (28 November 2026)
+
+- Implemented the responsive bilingual `/dashboard` page with six receivables KPIs, aging, top overdue accounts, Expected Cash windows, high-risk exposure, report dates, and loading/empty/unavailable/error states. Unavailable metrics show the API reason and are not represented as zero.
+- The frontend sends the bearer token from session storage in the `Authorization` header and never sends a tenant identifier. A narrow same-origin Next.js proxy avoids local-development CORS; production uses the existing Caddy API proxy. The backend remains responsible for authorization and tenant scope.
+- **Remaining integration blocker:** there is no frontend sign-in flow or auth provider yet. The page expects the login flow to put the backend `access_token` in `sessionStorage` as `tahseel-access-token`; without that handoff, the dashboard correctly shows an authentication-required state. Do not treat T-062 as end-to-end complete until sign-in is integrated.
+- Validation on Node.js 24.15: `npm exec --yes --package=node@24.15.0 -- vitest run` (24 passed), `npm exec --yes --package=node@24.15.0 -- eslint .` (passed), `npm exec --yes --package=node@24.15.0 -- tsc --noEmit` (passed), and `npm exec --yes --package=node@24.15.0 -- next build` (passed). Browser check at 375px verified Arabic RTL, no page-level horizontal overflow, the tables, and unavailable reasons using a mocked API response.
+- Changed files: `frontend/README.md`, `frontend/app/api/v1/dashboard/executive/route.ts`, `frontend/app/api/v1/dashboard/executive/route.test.ts`, `frontend/app/dashboard/dashboard-api.ts`, `frontend/app/dashboard/dashboard-api.test.ts`, `frontend/app/dashboard/page.tsx`, `frontend/app/dashboard/page.test.tsx`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
+
 ## Open items
 
 | Item | Detail |
 |---|---|
+| T-062 frontend sign-in handoff | No frontend sign-in flow/auth provider exists yet. The dashboard needs the login flow to provide its backend bearer token in session storage before authenticated end-to-end use |
 | T-080 public deployment | Compose/Caddy HTTPS routing and backup/restore documentation are prepared; public certificate and URL verification still require a configured domain, DNS, and VPS |
 | Project Documentation Guidelines | We do not have a copy. We work from an assumed structure (`LMS_Requirements.md`, section 3). Ask the instructor for it if possible |
 | OpenRouter models | Choose after testing tool calling, structured output, and Arabic quality (D12) |
