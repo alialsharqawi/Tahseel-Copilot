@@ -29,7 +29,7 @@ const agingTranslationKeys: Record<string, DashboardTranslationKey> = {
   "1-30": "dashboard.aging.1-30",
   "31-60": "dashboard.aging.31-60",
   "61-90": "dashboard.aging.61-90",
-  "90+": "dashboard.aging.90+",
+  "Over 90": "dashboard.aging.90+",
 };
 
 const reasonTranslationKeys: Record<string, DashboardTranslationKey> = {

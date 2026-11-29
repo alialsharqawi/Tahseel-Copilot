@@ -229,4 +229,20 @@ describe("executive dashboard", () => {
 
     expect(await screen.findByText("Sign in to view the executive dashboard")).toBeTruthy();
   });
+
+  it("translates the Over 90 aging bucket in both locales", async () => {
+    const data = dashboardData();
+    data.aging.buckets = [
+      { key: "Over 90", lower_day: 91, upper_day: null, total: "300.00", disputed: "0" },
+    ];
+    dashboardApiMocks.fetchExecutiveDashboard.mockResolvedValue(data);
+
+    renderDashboard();
+
+    expect(await screen.findByText("Over 90 days overdue")).toBeTruthy();
+    expect(screen.queryByText("Over 90")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch language to Arabic" }));
+    expect(await screen.findByText("متأخر لأكثر من 90 يومًا")).toBeTruthy();
+  });
 });
