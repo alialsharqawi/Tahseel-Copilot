@@ -1,0 +1,65 @@
+{
+  "top_k": 3,
+  "cases": [
+    {
+      "id": "AR-001",
+      "language": "ar",
+      "query": "ما هي مهلة السماح المقررة بعد تاريخ الاستحقاق؟",
+      "relevant_document_ids": ["SD-004"]
+    },
+    {
+      "id": "AR-002",
+      "language": "ar",
+      "query": "ما الإجراء عند تحديد فاتورة على أنها محل نزاع؟",
+      "relevant_document_ids": ["SD-008"]
+    },
+    {
+      "id": "AR-003",
+      "language": "ar",
+      "query": "ما المعلومات التي يسجلها المحصل عند تسجيل وعد بالسداد؟",
+      "relevant_document_ids": ["SD-013"]
+    },
+    {
+      "id": "MIX-001",
+      "language": "mixed",
+      "query": "هل يرسل النظام رسائل WhatsApp أو بريد إلكتروني تلقائيًا؟",
+      "relevant_document_ids": ["SD-012"]
+    },
+    {
+      "id": "EN-001",
+      "language": "en",
+      "query": "How often can collectors contact a customer? What is the contact cadence?",
+      "relevant_document_ids": ["SD-010", "SD-011"]
+    },
+    {
+      "id": "EN-002",
+      "language": "en",
+      "query": "What happens when a payment is returned?",
+      "relevant_document_ids": ["SD-016"]
+    },
+    {
+      "id": "MIX-002",
+      "language": "mixed",
+      "query": "ما الحد المالي الذي يستوجب مراجعة Finance Manager؟",
+      "relevant_document_ids": ["SD-014", "SD-015"]
+    },
+    {
+      "id": "AR-004",
+      "language": "ar",
+      "query": "كيف يتم التعامل مع الدفعات الجزئية؟",
+      "relevant_document_ids": ["SD-006"]
+    },
+    {
+      "id": "EN-003",
+      "language": "en",
+      "query": "How are payments allocated to invoices?",
+      "relevant_document_ids": ["SD-007"]
+    },
+    {
+      "id": "AR-005",
+      "language": "ar",
+      "query": "ما هي شروط الدفع القياسية للحساب؟",
+      "relevant_document_ids": ["SD-001"]
+    }
+  ]
+}

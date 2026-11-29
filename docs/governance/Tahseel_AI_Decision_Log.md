@@ -142,7 +142,9 @@
 - **Chosen:** Embed collector notes in pgvector. Always include the most recent notes, and add semantic recall for older ones.
 - **Not chosen:** Recent-N retrieval only.
 - **Why:** Questions such as "what did we agree last time?" span long histories. It also extends RAG beyond policies, and the cost is small once the ingestion pipeline exists.
-- **Embedding model:** a multilingual model that handles Arabic, run locally in the container (for example the multilingual-e5 family or BGE-M3), or an embeddings API if one is confirmed. Test Arabic and mixed-language retrieval before committing.
+- **Embedding model (selected during T-041):** `intfloat/multilingual-e5-small`, run locally on CPU with 384-dimensional normalized vectors. Policy passages use the `passage:` prefix and queries use the `query:` prefix.
+- **Evaluation:** The 20 synthetic policy documents produced 100 section-aware chunks. On the 10-case synthetic Arabic, English, and mixed-language baseline, E5-small achieved Recall@3 10/10. This is a small curated baseline, not a general-quality or production-accuracy claim; Arabic drafts need native-speaker review.
+- **Not chosen:** embeddings API or larger E5/BGE-M3 alternatives unless re-evaluated and their 768/1024-dimensional vectors are justified. Changing the model requires re-embedding stored policy chunks and customer notes.
 - **Schema (clarified 31 Oct 2026):** notes are short, so the embedding is a column on `customer_notes`. `document_chunks` is only for policy and contract documents.
 
 ### D17. Delivery: production-minded `[Ali]`
@@ -196,7 +198,6 @@
 
 **Open decisions**
 - Pick the specific OpenRouter models after the tool-calling and Arabic tests (D12).
-- Choose the embedding model after an Arabic retrieval test (D16).
 
 Deadlines, the Team Leader, placeholders to fill, and other to-do items are tracked in `PROJECT_STATUS.md`, not here.
 

@@ -955,6 +955,14 @@ def test_initial_migration_renders_all_tables_and_unbounded_vectors() -> None:
         "CREATE UNIQUE INDEX uq_users_tenant_lower_email ON users (tenant_id, lower(email))"
         in result.stdout
     )
+    assert (
+        "CREATE UNIQUE INDEX uq_documents_tenant_name_type_effective_date "
+        "ON documents (tenant_id, name, type, effective_date)" in result.stdout
+    )
+    assert (
+        "CREATE UNIQUE INDEX uq_documents_tenant_name_type_null_effective_date "
+        "ON documents (tenant_id, name, type)" in result.stdout
+    )
     users_unique_index = next(
         idx
         for idx in Base.metadata.tables["users"].indexes
@@ -969,7 +977,7 @@ def test_initial_migration_renders_all_tables_and_unbounded_vectors() -> None:
             "-m",
             "alembic",
             "downgrade",
-            "0003_unique_tenant_user_email:0002_tenant_scoped_foreign_keys",
+            "0004_document_duplicate_guard:0003_unique_tenant_user_email",
             "--sql",
         ],
         cwd=BACKEND_DIR,
@@ -979,7 +987,11 @@ def test_initial_migration_renders_all_tables_and_unbounded_vectors() -> None:
         text=True,
     )
     assert downgrade.returncode == 0, downgrade.stderr
-    assert "DROP INDEX uq_users_tenant_lower_email" in downgrade.stdout
+    assert "DROP INDEX uq_documents_tenant_name_type_effective_date" in downgrade.stdout
+    assert (
+        "DROP INDEX uq_documents_tenant_name_type_null_effective_date"
+        in downgrade.stdout
+    )
 
 
 @pytest.mark.skipif(

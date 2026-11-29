@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
 from fastapi.testclient import TestClient
 
+import configuration.service as configuration_service_module
 from auth.dependencies import AuthenticatedUser, get_current_user, get_tenant_access
 from auth.permissions import Role
 from configuration.schemas import (
@@ -434,11 +435,24 @@ def test_settings_updates_are_audited_with_before_and_after_values() -> None:
     assert created.tenant_id == updated.tenant_id == tenant_id
 
 
-def test_settings_update_persists_updated_at() -> None:
+def test_settings_update_persists_updated_at(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tenant_id = uuid4()
     actor_id = uuid4()
     access = TenantAccessStub(tenant_id)
     service = TenantConfigurationService(access)
+    first_timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    second_timestamp = first_timestamp + timedelta(seconds=1)
+    timestamps = iter((first_timestamp, second_timestamp))
+
+    class FixedDatetime:
+        @classmethod
+        def now(cls, tz: timezone | None = None) -> datetime:
+            value = next(timestamps)
+            return value if tz is None else value.astimezone(tz)
+
+    monkeypatch.setattr(configuration_service_module, "datetime", FixedDatetime)
 
     created = service.put_settings(tenant_id, actor_id, TenantSettingsSchema())
     first_updated_at = created.updated_at
@@ -453,7 +467,8 @@ def test_settings_update_persists_updated_at() -> None:
     )
     updated = service.put_settings(tenant_id, actor_id, changed_settings)
 
-    assert updated.updated_at is not None
+    assert first_updated_at == first_timestamp
+    assert updated.updated_at == second_timestamp
     assert updated.updated_at > first_updated_at
 
 

@@ -4,11 +4,26 @@
 		reverse_proxy backend:8000
 	}
 
+	@policy_upload path /api/v1/documents /api/v1/documents/
+	handle @policy_upload {
+		request_body {
+			max_size 6MiB
+		}
+		reverse_proxy backend:8000
+	}
+
 	handle_path /api/* {
 		reverse_proxy backend:8000
 	}
 
 	handle {
 		reverse_proxy frontend:3000
+	}
+
+	handle_errors {
+		@upload_too_large expression {http.error.status_code} == 413
+		handle @upload_too_large {
+			respond "Upload request body exceeds the 6 MiB limit." 413
+		}
 	}
 }

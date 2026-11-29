@@ -14,6 +14,7 @@ COPY auth ./auth
 COPY core ./core
 COPY db ./db
 COPY configuration ./configuration
+COPY services ./services
 COPY alembic.ini .
 COPY alembic ./alembic
 
