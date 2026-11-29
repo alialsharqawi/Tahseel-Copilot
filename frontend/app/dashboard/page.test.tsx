@@ -158,6 +158,15 @@ function renderDashboard() {
   );
 }
 
+function withinArticleForHeading(name: string) {
+  const article = screen.getByRole("heading", { name }).closest("article");
+  if (!article) {
+    throw new Error(`Expected an article for heading "${name}"`);
+  }
+
+  return within(article);
+}
+
 function mockDashboardResponse(
   body: unknown = dashboardData,
   role = "OWNER",
@@ -229,7 +238,32 @@ describe("ExecutiveDashboardPage", () => {
     const topAccount = screen.getByRole("row", { name: /Disputed Customer/ });
     expect(within(topAccount).getByText("EGP 74.85")).toBeTruthy();
     expect(within(topAccount).getByText("EGP 25.25")).toBeTruthy();
-    expect(screen.getAllByText("Unavailable").length).toBeGreaterThanOrEqual(7);
+
+    const metrics = within(
+      screen.getByRole("region", { name: "Receivables metrics" }),
+    );
+    expect(metrics.getAllByRole("article")).toHaveLength(6);
+    for (const name of [
+      "Total receivables",
+      "Overdue receivables",
+      "Disputed outstanding",
+      "Average days beyond terms (ADBT)",
+      "Days sales outstanding (DSO)",
+      "High-risk exposure",
+    ]) {
+      expect(metrics.getByRole("heading", { name })).toBeTruthy();
+    }
+    expect(
+      withinArticleForHeading("High-risk exposure").getByText("Unavailable"),
+    ).toBeTruthy();
+
+    for (const name of ["Next 7 days", "Next 30 days"]) {
+      const forecastWindow = withinArticleForHeading(name);
+      expect(forecastWindow.getByText("Unavailable")).toBeTruthy();
+      expect(forecastWindow.getByText("Range: Unavailable")).toBeTruthy();
+      expect(forecastWindow.getByText("Confidence: Unavailable")).toBeTruthy();
+    }
+
     expect(screen.getByText("N/A")).toBeTruthy();
   });
 

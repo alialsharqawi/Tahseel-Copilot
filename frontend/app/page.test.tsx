@@ -34,6 +34,16 @@ function renderHome() {
   );
 }
 
+function mockUnauthenticatedSession() {
+  fetchMock.mockImplementation((input) => {
+    if (String(input) !== "/bff/auth/me") {
+      return Promise.reject(new Error(`Unexpected request: ${String(input)}`));
+    }
+
+    return Promise.resolve(new Response(null, { status: 401 }));
+  });
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
@@ -64,18 +74,23 @@ describe("Home authentication and localization", () => {
     expect(screen.getByRole("status").textContent).toBe("Checking your session...");
     resolveSession(new Response(null, { status: 401 }));
     expect(
-      await screen.findByRole("heading", { name: "Sign in to Tahseel" }),
+      await screen.findByRole("heading", {
+        name: /^Sign in to Tahseel$/,
+      }),
     ).toBeTruthy();
   });
 
   it("renders English, switches to Arabic, and updates document direction", async () => {
+    mockUnauthenticatedSession();
     renderHome();
 
     const main = screen.getByRole("main");
     expect(main.getAttribute("lang")).toBe("en");
     expect(main.getAttribute("dir")).toBe("ltr");
     expect(
-      await screen.findByRole("heading", { name: "Sign in to Tahseel" }),
+      await screen.findByRole("heading", {
+        name: /^Sign in to Tahseel$/,
+      }),
     ).toBeTruthy();
     await waitFor(() => {
       expect(document.documentElement.lang).toBe("en");
@@ -114,6 +129,7 @@ describe("Home authentication and localization", () => {
   });
 
   it("restores and persists the saved language preference", async () => {
+    mockUnauthenticatedSession();
     window.localStorage.setItem("tahseel-locale", "ar");
     const { unmount } = renderHome();
 
@@ -137,6 +153,7 @@ describe("Home authentication and localization", () => {
   });
 
   it("uses English when the stored locale is unsupported", async () => {
+    mockUnauthenticatedSession();
     window.localStorage.setItem("tahseel-locale", "fr");
     renderHome();
 
@@ -187,11 +204,17 @@ describe("Home authentication and localization", () => {
     ).toBeTruthy();
     expect(screen.getByRole("link", { name: "Users and roles" })).toBeTruthy();
 
+    document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
     expect(
       await screen.findByRole("heading", { name: "Sign in to Tahseel" }),
     ).toBeTruthy();
+    expect(fetchMock.mock.calls[1][0]).toBe("/bff/auth/logout");
+    expect(fetchMock.mock.calls[1][1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[1][1]?.headers).toEqual({
+      "X-CSRF-Token": csrfToken,
+    });
   });
 
   it("displays login failures accessibly and permits another attempt", async () => {
