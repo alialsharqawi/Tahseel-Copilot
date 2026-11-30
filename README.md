@@ -185,8 +185,24 @@ docker compose ps
 ```
 
 Compose starts PostgreSQL with pgvector, the FastAPI backend, and the Next.js frontend.
-Database migrations are not required for the current starter application's health checks.
-Database-backed features may require migrations later; see `backend/README.md`.
+To apply database migrations and seed optional synthetic demo data for local testing:
+
+1. In `.env`, set `APP_SECRET_KEY` (at least 32 bytes) and the demo login password variables
+   (`DEMO_OWNER_PASSWORD`, `DEMO_FINANCE_MANAGER_PASSWORD`, and `DEMO_COLLECTOR_PASSWORD`,
+   or `DEMO_USER_PASSWORD`; each at least 8 characters with no leading/trailing spaces).
+   Email overrides (`DEMO_OWNER_EMAIL`, `DEMO_FINANCE_MANAGER_EMAIL`,
+   `DEMO_COLLECTOR_1_EMAIL`..`DEMO_COLLECTOR_3_EMAIL`) are optional and default to
+   `@example.synthetic` addresses.
+2. Recreate the backend service if `.env` changed, run migrations, and run the repeatable
+   seed script (it is never executed automatically on app startup):
+
+```bash
+docker compose up -d --build backend
+docker compose exec backend alembic upgrade head
+docker compose exec backend python -m scripts.seed_demo
+```
+
+See `backend/README.md` for full options and non-destructive repeat-run details.
 The Caddy reverse proxy exposes HTTP and HTTPS on ports 80 and 443. Locally, use
 `https://localhost` (Caddy's local certificate may not be trusted automatically).
 Public deployment prerequisites and routing are documented in `deploy/README.md`.

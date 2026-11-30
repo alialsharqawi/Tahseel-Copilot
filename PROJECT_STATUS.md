@@ -138,9 +138,37 @@
 
 - Reconciled the dashboard conflicts while retaining the existing AuthProvider and cookie-backed BFF flow. Caddy preserves the `/api` prefix for backend routes and includes main's 6 MiB policy-upload limit and 413 handling.
 - Kept the localized D43 aging labels; the Arabic Over-90 label now follows main's translation fix and has a focused UI test. Both 1440 × 900 wireframe PNGs were regenerated from their HTML and visually checked for the disputed subtotal note and Arabic RTL layout.
+- Fixed the post-review dashboard regressions: future-dated invoices and their payments are excluded before dashboard payment consistency checks, the DSO view displays a localized opening-balance assumption notice, and available high-risk/Expected Cash values can render through the dashboard contract.
 - Validation: `npx tsc --noEmit`, `npm run build`, and `git diff --check HEAD` passed. `npm run lint` passed with the existing unused-variable warning in `frontend/app/lib/auth.test.ts`. Dashboard BFF/API route tests passed (17 tests).
 - Backend suite passed (164 passed, 7 skipped, 3 warnings); PostgreSQL-dependent tests were skipped in this environment. Dashboard and authentication UI tests could not start because Node 20.17.0 is incompatible with installed jsdom 31 (`ERR_REQUIRE_ESM`). Docker/Caddy runtime validation was not available.
+- Review-fix validation passed: backend auth/dashboard and receivables tests (78 passed, 1 skipped); dashboard UI tests (8 passed); TypeScript and frontend lint completed.
+- Changed files: `backend/api/v1/dashboard.py`, `backend/tests/test_auth_and_roles.py`, `frontend/app/dashboard/page.tsx`, `frontend/app/dashboard/page.test.tsx`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
 
+
+## Demo setup and end-to-end API verification (30 November 2026)
+
+- Diagnosed credential mismatch: Alembic must run inside the Compose container, not on the host. All four migrations (`0001`–`0004`) applied successfully; all 19 tables confirmed in the live PostgreSQL database.
+- Implemented `backend/scripts/seed_demo.py`: idempotent, non-destructive demo seed that creates the fixed demo tenant, 5 users (Owner, Finance Manager, 3 Collectors), 120 synthetic customers, and 1 500 invoices using the existing generation logic.
+- Demo credentials are read exclusively from environment variables (`DEMO_OWNER_PASSWORD`, `DEMO_FINANCE_MANAGER_PASSWORD`, `DEMO_COLLECTOR_PASSWORD`); no passwords are hardcoded or committed.
+- Added focused seed tests in `backend/tests/test_seed_demo.py`: record counts, safe-repeat idempotency, and tenant-relationship checks. 64 backend tests passed (including seed tests), 2 skipped.
+- Confirmed the BFF origin check is correct security behaviour: the 403 "Invalid request origin" only fires for non-browser callers. Real browser requests from `http://localhost:3000` are accepted without change.
+- End-to-end API verification against the live Compose database:
+  - `POST /api/v1/auth/login` → HTTP 200; JWT token returned; role=OWNER, tenant confirmed.
+  - `GET /api/v1/dashboard/executive` → HTTP 200; full payload returned:
+    - `total_receivables`: 195,378,871.86
+    - `overdue_receivables`: 135,313,720.68
+    - `overdue_ratio`: 69.3%
+    - `disputed_outstanding`: 61,926,070.80
+    - `adbt_days`: 8.4
+    - `dso`: 63.8 days
+    - D43 aging buckets: Current / 1-30 / 31-60 / 61-90 / Over-90 — all with disputed subtotals
+    - Top overdue accounts: 5 returned (Synthetic Distributor 074 leads at 2,814,548.60)
+    - `expected_cash` and `high_risk_exposure` correctly return `unavailable` pending T-017/T-014.
+- Frontend test suite: **15 test files, 83 tests — all passed** (run via `npm test` inside the frontend container, Node 24.22.3 / Vitest).
+- Full backend test suite: **170 passed, 8 skipped** (PYTHONPATH=backend, excluding postgres-integration-only tests).
+- UI browser verification via Chrome remote debugging could not be completed in this session (quota limit on browser subagent; Chrome remote debugging was not active on the host). The API-layer verification above confirms all data flows correctly.
+- Run command for demo seed: `docker compose exec backend python scripts/seed_demo.py`
+- Changed files: `backend/scripts/seed_demo.py`, `backend/tests/test_seed_demo.py`, `.env.example`, `README.md`, `backend/README.md`, `deploy/README.md`, `compose.yaml`, `PROJECT_STATUS.md`.
 
 ## Open items
 

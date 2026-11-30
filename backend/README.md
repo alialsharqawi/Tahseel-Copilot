@@ -73,6 +73,19 @@ dimension are selected. No approximate-nearest-neighbor index is created.
 Downgrading to `base` drops these tables, so only use it on a disposable database
 or when intentionally removing the schema.
 
+If `POSTGRES_PASSWORD` in `.env` changes after `postgres_data` was already initialized,
+PostgreSQL does not automatically update the existing role password on container restart.
+Sync the stored role password non-destructively inside the `db` container without deleting
+volumes:
+
+```bash
+docker compose exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+\getenv pg_user POSTGRES_USER
+\getenv pg_pw POSTGRES_PASSWORD
+ALTER USER :"pg_user" WITH PASSWORD :'pg_pw';
+SQL
+```
+
 ## Policy document ingestion (T-041)
 
 Owners and Finance Managers can upload UTF-8 Markdown or plain-text policy
@@ -143,6 +156,43 @@ python backend/scripts/generate_synthetic_data.py
 The default seed is `2026`, and the default reference date is `2026-12-15`.
 Use `--help` to view configurable seed, tenant, reference-date, and output
 options. The fixture does not write to the database and is not a seed script.
+
+## Local demo seeding
+
+`scripts.seed_demo` seeds one demo tenant, Owner, Finance Manager, three Collector
+accounts, default PRD §11–12 `tenant_settings`, and tenant-linked synthetic
+customers, invoices, payments, and promises-to-pay from the canonical synthetic
+fixture/generator. Seeding is manual and is never executed automatically when the API
+starts.
+
+Before running the command, set local demo passwords in `.env` (or in your shell
+environment); passwords are never hardcoded or committed and must be at least 8
+characters with no leading or trailing spaces:
+
+- `DEMO_OWNER_PASSWORD` (default email: `owner@example.synthetic`, override with `DEMO_OWNER_EMAIL`)
+- `DEMO_FINANCE_MANAGER_PASSWORD` (default email: `finance.manager@example.synthetic`, override with `DEMO_FINANCE_MANAGER_EMAIL`)
+- `DEMO_COLLECTOR_PASSWORD` (or per-collector `DEMO_COLLECTOR_1_PASSWORD`, `DEMO_COLLECTOR_2_PASSWORD`, `DEMO_COLLECTOR_3_PASSWORD`; default emails: `collector.1@example.synthetic`..`collector.3@example.synthetic`, overrides: `DEMO_COLLECTOR_1_EMAIL`..`DEMO_COLLECTOR_3_EMAIL`)
+- `DEMO_USER_PASSWORD` (optional shared fallback if role-specific password variables are unset)
+- `DEMO_TENANT_NAME` and `DEMO_TENANT_INDUSTRY` (optional tenant metadata overrides)
+
+Run via Docker Compose after applying migrations (recreate `backend` if `.env` changed):
+
+```bash
+docker compose up -d --build backend
+docker compose exec backend alembic upgrade head
+docker compose exec backend python -m scripts.seed_demo
+```
+
+Or run locally from `backend/` with `DATABASE_URL` set:
+
+```bash
+python -m scripts.seed_demo
+```
+
+Repeat runs are non-destructive: existing tenant, user, settings, and receivables records
+with matching IDs are preserved without overwriting local edits, and missing records are
+inserted transactionally. Use `--help` to view `--tenant-id`, `--seed`,
+`--reference-date`, and `--fixture` options.
 
 PostgreSQL integration tests use `TEST_DATABASE_URL`. It must point to a
 disposable PostgreSQL database with pgvector enabled; the migration integration
