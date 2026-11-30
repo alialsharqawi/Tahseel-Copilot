@@ -171,9 +171,14 @@ The other database settings are optional. Their defaults are:
 | `POSTGRES_PORT` | `5432` |
 
 Set `DOMAIN=localhost` for local use. For a public deployment, replace it with the
-public DNS name. The remaining variables in `.env.example` are for future application
-configuration and are not required to start the current Docker Compose stack. This
-includes OpenRouter, embedding, and application settings.
+public DNS name.
+`ALLOWED_ORIGINS` is the comma-separated list of browser origins accepted by the
+frontend BFF. The local defaults allow `http://localhost:3000` and `https://localhost`;
+Compose also adds `https://${DOMAIN}` for the configured proxy hostname.
+
+The other variables in `.env.example` are for future application configuration and
+are not required to start the current Docker Compose stack. This includes OpenRouter
+and embedding settings.
 
 ### 3. Start the stack
 
