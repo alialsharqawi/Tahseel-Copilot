@@ -4,7 +4,9 @@ import os
 import re
 import subprocess
 import sys
+import importlib.util
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import (
@@ -94,6 +96,7 @@ EXPECTED_COLUMNS = {
         "recorded_by",
         "created_at",
         "resolved_at",
+        "deleted_at",
     },
     "customer_notes": {
         "id",
@@ -575,6 +578,17 @@ EXPECTED_INDEXES = {
         "ix_invoices_tenant_customer_due": ("tenant_id", "customer_id", "due_date")
     },
     "payments": {"ix_payments_tenant_invoice": ("tenant_id", "invoice_id")},
+    "promises_to_pay": {
+        "ix_promises_to_pay_tenant_customer_deleted": (
+            "tenant_id",
+            "customer_id",
+            "deleted_at",
+        ),
+        "uq_promises_to_pay_tenant_invoice_active": (
+            "tenant_id",
+            "invoice_id",
+        ),
+    },
     "customer_notes": {"ix_customer_notes_tenant_id": ("tenant_id",)},
     "document_chunks": {"ix_document_chunks_tenant_id": ("tenant_id",)},
 }
@@ -590,7 +604,7 @@ EXPECTED_NULLABLE_COLUMNS = {
         "contact_person",
     },
     "invoices": {"dispute_reason", "disputed_by", "disputed_at"},
-    "promises_to_pay": {"resolved_at"},
+    "promises_to_pay": {"resolved_at", "deleted_at"},
     "customer_notes": {"embedding", "deleted_at"},
     "agent_runs": {
         "output",
@@ -658,7 +672,7 @@ DATETIME_COLUMNS = {
         "customers": ("created_at",),
         "invoices": ("disputed_at", "created_at"),
         "payments": ("created_at",),
-        "promises_to_pay": ("created_at", "resolved_at"),
+        "promises_to_pay": ("created_at", "resolved_at", "deleted_at"),
         "customer_notes": ("created_at", "deleted_at"),
         "recommendations": ("decided_at", "created_at"),
         "draft_versions": ("created_at",),
@@ -864,6 +878,14 @@ def test_documented_enum_checks_indexes_and_unique_constraint() -> None:
         }
         assert actual_indexes == expected_indexes
 
+    promise_indexes = {
+        index.name: index for index in Base.metadata.tables["promises_to_pay"].indexes
+    }
+    active_invoice_index = promise_indexes["uq_promises_to_pay_tenant_invoice_active"]
+    assert active_invoice_index.unique
+    postgresql_options = active_invoice_index.dialect_options["postgresql"]
+    assert str(postgresql_options["where"]) == "deleted_at IS NULL"
+
     invoice_unique_constraints = {
         constraint.name: tuple(column.name for column in constraint.columns)
         for constraint in Base.metadata.tables["invoices"].constraints
@@ -992,6 +1014,32 @@ def test_initial_migration_renders_all_tables_and_unbounded_vectors() -> None:
         "DROP INDEX uq_documents_tenant_name_type_null_effective_date"
         in downgrade.stdout
     )
+
+
+def test_customer_memory_migration_refuses_existing_active_duplicates() -> None:
+    migration_path = (
+        BACKEND_DIR / "alembic" / "versions" / "0006_customer_memory_soft_delete.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "customer_memory_soft_delete_migration",
+        migration_path,
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    connection = Mock()
+    connection.execute.return_value.first.return_value = ("tenant", "invoice")
+    with pytest.raises(RuntimeError, match="duplicate records require manual review"):
+        migration._assert_no_active_duplicate_promises(connection)
+
+    query = str(connection.execute.call_args.args[0]).lower()
+    assert "where deleted_at is null" in query
+    assert "group by tenant_id, invoice_id" in query
+    assert "having count(*) > 1" in query
+
+    connection.execute.return_value.first.return_value = None
+    migration._assert_no_active_duplicate_promises(connection)
 
 
 @pytest.mark.skipif(

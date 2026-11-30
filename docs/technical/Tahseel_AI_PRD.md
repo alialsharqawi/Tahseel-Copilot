@@ -1078,6 +1078,7 @@ status                 (pending | kept | broken)
 recorded_by
 created_at
 resolved_at
+deleted_at
 ```
 
 A human records a promise. The status is rule-derived: `kept` when payments reach the promised amount by the promise date plus the grace period (`promise_grace_days`, default 2), otherwise `broken` after that date.
