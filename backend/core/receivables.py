@@ -48,6 +48,7 @@ class InvoiceResult:
     credit_balance: Decimal
     disputed: bool
     days_overdue: int | None
+    final_settlement_date: date | None
 
 
 @dataclass(frozen=True)
@@ -261,17 +262,6 @@ def calculate_receivables(
             if disputed:
                 disputed_totals[bucket_label] += balance
 
-        invoice_results.append(
-            InvoiceResult(
-                customer_id=invoice.customer_id,
-                invoice_number=invoice.invoice_number,
-                balance=balance,
-                credit_balance=credit_balance,
-                disputed=disputed,
-                days_overdue=days_overdue,
-            )
-        )
-
         daily_payments: dict[date, Decimal] = defaultdict(lambda: ZERO)
         for item in invoice_payments:
             daily_payments[item.payment_date] += item.amount
@@ -289,6 +279,18 @@ def calculate_receivables(
             adbt_differences.append(
                 Decimal((final_settlement_date - invoice.due_date).days)
             )
+
+        invoice_results.append(
+            InvoiceResult(
+                customer_id=invoice.customer_id,
+                invoice_number=invoice.invoice_number,
+                balance=balance,
+                credit_balance=credit_balance,
+                disputed=disputed,
+                days_overdue=days_overdue,
+                final_settlement_date=final_settlement_date,
+            )
+        )
 
     overdue_ratio = (
         overdue_amount / total_outstanding if total_outstanding != ZERO else None

@@ -370,7 +370,7 @@ class AgentRun(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_estimate: Mapped[Decimal | None] = mapped_column(
-        Numeric(10, 4),
+        Numeric(12, 8),
         nullable=True,
     )
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)

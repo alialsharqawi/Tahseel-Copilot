@@ -21,9 +21,10 @@ backend is healthy, and Caddy after both app services are healthy. The database 
 check uses `pg_isready`; the backend, frontend, and proxy check their health endpoints.
 The backend and database share the `database` network. Caddy bridges separate
 `backend_proxy` and `frontend_proxy` networks to reach each app; the frontend and
-backend do not share a network with each other. On first database initialization, the
-SQL file in `database/init/` enables `vector`. PostgreSQL only runs initialization
-files when its data directory is empty.
+backend do not share a network with each other. On first database initialization, the SQL file in `database/init/` enables `vector`.
+PostgreSQL only runs initialization files and sets the initial `POSTGRES_PASSWORD` when
+its data directory is empty; if `POSTGRES_PASSWORD` is changed later in `.env`, sync
+the database role password manually instead of deleting `postgres_data`.
 
 ### Volume safety
 

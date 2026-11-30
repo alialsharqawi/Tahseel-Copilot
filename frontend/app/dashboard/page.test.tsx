@@ -1,248 +1,409 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ExecutiveDashboardPage from "./page";
+import { AuthProvider } from "../components/auth-provider";
 import { LocaleProvider } from "../i18n/locale-provider";
-import {
-  DashboardAuthError,
-  type ExecutiveDashboardResponse,
-} from "./dashboard-api";
 
-const dashboardApiMocks = vi.hoisted(() => ({
-  fetchExecutiveDashboard: vi.fn(),
-  getAccessToken: vi.fn(),
-}));
+const authenticatedUser = {
+  id: "user-123",
+  tenant_id: "tenant-456",
+  name: "Test User",
+  email: "test@example.com",
+  role: "OWNER",
+  created_at: "2026-11-29T10:00:00Z",
+};
 
-vi.mock("./dashboard-api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./dashboard-api")>();
-  return {
-    ...actual,
-    fetchExecutiveDashboard: dashboardApiMocks.fetchExecutiveDashboard,
-    getAccessToken: dashboardApiMocks.getAccessToken,
-  };
-});
-
-function dashboardData(): ExecutiveDashboardResponse {
-  return {
-    report_date: "2026-11-28",
-    period_start: "2026-11-01",
-    period_end: "2026-11-28",
-    data_state: "available",
-    kpis: {
-      availability: "available",
-      total_receivables: "1200.00",
-      overdue_receivables: "300.00",
-      overdue_ratio: "0.25",
-      disputed_outstanding: "50.00",
-      adbt_days: "4.5",
-      dso: {
-        value: "30",
-        opening_ar_assumed: true,
-        null_reason: null,
-      },
-      high_risk_exposure: {
-        availability: "unavailable",
-        value: null,
-        reason: "risk_service_not_implemented",
-      },
+const dashboardData = {
+  report_date: "2026-11-30",
+  period_start: "2026-11-01",
+  period_end: "2026-11-30",
+  data_state: "available",
+  kpis: {
+    availability: "available",
+    total_receivables: "9007199254740993.05",
+    overdue_receivables: "74.85",
+    overdue_ratio: "0.375",
+    disputed_outstanding: "25.25",
+    adbt_days: "-2.5",
+    dso: {
+      value: null,
+      opening_ar_assumed: true,
+      null_reason: "zero_credit_sales",
     },
-    expected_cash: {
+    high_risk_exposure: {
       availability: "unavailable",
-      reason: "forecast_service_not_implemented",
-      next_7_days: { low: null, expected: null, high: null, confidence: null },
-      next_30_days: { low: null, expected: null, high: null, confidence: null },
+      value: null,
+      reason: "risk_service_not_implemented",
     },
-    aging: {
-      availability: "available",
-      buckets: [
-        { key: "Current", lower_day: null, upper_day: null, total: "900.00", disputed: "0" },
-        { key: "1-30", lower_day: 1, upper_day: 30, total: "200.00", disputed: "50.00" },
-      ],
+  },
+  expected_cash: {
+    availability: "unavailable",
+    reason: "forecast_service_not_implemented",
+    next_7_days: {
+      low: null,
+      expected: null,
+      high: null,
+      confidence: null,
     },
-    top_accounts: {
-      availability: "available",
-      ordering: "overdue_amount_descending",
-      items: [
-        {
-          customer_id: "customer-1",
-          customer_name: "Customer One",
-          overdue_amount: "300.00",
-          disputed_overdue_amount: "50.00",
-        },
-      ],
+    next_30_days: {
+      low: null,
+      expected: null,
+      high: null,
+      confidence: null,
     },
-  };
+  },
+  aging: {
+    availability: "available",
+    buckets: [
+      {
+        key: "Current",
+        lower_day: null,
+        upper_day: null,
+        total: "0.00",
+        disputed: "0.00",
+      },
+      {
+        key: "1-30",
+        lower_day: 1,
+        upper_day: 30,
+        total: "74.85",
+        disputed: "25.25",
+      },
+      {
+        key: "31-60",
+        lower_day: 31,
+        upper_day: 60,
+        total: "0.00",
+        disputed: "0.00",
+      },
+      {
+        key: "61-90",
+        lower_day: 61,
+        upper_day: 90,
+        total: "0.00",
+        disputed: "0.00",
+      },
+      {
+        key: "Over 90",
+        lower_day: 91,
+        upper_day: null,
+        total: "0.00",
+        disputed: "0.00",
+      },
+    ],
+  },
+  top_accounts: {
+    availability: "available",
+    ordering: "overdue_amount_descending",
+    items: [
+      {
+        customer_id: "customer-1",
+        customer_name: "Disputed Customer",
+        overdue_amount: "74.85",
+        disputed_overdue_amount: "25.25",
+      },
+    ],
+  },
+};
+
+const emptyDashboardData = {
+  ...dashboardData,
+  data_state: "empty",
+  kpis: {
+    ...dashboardData.kpis,
+    total_receivables: "0.00",
+    overdue_receivables: "0.00",
+    overdue_ratio: null,
+    disputed_outstanding: "0.00",
+    adbt_days: null,
+  },
+  aging: {
+    ...dashboardData.aging,
+    buckets: dashboardData.aging.buckets.map((bucket) => ({
+      ...bucket,
+      total: "0.00",
+      disputed: "0.00",
+    })),
+  },
+  top_accounts: {
+    ...dashboardData.top_accounts,
+    items: [],
+  },
+};
+
+const fetchMock = vi.fn<typeof fetch>();
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 function renderDashboard() {
   return render(
     <LocaleProvider>
-      <ExecutiveDashboardPage />
+      <AuthProvider>
+        <ExecutiveDashboardPage />
+      </AuthProvider>
     </LocaleProvider>,
   );
 }
 
+function withinArticleForHeading(name: string) {
+  const article = screen.getByRole("heading", { name }).closest("article");
+  if (!article) {
+    throw new Error(`Expected an article for heading "${name}"`);
+  }
+
+  return within(article);
+}
+
+function mockDashboardResponse(
+  body: unknown = dashboardData,
+  role = "OWNER",
+) {
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    if (url === "/bff/auth/me") {
+      return Promise.resolve(
+        jsonResponse({ user: { ...authenticatedUser, role } }),
+      );
+    }
+    if (url.startsWith("/bff/dashboard/executive?")) {
+      return Promise.resolve(jsonResponse(body));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+}
+
 beforeEach(() => {
   window.localStorage.clear();
-  dashboardApiMocks.getAccessToken.mockReturnValue("test-session-token");
-  dashboardApiMocks.fetchExecutiveDashboard.mockReset();
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
 });
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
-describe("executive dashboard", () => {
-  it("shows a loading state while the API request is pending", () => {
-    dashboardApiMocks.fetchExecutiveDashboard.mockReturnValue(new Promise(() => {}));
+describe("ExecutiveDashboardPage", () => {
+  it("shows a loading state while the dashboard request is pending", async () => {
+    let resolveDashboard!: (response: Response) => void;
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ user: authenticatedUser }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDashboard = resolve;
+          }),
+      );
 
     renderDashboard();
 
-    expect(screen.getByRole("status").textContent).toContain("Loading dashboard");
+    expect(await screen.findByText("Loading dashboard...")).toBeTruthy();
+    resolveDashboard(jsonResponse(dashboardData));
+    expect(await screen.findByText("EGP 9007199254740993.05")).toBeTruthy();
   });
 
-  it("renders API values, report dates, aging, accounts, and explicit unavailable reasons", async () => {
-    dashboardApiMocks.fetchExecutiveDashboard.mockResolvedValue(dashboardData());
-
+  it("renders live decimal strings, disputed subtotals, and unavailable metrics", async () => {
+    mockDashboardResponse();
     renderDashboard();
 
-    expect(await screen.findByText("Customer One")).toBeTruthy();
-    expect(
-      screen.getByText(
-        (_text, element) =>
-          element?.tagName === "BDI" && element.textContent?.includes("1,200.00") === true,
-      ),
-    ).toBeTruthy();
-    expect(screen.getByText("25%")).toBeTruthy();
-    expect(screen.getByText("Nov 28, 2026")).toBeTruthy();
-    expect(screen.getByText(/risk_service_not_implemented/)).toBeTruthy();
-    expect(screen.getByText(/forecast_service_not_implemented/)).toBeTruthy();
-    expect(screen.getByText("1–30 days overdue")).toBeTruthy();
-  });
+    expect(await screen.findByText("EGP 9007199254740993.05")).toBeTruthy();
+    expect(screen.getAllByText("EGP 74.85").length).toBeGreaterThan(1);
+    expect(screen.getAllByText("EGP 25.25").length).toBeGreaterThan(1);
+    expect(screen.getByText("37.5%")).toBeTruthy();
+    expect(screen.getByText("-2.5 days")).toBeTruthy();
 
-  it("renders available 7-day and 30-day cash windows and risk exposure", async () => {
-    const data = dashboardData();
-    data.expected_cash = {
-      availability: "available",
-      reason: null,
-      next_7_days: {
-        low: "80.00",
-        expected: "100.00",
-        high: "120.00",
-        confidence: "medium",
-      },
-      next_30_days: {
-        low: "250.00",
-        expected: "300.00",
-        high: "350.00",
-        confidence: "high",
-      },
-    };
-    data.kpis.high_risk_exposure = {
-      availability: "available",
-      value: "72.40",
-      reason: null,
-    };
-    dashboardApiMocks.fetchExecutiveDashboard.mockResolvedValue(data);
-
-    renderDashboard();
-
-    expect(await screen.findByText("Next 7 days")).toBeTruthy();
-    expect(screen.getByText("Next 30 days")).toBeTruthy();
-    expect(screen.getByText("medium")).toBeTruthy();
-    expect(screen.getByText("high")).toBeTruthy();
-    expect(
-      screen.getByText(
-        (_text, element) =>
-          element?.tagName === "BDI" && element.textContent?.includes("72.40") === true,
-      ),
-    ).toBeTruthy();
-  });
-
-  it("shows an empty-data state without hiding API-returned values", async () => {
-    const data = dashboardData();
-    data.data_state = "empty";
-    data.top_accounts.items = [];
-    data.kpis.total_receivables = "0";
-    data.kpis.overdue_receivables = "0";
-    data.kpis.overdue_ratio = null;
-    data.kpis.disputed_outstanding = "0";
-    data.kpis.adbt_days = null;
-    data.kpis.dso.value = null;
-    data.kpis.dso.null_reason = "zero_credit_sales";
-    data.aging.buckets = data.aging.buckets.map((bucket) => ({
-      ...bucket,
-      total: "0",
-      disputed: "0",
-    }));
-    dashboardApiMocks.fetchExecutiveDashboard.mockResolvedValue(data);
-
-    renderDashboard();
-
-    expect(await screen.findByText(/No receivables were found/)).toBeTruthy();
-    expect(screen.getByText("No overdue accounts were returned.")).toBeTruthy();
-    const totalReceivablesLabel = screen.getByText("Total receivables");
-    expect(totalReceivablesLabel.parentElement?.querySelector("dd")?.textContent).toContain(
-      "0.00",
-    );
-  });
-
-  it("renders API errors and offers retry", async () => {
-    dashboardApiMocks.fetchExecutiveDashboard.mockRejectedValue(new Error("network error"));
-
-    renderDashboard();
-
-    expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(screen.getByText("The dashboard could not be loaded")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => {
-      expect(dashboardApiMocks.fetchExecutiveDashboard).toHaveBeenCalledTimes(2);
+    const overdueBucket = screen.getByRole("row", {
+      name: /1–30 days overdue/,
     });
-  });
+    expect(within(overdueBucket).getByText("EGP 74.85")).toBeTruthy();
+    expect(within(overdueBucket).getByText("EGP 25.25")).toBeTruthy();
+    expect(
+      within(overdueBucket).getByText("Included in total"),
+    ).toBeTruthy();
 
-  it("renders Arabic text and RTL direction after changing the locale", async () => {
-    dashboardApiMocks.fetchExecutiveDashboard.mockResolvedValue(dashboardData());
+    const topAccount = screen.getByRole("row", { name: /Disputed Customer/ });
+    expect(within(topAccount).getByText("EGP 74.85")).toBeTruthy();
+    expect(within(topAccount).getByText("EGP 25.25")).toBeTruthy();
 
-    renderDashboard();
-
-    expect(await screen.findByText("Customer One")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Switch language to Arabic" }));
-
-    expect(screen.getByRole("main").getAttribute("lang")).toBe("ar");
-    expect(screen.getByRole("main").getAttribute("dir")).toBe("rtl");
-    expect(screen.getByRole("heading", { name: "لوحة المعلومات التنفيذية" })).toBeTruthy();
-    expect(screen.getByText("العميل")).toBeTruthy();
-    const localizedAmount = screen.getByText(
-      (_text, element) =>
-        element?.tagName === "BDI" && element.textContent?.includes("1,200.00") === true,
+    const metrics = within(
+      screen.getByRole("region", { name: "Receivables metrics" }),
     );
-    expect(localizedAmount.textContent).toMatch(/[0-9]/);
-    expect(localizedAmount.textContent).not.toMatch(/[٠-٩۰-۹]/);
+    expect(metrics.getAllByRole("article")).toHaveLength(6);
+    for (const name of [
+      "Total receivables",
+      "Overdue receivables",
+      "Disputed outstanding",
+      "Average days beyond terms (ADBT)",
+      "Days sales outstanding (DSO)",
+      "High-risk exposure",
+    ]) {
+      expect(metrics.getByRole("heading", { name })).toBeTruthy();
+    }
+    expect(
+      withinArticleForHeading("High-risk exposure").getByText("Unavailable"),
+    ).toBeTruthy();
+
+    for (const name of ["Next 7 days", "Next 30 days"]) {
+      const forecastWindow = withinArticleForHeading(name);
+      expect(forecastWindow.getByText("Unavailable")).toBeTruthy();
+      expect(forecastWindow.getByText("Range: Unavailable")).toBeTruthy();
+      expect(forecastWindow.getByText("Confidence: Unavailable")).toBeTruthy();
+    }
+
+    expect(screen.getByText("N/A")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Opening receivables were unavailable and were assumed to be zero.",
+      ),
+    ).toBeTruthy();
   });
 
-  it("shows an authentication-required state when no bearer token is available", async () => {
-    dashboardApiMocks.getAccessToken.mockReturnValue(null);
-    dashboardApiMocks.fetchExecutiveDashboard.mockRejectedValue(new DashboardAuthError());
+  it("renders available high-risk exposure and expected-cash values", async () => {
+    mockDashboardResponse({
+      ...dashboardData,
+      kpis: {
+        ...dashboardData.kpis,
+        dso: {
+          value: "45.25",
+          opening_ar_assumed: false,
+          null_reason: null,
+        },
+        high_risk_exposure: {
+          availability: "available",
+          value: "125.50",
+          reason: null,
+        },
+      },
+      expected_cash: {
+        availability: "available",
+        reason: null,
+        next_7_days: {
+          low: "80.00",
+          expected: "100.00",
+          high: "120.00",
+          confidence: "medium",
+        },
+        next_30_days: {
+          low: "300.00",
+          expected: "350.00",
+          high: "400.00",
+          confidence: "high",
+        },
+      },
+    });
+    renderDashboard();
+
+    expect(await screen.findByText("EGP 125.50")).toBeTruthy();
+    expect(screen.getByText("EGP 100.00")).toBeTruthy();
+    expect(screen.getByText("EGP 350.00")).toBeTruthy();
+    expect(
+      screen.getByText("Range: EGP 80.00 – EGP 120.00"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Confidence: medium"),
+    ).toBeTruthy();
+  });
+
+  it("shows an empty state while retaining backend-provided zero values", async () => {
+    mockDashboardResponse(emptyDashboardData);
+    renderDashboard();
+
+    expect(
+      await screen.findByText(
+        "No receivables were found for this reporting period.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getAllByText("EGP 0.00").length).toBeGreaterThan(0);
+  });
+
+  it("shows a translated service error and retries the BFF request", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ user: authenticatedUser }))
+      .mockResolvedValueOnce(
+        jsonResponse({ detail: "Dashboard service unavailable" }, 503),
+      )
+      .mockResolvedValueOnce(jsonResponse(dashboardData));
 
     renderDashboard();
 
-    expect(await screen.findByText("Sign in to view the executive dashboard")).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "The dashboard service is unavailable. Please try again.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText("EGP 9007199254740993.05"),
+    ).toBeTruthy();
   });
 
-  it("translates the Over 90 aging bucket in both locales", async () => {
-    const data = dashboardData();
-    data.aging.buckets = [
-      { key: "Over 90", lower_day: 91, upper_day: null, total: "300.00", disputed: "0" },
-    ];
-    dashboardApiMocks.fetchExecutiveDashboard.mockResolvedValue(data);
+  it("preserves Arabic translations and RTL direction", async () => {
+    mockDashboardResponse();
+    window.localStorage.setItem("tahseel-locale", "ar");
+    renderDashboard();
 
+    const main = await screen.findByRole("main");
+    await waitFor(() => {
+      expect(main.getAttribute("dir")).toBe("rtl");
+      expect(main.getAttribute("lang")).toBe("ar");
+    });
+    expect(
+      screen.getByRole("heading", { name: "لوحة المعلومات التنفيذية" }),
+    ).toBeTruthy();
+    expect((await screen.findAllByText("غير متاح")).length).toBeGreaterThan(0);
+  });
+
+  it("translates the Over 90 aging bucket in English and Arabic", async () => {
+    const data = {
+      ...dashboardData,
+      aging: {
+        ...dashboardData.aging,
+        buckets: [
+          {
+            key: "Over 90",
+            lower_day: 91,
+            upper_day: null,
+            total: "0.00",
+            disputed: "0.00",
+          },
+        ],
+      },
+    };
+    mockDashboardResponse(data);
     renderDashboard();
 
     expect(await screen.findByText("Over 90 days overdue")).toBeTruthy();
-    expect(screen.queryByText("Over 90")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Switch language to Arabic" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch language to Arabic" }),
+    );
     expect(await screen.findByText("متأخر لأكثر من 90 يومًا")).toBeTruthy();
+  });
+
+  it("does not fetch dashboard data for a collector", async () => {
+    mockDashboardResponse(dashboardData, "COLLECTOR");
+    renderDashboard();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "You do not have permission to view this dashboard.",
+    );
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).startsWith("/bff/dashboard/executive?"),
+      ),
+    ).toBe(false);
   });
 });

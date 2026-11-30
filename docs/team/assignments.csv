@@ -44,6 +44,7 @@ T-049,Recommendations and the approval gate,7,Core,L,Mariam,Ali Al-Sharqawi,0.27
 T-061,Import screen,7,Core,M,Mariam,Ali Al-Sharqawi,0.56,,
 T-070,Evaluation harness and the basic eval sets,7,Core,L,Alaa,Fatma Eissa,0.4,stretch: the assignee is still learning a primary skill; pair with the reviewer,
 T-032,Receivables Health Report endpoint,7,Should,M,Fatma Eissa,Ali Al-Sharqawi,0.5,stretch: the assignee is still learning a primary skill; pair with the reviewer,
+T-100,"App shell and dashboard alignment with wireframes",7,Core,L,Ali Al-Sharqawi,,1.0,,Assigned to Ali Al-Sharqawi by the owner; reviewer remains to be assigned.
 T-050,Tasks and the append-only audit log,8,Core,M,Mariam,Ali Al-Sharqawi,0.27,stretch: the assignee is still learning a primary skill; pair with the reviewer,
 T-063,Collection Queue screen,8,Core,M,Mariam,Ali Al-Sharqawi,0.56,,
 T-065,AI recommendation panel with all states,8,Core,L,Mariam,Ali Al-Sharqawi,0.5,stretch: the assignee is still learning a primary skill; pair with the reviewer,

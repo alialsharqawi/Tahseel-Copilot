@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from auth.dependencies import AuthenticatedUser, get_current_user, get_tenant_access
 from auth.permissions import Role
@@ -31,12 +31,23 @@ class FakeDatabase:
     def __init__(self) -> None:
         self.commits = 0
         self.rollbacks = 0
+        self.fail_on_commit_integrity = False
+        self.on_rollback = None
 
     def commit(self) -> None:
+        if self.fail_on_commit_integrity:
+            orig = SimpleNamespace(
+                diag=SimpleNamespace(
+                    constraint_name="uq_documents_tenant_name_type_effective_date"
+                )
+            )
+            raise IntegrityError("INSERT INTO documents", {}, orig)
         self.commits += 1
 
     def rollback(self) -> None:
         self.rollbacks += 1
+        if self.on_rollback is not None:
+            self.on_rollback()
 
 
 class FakeTenantAccess:
@@ -61,6 +72,10 @@ class FakeTenantAccess:
             self.chunks.append(record)
         return record
 
+    def clear_pending_records(self) -> None:
+        self.documents.clear()
+        self.chunks.clear()
+
 
 class FakeEmbeddings:
     def passage_token_count(self, text: str) -> int:
@@ -84,6 +99,7 @@ def policy_upload(
     )
     access = FakeTenantAccess(tenant_id)
     db = FakeDatabase()
+    db.on_rollback = access.clear_pending_records
     monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(tmp_path))
 
     def database_dependency() -> Iterator[FakeDatabase]:
@@ -331,4 +347,28 @@ def test_database_failure_rolls_back_and_removes_uploaded_source(
     assert response.status_code == 500
     assert response.json()["detail"] == "The document could not be stored."
     assert db.rollbacks == 1
+    assert list(tmp_path.rglob("*.*")) == []
+
+
+def test_duplicate_unique_constraint_rolls_back_and_removes_uploaded_source(
+    policy_upload: tuple[TestClient, FakeTenantAccess, FakeDatabase, AuthenticatedUser],
+    tmp_path: Path,
+) -> None:
+    client, access, db, _ = policy_upload
+    db.fail_on_commit_integrity = True
+
+    response = client.post(
+        "/api/v1/documents",
+        files={"file": ("policy.md", b"## Policy\nText.", "text/markdown")},
+        data={"document_type": "credit_policy"},
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "The same document already exists in this tenant."
+    }
+    assert db.commits == 0
+    assert db.rollbacks == 1
+    assert access.documents == []
+    assert access.chunks == []
     assert list(tmp_path.rglob("*.*")) == []

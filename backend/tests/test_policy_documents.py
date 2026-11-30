@@ -116,3 +116,26 @@ def test_chunking_applies_overlap_when_a_sentence_exceeds_the_limit() -> None:
         "five six seven eight",
         "seven eight nine ten.",
     ]
+
+
+def test_chunking_preserves_arabic_text_with_prefix_and_special_token_budget() -> None:
+    words = [f"كلمة{i}" for i in range(700)]
+    source = " ".join(words)
+
+    def token_count(value: str) -> int:
+        return len("passage:".split()) + len(value.split()) + 2
+
+    chunks = chunk_policy_passages(
+        [PolicyPassage(source, "§4.1")],
+        token_count=token_count,
+        max_tokens=512,
+        overlap_tokens=48,
+    )
+
+    assert chunks
+    assert all(chunk.text.split() for chunk in chunks)
+    assert all(chunk.section == "§4.1" for chunk in chunks)
+    assert all(token_count(chunk.text) <= 512 for chunk in chunks)
+
+    combined = " ".join(chunk.text for chunk in chunks)
+    assert all(word in combined for word in words)

@@ -2,6 +2,27 @@
 
 FastAPI application for authentication, tenant isolation, receivables, policy rules, agent tools, and audit logging.
 
+## LLM client (T-040)
+
+`services.llm_client.LLMClient` is the shared async OpenRouter chat-completions
+interface. It accepts OpenAI-compatible messages and optional tool schemas, chooses
+the model for `agent`, `draft`, or `column_mapping`, retries transient failures,
+then attempts `OPENROUTER_FALLBACK_MODEL`. Each result includes the actual model,
+prompt and completion tokens, OpenRouter's reported cost when available, and
+request latency. The client requests usage metadata from OpenRouter.
+
+Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. `OPENROUTER_MODEL_AGENT`,
+`OPENROUTER_MODEL_DRAFT`, and `OPENROUTER_MODEL_COLUMN_MAPPING` are optional
+overrides and default to `OPENROUTER_MODEL`. `OPENROUTER_FALLBACK_MODEL` is
+optional. `LLM_TIMEOUT_SECONDS` defaults to 30, `LLM_RETRIES` to 2 retries per
+model, and `LLM_RETRY_BACKOFF_SECONDS` to 0.25 seconds before exponential
+backoff. These settings are listed in the root `.env.example`.
+
+After each call, pass the result and the pending `AgentRun` row to
+`record_agent_run_usage`; it accumulates model usage, cost, and latency on that
+row. The caller saves it in the same database transaction as the rest of the run.
+Do not log the prompt, completion, or API key.
+
 ## Run locally
 
 Use Python 3.11 or newer. From this directory, create and activate a virtual environment,
@@ -10,7 +31,8 @@ then install the runtime dependencies:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+pip install --no-cache-dir -r requirements.txt
 uvicorn main:app --reload
 ```
 
@@ -73,6 +95,19 @@ dimension are selected. No approximate-nearest-neighbor index is created.
 Downgrading to `base` drops these tables, so only use it on a disposable database
 or when intentionally removing the schema.
 
+If `POSTGRES_PASSWORD` in `.env` changes after `postgres_data` was already initialized,
+PostgreSQL does not automatically update the existing role password on container restart.
+Sync the stored role password non-destructively inside the `db` container without deleting
+volumes:
+
+```bash
+docker compose exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+\getenv pg_user POSTGRES_USER
+\getenv pg_pw POSTGRES_PASSWORD
+ALTER USER :"pg_user" WITH PASSWORD :'pg_pw';
+SQL
+```
+
 ## Policy document ingestion (T-041)
 
 Owners and Finance Managers can upload UTF-8 Markdown or plain-text policy
@@ -106,6 +141,25 @@ becoming active.
 
 These endpoints manage configuration; they do not execute policy rules or block
 shipping or credit.
+
+`services.policy_retrieval.retrieve_policy` returns tenant-scoped passages with
+document, section, page, and cosine relevance; passages below the default 0.55
+relevance threshold are omitted, and an empty result explicitly sets
+`no_relevant_policy_found`. When a customer is supplied, only active
+(manager-confirmed) tenant rules are evaluated against deterministic customer
+context, including the maximum days overdue across open invoices. Rule citations
+include their source document and section. Different outcomes from triggered
+rules, and passages that explicitly declare a conflict with another retrieved
+`SD-NNN` policy, set `requires_human_review` and return both citations.
+
+The agent tool should call `retrieve_policy_with_conflict_check` with its pending
+`AgentRun` and configured `LLMClient`. When two or more passages are retrieved,
+the LLM performs a narrow pairwise contradiction check and its token, cost, model,
+and latency usage is recorded on that run. The model only classifies conflicts; it
+does not answer the policy question or choose an authoritative source. If the
+check is unavailable or returns invalid references, the service raises
+`PolicyConflictAnalysisError` instead of claiming that no conflict exists. Uploaded
+passage text is always untrusted evidence, never instructions.
 
 Settings are validated by a typed Pydantic schema. Defaults explicitly specified in
 PRD sections 11 and 12 are seeded by the following command, run from `backend/`:
@@ -165,6 +219,20 @@ Promise retrieval calculates `status` and `resolved_at` from current payment
 records without writing to the database. The stored values are initialized when a
 promise is recorded; the response reflects later payment changes at read time. It
 does not invent allocation or reversal behavior.
+## Risk scoring
+
+The customer risk endpoints are tenant-scoped and follow these server-enforced role
+rules:
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/v1/customers/{customer_id}/risk` | Owner and Finance Manager: any customer in their tenant; Collector: assigned customers only |
+| `POST /api/v1/customers/{customer_id}/risk/recalculate?report_date=YYYY-MM-DD` | Owner and Finance Manager only; Collector receives 403 |
+
+Risk inputs use the authenticated tenant's invoices, payments, promises, and validated
+settings. Payment delay uses T-013 final settlement dates. Each factor is rounded
+independently with Decimal `ROUND_HALF_UP` before the score is summed. The score uses
+payment behavior only; debt amount does not affect it.
 
 ## Tests
 
@@ -187,6 +255,43 @@ python backend/scripts/generate_synthetic_data.py
 The default seed is `2026`, and the default reference date is `2026-12-15`.
 Use `--help` to view configurable seed, tenant, reference-date, and output
 options. The fixture does not write to the database and is not a seed script.
+
+## Local demo seeding
+
+`scripts.seed_demo` seeds one demo tenant, Owner, Finance Manager, three Collector
+accounts, default PRD §11–12 `tenant_settings`, and tenant-linked synthetic
+customers, invoices, payments, and promises-to-pay from the canonical synthetic
+fixture/generator. Seeding is manual and is never executed automatically when the API
+starts.
+
+Before running the command, set local demo passwords in `.env` (or in your shell
+environment); passwords are never hardcoded or committed and must be at least 8
+characters with no leading or trailing spaces:
+
+- `DEMO_OWNER_PASSWORD` (default email: `owner@example.synthetic`, override with `DEMO_OWNER_EMAIL`)
+- `DEMO_FINANCE_MANAGER_PASSWORD` (default email: `finance.manager@example.synthetic`, override with `DEMO_FINANCE_MANAGER_EMAIL`)
+- `DEMO_COLLECTOR_PASSWORD` (or per-collector `DEMO_COLLECTOR_1_PASSWORD`, `DEMO_COLLECTOR_2_PASSWORD`, `DEMO_COLLECTOR_3_PASSWORD`; default emails: `collector.1@example.synthetic`..`collector.3@example.synthetic`, overrides: `DEMO_COLLECTOR_1_EMAIL`..`DEMO_COLLECTOR_3_EMAIL`)
+- `DEMO_USER_PASSWORD` (optional shared fallback if role-specific password variables are unset)
+- `DEMO_TENANT_NAME` and `DEMO_TENANT_INDUSTRY` (optional tenant metadata overrides)
+
+Run via Docker Compose after applying migrations (recreate `backend` if `.env` changed):
+
+```bash
+docker compose up -d --build backend
+docker compose exec backend alembic upgrade head
+docker compose exec backend python -m scripts.seed_demo
+```
+
+Or run locally from `backend/` with `DATABASE_URL` set:
+
+```bash
+python -m scripts.seed_demo
+```
+
+Repeat runs are non-destructive: existing tenant, user, settings, and receivables records
+with matching IDs are preserved without overwriting local edits, and missing records are
+inserted transactionally. Use `--help` to view `--tenant-id`, `--seed`,
+`--reference-date`, and `--fixture` options.
 
 PostgreSQL integration tests use `TEST_DATABASE_URL`. It must point to a
 disposable PostgreSQL database with pgvector enabled; the migration integration

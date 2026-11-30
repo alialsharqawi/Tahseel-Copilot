@@ -175,13 +175,18 @@ class CustomerMemoryService:
         )
         return record
 
-    def list_promises(self, customer_id: UUID) -> list[PromiseStatusView]:
+    def list_promises(
+        self,
+        customer_id: UUID,
+        *,
+        reference_date: date | None = None,
+    ) -> list[PromiseStatusView]:
         promises = self.access.list(
             PromiseToPay,
             PromiseToPay.customer_id == customer_id,
         )
         grace_days = self._promise_grace_days()
-        reference_date = datetime.now(timezone.utc).date()
+        status_date = reference_date or datetime.now(timezone.utc).date()
 
         invoice_ids = {promise.invoice_id for promise in promises}
         for invoice_id in invoice_ids:
@@ -206,7 +211,7 @@ class CustomerMemoryService:
                 promise_date=promise.promise_date,
                 payments=payments,
                 grace_days=grace_days,
-                reference_date=reference_date,
+                reference_date=status_date,
             )
             views.append(
                 PromiseStatusView(

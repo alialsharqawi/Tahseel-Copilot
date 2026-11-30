@@ -827,8 +827,8 @@ def test_documented_types_are_used() -> None:
             ("agent_runs", "cost_estimate"),
         }:
             assert isinstance(column.type, Numeric), (table_name, column_name)
-            expected_precision = 10 if column_name == "cost_estimate" else 14
-            expected_scale = 4 if column_name == "cost_estimate" else 2
+            expected_precision = 12 if column_name == "cost_estimate" else 14
+            expected_scale = 8 if column_name == "cost_estimate" else 2
             assert (column.type.precision, column.type.scale) == (
                 expected_precision,
                 expected_scale,
@@ -1018,7 +1018,7 @@ def test_initial_migration_renders_all_tables_and_unbounded_vectors() -> None:
 
 def test_customer_memory_migration_refuses_existing_active_duplicates() -> None:
     migration_path = (
-        BACKEND_DIR / "alembic" / "versions" / "0005_customer_memory_soft_delete.py"
+        BACKEND_DIR / "alembic" / "versions" / "0006_customer_memory_soft_delete.py"
     )
     spec = importlib.util.spec_from_file_location(
         "customer_memory_soft_delete_migration",

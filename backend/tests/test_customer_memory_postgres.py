@@ -140,7 +140,8 @@ def test_persisted_payments_recalculate_promise_status_without_get_writes(
     database_session.add(second_payment)
     database_session.flush()
 
-    views = service.list_promises(customer.id)
+    status_date = date(2026, 12, 3)
+    views = service.list_promises(customer.id, reference_date=status_date)
     assert len(views) == 1
     assert isinstance(views[0], PromiseStatusView)
     assert views[0].status == "kept"
@@ -150,12 +151,18 @@ def test_persisted_payments_recalculate_promise_status_without_get_writes(
 
     second_payment.amount = Decimal("50.00")
     database_session.flush()
-    assert service.list_promises(customer.id)[0].status == "broken"
+    assert (
+        service.list_promises(customer.id, reference_date=status_date)[0].status
+        == "broken"
+    )
 
     second_payment.amount = Decimal("60.00")
     second_payment.payment_date = date(2026, 12, 3)
     database_session.flush()
-    assert service.list_promises(customer.id)[0].status == "broken"
+    assert (
+        service.list_promises(customer.id, reference_date=status_date)[0].status
+        == "broken"
+    )
 
     late_only = Payment(
         tenant_id=tenant.id,
@@ -167,11 +174,17 @@ def test_persisted_payments_recalculate_promise_status_without_get_writes(
     )
     database_session.add(late_only)
     database_session.flush()
-    assert service.list_promises(customer.id)[0].status == "broken"
+    assert (
+        service.list_promises(customer.id, reference_date=status_date)[0].status
+        == "broken"
+    )
 
     second_payment.payment_date = date(2026, 12, 2)
     database_session.flush()
-    refreshed = service.list_promises(customer.id)[0]
+    refreshed = service.list_promises(
+        customer.id,
+        reference_date=status_date,
+    )[0]
     assert refreshed.status == "kept"
     assert refreshed.resolved_at == datetime(2026, 12, 2, tzinfo=timezone.utc)
     stored = database_session.get(PromiseToPay, promise.id)

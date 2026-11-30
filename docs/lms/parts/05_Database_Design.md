@@ -380,7 +380,7 @@ One row per agent run, with model, tools used, tokens, cost, and latency.
 | `model` | text |  |  |
 | `prompt_tokens` | integer |  |  |
 | `completion_tokens` | integer |  |  |
-| `cost_estimate` | numeric(10,4) |  |  |
+| `cost_estimate` | numeric(12,8) |  |  |
 | `latency_ms` | integer |  |  |
 | `created_at` | timestamptz |  |  |
 

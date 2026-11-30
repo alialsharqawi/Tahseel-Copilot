@@ -1,15 +1,15 @@
 """Add soft deletion to payment promises.
 
-Revision ID: 0005_customer_memory_soft_delete
-Revises: 0004_document_duplicate_guard
+Revision ID: 0006_customer_memory_soft_delete
+Revises: 0005_agent_run_cost_precision
 """
 
 from alembic import context, op
 import sqlalchemy as sa
 
 
-revision = "0005_customer_memory_soft_delete"
-down_revision = "0004_document_duplicate_guard"
+revision = "0006_customer_memory_soft_delete"
+down_revision = "0005_agent_run_cost_precision"
 branch_labels = None
 depends_on = None
 

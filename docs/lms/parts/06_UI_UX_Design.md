@@ -113,9 +113,9 @@ The panel is designed for the cases where the honest answer is "I cannot": no re
 - **Contrast and keyboard.** Text meets the WCAG AA contrast ratio, every action is reachable by keyboard, and focus is visible.
 - **The draft is Arabic.** Message drafts default to Arabic in both interface languages, with tone options: formal, friendly, and firm. The default tone follows the customer tier.
 
-## 8. Visual style (to confirm)
+## 8. Visual style
 
-The wireframes are grayscale with one accent color. The final style is decided when the interface is built:
+Decision Log D47 adopts `docs/diagrams/wireframes/` as the visual reference. Follow its layout, palette, sidebar, and components across screens. The wireframes remain low fidelity; their figures are sample data for layout only.
 
 | Item | Working choice |
 |---|---|

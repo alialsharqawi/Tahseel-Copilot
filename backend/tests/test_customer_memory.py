@@ -153,7 +153,10 @@ def test_promise_list_derives_status_without_mutating_persisted_record(
                 return [promise]
             return [payment]
 
-    views = CustomerMemoryService(FakeAccess(), object()).list_promises(customer_id)  # type: ignore[arg-type]
+    views = CustomerMemoryService(FakeAccess(), object()).list_promises(  # type: ignore[arg-type]
+        customer_id,
+        reference_date=date(2026, 12, 3),
+    )
     assert len(views) == 1
     assert views[0].status == "kept"
     assert views[0].resolved_at == datetime.combine(

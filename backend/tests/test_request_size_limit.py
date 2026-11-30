@@ -135,6 +135,129 @@ def test_streamed_oversized_upload_is_stopped_before_excess_reaches_parser() -> 
     }
 
 
+def test_chunked_oversized_upload_without_content_length_is_rejected() -> None:
+    max_body_bytes = 8
+    incoming = [
+        {"type": "http.request", "body": b"123456", "more_body": True},
+        {"type": "http.request", "body": b"789", "more_body": True},
+        {"type": "http.request", "body": b"X", "more_body": False},
+    ]
+    receive_calls = 0
+    parser_received: list[bytes] = []
+    events: list[Message] = []
+
+    async def app(_scope: Scope, receive: Receive, _send: Send) -> None:
+        while True:
+            message = await receive()
+            parser_received.append(message.get("body", b""))
+            if not message.get("more_body", False):
+                return
+
+    async def receive() -> Message:
+        nonlocal receive_calls
+        message = incoming[receive_calls]
+        receive_calls += 1
+        return message
+
+    async def send(message: Message) -> None:
+        events.append(message)
+
+    middleware = PolicyUploadRequestSizeLimitMiddleware(
+        app,
+        max_body_bytes=max_body_bytes,
+    )
+
+    asyncio.run(middleware(_scope(), receive, send))
+
+    assert receive_calls == 2
+    assert parser_received == [b"123456"]
+    assert events[0]["status"] == 413
+
+
+def test_declared_content_length_smaller_than_stream_is_checked_again() -> None:
+    max_body_bytes = 8
+    incoming = [
+        {"type": "http.request", "body": b"123456", "more_body": True},
+        {"type": "http.request", "body": b"789", "more_body": True},
+    ]
+    receive_calls = 0
+    events: list[Message] = []
+
+    async def app(_scope: Scope, receive: Receive, _send: Send) -> None:
+        await receive()
+        await receive()
+
+    async def receive() -> Message:
+        nonlocal receive_calls
+        message = incoming[receive_calls]
+        receive_calls += 1
+        return message
+
+    async def send(message: Message) -> None:
+        events.append(message)
+
+    middleware = PolicyUploadRequestSizeLimitMiddleware(
+        app,
+        max_body_bytes=max_body_bytes,
+    )
+    scope = _scope(headers=[(b"content-length", b"1")])
+
+    asyncio.run(middleware(scope, receive, send))
+
+    assert receive_calls == 2
+    assert events[0]["status"] == 413
+
+
+def test_request_at_exact_limit_is_allowed() -> None:
+    body = b"x" * POLICY_UPLOAD_MAX_REQUEST_BYTES
+    app_called = False
+
+    async def app(_scope: Scope, receive: Receive, _send: Send) -> None:
+        nonlocal app_called
+        message = await receive()
+        assert message["body"] == body
+        app_called = True
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(_message: Message) -> None:
+        return None
+
+    middleware = PolicyUploadRequestSizeLimitMiddleware(app)
+    scope = _scope(
+        headers=[(b"content-length", str(POLICY_UPLOAD_MAX_REQUEST_BYTES).encode())],
+    )
+
+    asyncio.run(middleware(scope, receive, send))
+
+    assert app_called
+
+
+def test_size_limit_does_not_apply_to_other_methods() -> None:
+    app_called = False
+
+    async def app(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        nonlocal app_called
+        app_called = True
+
+    async def receive() -> Message:
+        raise AssertionError("The middleware should not consume document route bodies.")
+
+    async def send(_message: Message) -> None:
+        return None
+
+    middleware = PolicyUploadRequestSizeLimitMiddleware(app)
+    scope = _scope(
+        headers=[(b"content-length", b"999999")],
+    )
+    scope["method"] = "GET"
+
+    asyncio.run(middleware(scope, receive, send))
+
+    assert app_called
+
+
 def test_size_limit_does_not_apply_to_authentication_routes() -> None:
     app_called = False
 

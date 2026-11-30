@@ -10,7 +10,7 @@ Generated from `backlog.csv` by `python tools/team_tools.py backlog`. Edit the C
 
 **Participation** (D41): every member is expected to take a meaningful share of the plan and work across waves. No weekly-hours or capacity model is used.
 
-**54 tasks:** 43 Core, 9 Should, 2 Delivery.
+**56 tasks:** 45 Core, 9 Should, 2 Delivery.
 
 ## Setup
 
@@ -82,6 +82,8 @@ Generated from `backlog.csv` by `python tools/team_tools.py backlog`. Edit the C
 | T-065 | AI recommendation panel with all states | Core | FE, UX | L | 8 | T-049, T-048 |
 | T-066 | Settings, policy rules, and documents screens | Should | FE (also UX) | M | 6 | T-016 |
 | T-067 | Review all Arabic interface text | Core | AR, UX | M | 4 | T-060 |
+| T-099 | Owner-only user management inside Settings | Core | FE (also UX) | M | 7 | T-066, T-011, T-060 |
+| T-100 | App shell and dashboard alignment with wireframes | Core | FE (also UX) | L | 7 | T-060, T-062 |
 
 ## Quality
 

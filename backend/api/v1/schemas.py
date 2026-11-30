@@ -189,6 +189,26 @@ class ErrorResponse(BaseModel):
     detail: str
 
 
+class RiskFactorResponse(BaseModel):
+    factor: str
+    points: int
+    detail: str
+
+
+class RiskScoreResponse(BaseModel):
+    """Persisted, explainable risk score for one tenant-scoped customer."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    tenant_id: UUID
+    customer_id: UUID
+    score: int
+    level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    factors: list[RiskFactorResponse]
+    calculated_at: datetime
+
+
 class CustomerSummaryResponse(BaseModel):
     """Tenant- and role-scoped customer record."""
 
@@ -252,6 +272,7 @@ class DashboardKpisResponse(BaseModel):
 
 
 class DashboardForecastWindowResponse(BaseModel):
+    availability: Literal["available", "unavailable"]
     low: DecimalString | None
     expected: DecimalString | None
     high: DecimalString | None
@@ -263,6 +284,20 @@ class DashboardExpectedCashResponse(BaseModel):
     reason: str | None
     next_7_days: DashboardForecastWindowResponse
     next_30_days: DashboardForecastWindowResponse
+
+
+class ForecastResponse(BaseModel):
+    as_of: date
+    window_days: Literal[7, 30]
+    window_start: date
+    window_end: date
+    availability: Literal["available", "unavailable"]
+    low: DecimalString | None
+    expected: DecimalString | None
+    high: DecimalString | None
+    confidence: Literal["high", "medium", "low"] | None
+    excluded_disputed_amount: DecimalString
+    unavailable_reason: Literal["insufficient_history"] | None
 
 
 class DashboardAgingBucketResponse(BaseModel):

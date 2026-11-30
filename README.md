@@ -16,7 +16,7 @@ Tahseel reads the receivables data, scores each customer's risk and explains the
 
 ## Status
 
-Documentation baseline, system architecture, database design, bilingual wireframes, team framework, and repository legal/security standards are completed (November 2026). The skills matrix is filled and skill-weighted assignments are generated. **The repository foundation is implemented:** PR #69 added the repository skeleton, PR #72 delivered Docker Compose, PR #73 delivered the bilingual synthetic policy corpus, PR #74 delivered CI, PR #76 delivered database models/migrations, PR #87/88 delivered authentication and API documentation, and PR #81 delivered the synthetic data generator. **P2 implementation is also underway:** PR #92 delivered T-013 (the receivables engine), and PR #93 delivered T-016 (tenant settings and policy-rule services). As of 28 November 2026, GitHub has **39 merged pull requests** and **54 task issues: 32 open and 22 closed**. The final vertical-slice features are not complete yet. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). Current status, recent merges, next steps, and open items are tracked in `PROJECT_STATUS.md`.
+Documentation baseline, system architecture, database design, bilingual wireframes, team framework, and repository legal/security standards are completed (November 2026). The skills matrix is filled and skill-weighted assignments are generated. **The repository foundation and first receivables/dashboard capabilities are implemented:** PR #69 added the repository skeleton, PR #72 delivered Docker Compose, PR #73 delivered the bilingual synthetic policy corpus, PR #74 delivered CI, PR #76 delivered database models/migrations, PR #87/88 delivered authentication and API documentation, PR #81 delivered the synthetic data generator, PR #92 delivered T-013 (the receivables engine), PR #93 delivered T-016 (tenant settings and policy-rule services), and PR #102 integrated the authenticated executive dashboard. As of 30 November 2026, GitHub has **49 merged pull requests** and **56 task issues: 32 open and 24 closed**. D47 and the T-099/T-100 backlog additions merged in PR #104; the new tasks are tracked as issues #105 and #106. PR #103 also merged; PR #107 remains open for review. The final vertical-slice features are not complete yet. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). Current status, recent merges, next steps, and open items are tracked in `PROJECT_STATUS.md`.
 
 ---
 
@@ -27,6 +27,7 @@ Tahseel-Copilot/
 ├── README.md, LICENSE, CONTRIBUTING.md, CLAUDE.md, LMS_Requirements.md, TEAM.md, PROJECT_STATUS.md, GLOSSARY.md
 ├── Tahseel_Project_Documentation_v1.pdf       LMS documentation PDF
 ├── docs/
+│   ├── USER_GUIDE.md                            user-facing guide to dashboard figures and prototype limits
 │   ├── foundation/
 │   │   └── Tahseel_AI_Final_Concept.md          scope, tiers, demo flow, architecture, roadmap
 │   ├── governance/
@@ -75,6 +76,7 @@ Tahseel-Copilot/
 | 8 | `docs/technical/Tahseel_AI_PRD.md` | Detailed formulas, data model, API, acceptance criteria, and implementation requirements |
 | 9 | `docs/architecture/Tahseel_AI_Adaptability_Strategy.md` | How one platform serves sectors through configuration and adapters |
 | 10 | `docs/presentation/Tahseel_AI_Final_Pitch.md` | Pitch, slide skeleton, demo script, measured-result placeholders, and likely questions |
+| Anytime | `docs/USER_GUIDE.md` | Understand dashboard figures, unavailable metrics, and prototype limits |
 | Anytime | `GLOSSARY.md`, `TEAM.md` | Shared terms and team roles |
 | New to the team | `docs/team/ONBOARDING.md`, then `CONTRIBUTING.md` | How to get started and how we work |
 
@@ -169,9 +171,14 @@ The other database settings are optional. Their defaults are:
 | `POSTGRES_PORT` | `5432` |
 
 Set `DOMAIN=localhost` for local use. For a public deployment, replace it with the
-public DNS name. The remaining variables in `.env.example` are for future application
-configuration and are not required to start the current Docker Compose stack. This
-includes OpenRouter, embedding, application, and `NEXT_PUBLIC_API_URL` settings.
+public DNS name.
+`ALLOWED_ORIGINS` is the comma-separated list of browser origins accepted by the
+frontend BFF. The local defaults allow `http://localhost:3000` and `https://localhost`;
+Compose also adds `https://${DOMAIN}` for the configured proxy hostname.
+
+The other variables in `.env.example` are for future application configuration and
+are not required to start the current Docker Compose stack. This includes OpenRouter
+and embedding settings.
 
 ### 3. Start the stack
 
@@ -183,8 +190,24 @@ docker compose ps
 ```
 
 Compose starts PostgreSQL with pgvector, the FastAPI backend, and the Next.js frontend.
-Database migrations are not required for the current starter application's health checks.
-Database-backed features may require migrations later; see `backend/README.md`.
+To apply database migrations and seed optional synthetic demo data for local testing:
+
+1. In `.env`, set `APP_SECRET_KEY` (at least 32 bytes) and the demo login password variables
+   (`DEMO_OWNER_PASSWORD`, `DEMO_FINANCE_MANAGER_PASSWORD`, and `DEMO_COLLECTOR_PASSWORD`,
+   or `DEMO_USER_PASSWORD`; each at least 8 characters with no leading/trailing spaces).
+   Email overrides (`DEMO_OWNER_EMAIL`, `DEMO_FINANCE_MANAGER_EMAIL`,
+   `DEMO_COLLECTOR_1_EMAIL`..`DEMO_COLLECTOR_3_EMAIL`) are optional and default to
+   `@example.synthetic` addresses.
+2. Recreate the backend service if `.env` changed, run migrations, and run the repeatable
+   seed script (it is never executed automatically on app startup):
+
+```bash
+docker compose up -d --build backend
+docker compose exec backend alembic upgrade head
+docker compose exec backend python -m scripts.seed_demo
+```
+
+See `backend/README.md` for full options and non-destructive repeat-run details.
 The Caddy reverse proxy exposes HTTP and HTTPS on ports 80 and 443. Locally, use
 `https://localhost` (Caddy's local certificate may not be trusted automatically).
 Public deployment prerequisites and routing are documented in `deploy/README.md`.
