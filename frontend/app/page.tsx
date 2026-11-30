@@ -18,6 +18,7 @@ export default function Home() {
   const { status, user, login, logout, refreshSession } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [tenantId, setTenantId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [loginError, setLoginError] = useState(false);
@@ -29,7 +30,7 @@ export default function Home() {
     setIsSubmitting(true);
 
     try {
-      await login({ email, password });
+      await login({ email, password, tenant_id: tenantId.trim() || undefined });
     } catch {
       setLoginError(true);
     } finally {
@@ -100,6 +101,15 @@ export default function Home() {
                 required
                 type="password"
                 value={password}
+              />
+              <label htmlFor="login-tenant-id">{t("auth.login.tenantId")}</label>
+              <input
+                autoComplete="off"
+                id="login-tenant-id"
+                name="tenant_id"
+                onChange={(event) => setTenantId(event.target.value)}
+                type="text"
+                value={tenantId}
               />
               {loginError && <p role="alert">{t("auth.login.error")}</p>}
               <button type="submit" disabled={isSubmitting}>
