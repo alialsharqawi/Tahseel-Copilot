@@ -164,7 +164,9 @@ def test_partial_and_full_settlement_use_payment_records() -> None:
 
     by_number = {item.invoice_number: item for item in result.invoice_results}
     assert by_number["PARTIAL"].balance == Decimal("75")
+    assert by_number["PARTIAL"].final_settlement_date is None
     assert by_number["PAID"].balance == Decimal("0")
+    assert by_number["PAID"].final_settlement_date == REPORT_DATE
 
 
 @pytest.mark.parametrize(
@@ -457,6 +459,7 @@ def test_adbt_settlement_uses_same_day_totals_and_ignores_later_excess() -> None
     )
 
     assert result.adbt == Decimal("1")
+    assert result.invoice_results[0].final_settlement_date == date(2026, 6, 2)
 
 
 def test_adbt_settlement_exactly_on_due_date_is_zero_days() -> None:
@@ -480,6 +483,41 @@ def test_adbt_settlement_exactly_on_due_date_is_zero_days() -> None:
         period_end=date(2026, 11, 30),
     )
     assert result.adbt == Decimal("0")
+
+
+def test_final_settlement_date_is_first_date_cumulative_payments_reach_amount() -> None:
+    settlement_date = date(2026, 6, 5)
+    result = calculate(
+        [
+            invoice(
+                number="CUMULATIVE",
+                due_date=date(2026, 6, 1),
+                amount=Decimal("100"),
+            )
+        ],
+        [
+            payment(
+                invoice_number="CUMULATIVE",
+                amount=Decimal("40"),
+                payment_date=date(2026, 6, 2),
+            ),
+            payment(
+                invoice_number="CUMULATIVE",
+                amount=Decimal("60"),
+                payment_date=settlement_date,
+            ),
+            payment(
+                invoice_number="CUMULATIVE",
+                amount=Decimal("20"),
+                payment_date=date(2026, 6, 10),
+            ),
+        ],
+        report_date=date(2026, 11, 26),
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 11, 30),
+    )
+
+    assert result.invoice_results[0].final_settlement_date == settlement_date
 
 
 def test_adbt_is_average_across_eligible_fully_settled_invoices() -> None:

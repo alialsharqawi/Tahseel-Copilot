@@ -1708,7 +1708,7 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
     assert body["kpis"]["high_risk_exposure"] == {
         "availability": "unavailable",
         "value": None,
-        "reason": "risk_service_not_implemented",
+        "reason": "risk_dashboard_aggregation_not_implemented",
     }
     assert "B-SECRET-001" not in response.text
     assert "Customer B" not in response.text

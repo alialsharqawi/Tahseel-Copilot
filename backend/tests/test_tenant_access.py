@@ -23,6 +23,7 @@ from db.models import (
     Document,
     DocumentChunk,
     Invoice,
+    RiskScore,
     Tenant,
     User,
 )
@@ -111,6 +112,39 @@ def test_tenant_scoped_crud_and_tenant_id_assignment(database_session: Session) 
     assert access_a.delete(Customer, customer_a.id)
     assert access_a.get(Customer, customer_a.id) is None
     assert access_b.get(Customer, customer_b.id) is customer_b
+
+
+def test_risk_scores_are_inserted_and_read_with_tenant_scope(
+    database_session: Session,
+) -> None:
+    access_a, access_b, tenant_a_id, tenant_b_id = _tenant_access(database_session)
+    customer_a = access_a.insert(Customer, _customer_values("Synthetic risk A"))
+    customer_b = access_b.insert(Customer, _customer_values("Synthetic risk B"))
+    score_a = access_a.insert(
+        RiskScore,
+        {
+            "tenant_id": tenant_b_id,
+            "customer_id": customer_a.id,
+            "score": 40,
+            "level": "MEDIUM",
+            "factors": {},
+        },
+    )
+    score_b = access_b.insert(
+        RiskScore,
+        {
+            "customer_id": customer_b.id,
+            "score": 70,
+            "level": "HIGH",
+            "factors": {},
+        },
+    )
+
+    assert score_a.tenant_id == tenant_a_id
+    assert score_b.tenant_id == tenant_b_id
+    assert access_a.get(RiskScore, score_b.id) is None
+    assert access_a.list(RiskScore) == [score_a]
+    assert access_b.list(RiskScore) == [score_b]
 
 
 def test_access_layer_requires_explicit_trusted_context() -> None:
