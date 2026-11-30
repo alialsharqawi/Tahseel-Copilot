@@ -8,7 +8,13 @@ from uuid import UUID
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from db.models import AuditLog, CustomerNote, DocumentChunk, TenantScoped
+from db.models import (
+    AuditLog,
+    CustomerNote,
+    DocumentChunk,
+    PromiseToPay,
+    TenantScoped,
+)
 
 TenantModel = TypeVar("TenantModel", bound=TenantScoped)
 VectorModel = TypeVar("VectorModel", CustomerNote, DocumentChunk)
@@ -33,6 +39,10 @@ class TenantScopedDataAccess:
             raise TypeError("A trusted TenantContext is required.")
         self._session = session
         self._tenant_id = context.tenant_id
+
+    @property
+    def tenant_id(self) -> UUID:
+        return self._tenant_id
 
     def get(self, model: type[TenantModel], record_id: UUID) -> TenantModel | None:
         model = self._tenant_model(model)
@@ -114,19 +124,32 @@ class TenantScopedDataAccess:
         return result.rowcount == 1
 
     def soft_delete(self, model: type[TenantModel], record_id: UUID) -> bool:
-        if model is not CustomerNote:
-            raise TypeError("Soft deletion is supported only for customer notes.")
-
-        statement = (
-            update(CustomerNote)
-            .where(
-                CustomerNote.tenant_id == self._tenant_id,
-                CustomerNote.id == record_id,
-                CustomerNote.deleted_at.is_(None),
+        if model is CustomerNote:
+            statement = (
+                update(CustomerNote)
+                .where(
+                    CustomerNote.tenant_id == self._tenant_id,
+                    CustomerNote.id == record_id,
+                    CustomerNote.deleted_at.is_(None),
+                )
+                .values(deleted_at=datetime.now(timezone.utc))
+                .execution_options(synchronize_session="fetch")
             )
-            .values(deleted_at=datetime.now(timezone.utc))
-            .execution_options(synchronize_session="fetch")
-        )
+        elif model is PromiseToPay:
+            statement = (
+                update(PromiseToPay)
+                .where(
+                    PromiseToPay.tenant_id == self._tenant_id,
+                    PromiseToPay.id == record_id,
+                    PromiseToPay.deleted_at.is_(None),
+                )
+                .values(deleted_at=datetime.now(timezone.utc))
+                .execution_options(synchronize_session="fetch")
+            )
+        else:
+            raise TypeError(
+                "Soft deletion is supported only for customer notes and promises."
+            )
         result = self._session.execute(statement)
         return result.rowcount == 1
 
@@ -184,4 +207,6 @@ class TenantScopedDataAccess:
     def _active_record_conditions(model: type[TenantModel]) -> tuple[Any, ...]:
         if model is CustomerNote:
             return (CustomerNote.deleted_at.is_(None),)
+        if model is PromiseToPay:
+            return (PromiseToPay.deleted_at.is_(None),)
         return ()

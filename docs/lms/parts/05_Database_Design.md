@@ -177,6 +177,15 @@ Promises recorded by a person. Their status is derived by rule from payments.
 | `recorded_by` | uuid | FK |  |
 | `created_at` | timestamptz |  |  |
 | `resolved_at` | timestamptz |  |  |
+| `deleted_at` | timestamptz |  | soft deletion |
+
+Promise status is derived by the backend from `promise_grace_days` and payments
+linked to the promise's invoice. `kept` requires payment by the inclusive grace
+deadline, `pending` applies while the deadline has not passed, and `broken` applies
+after the deadline if the amount was not reached. Multiple promises for one invoice
+and payment reversals are unresolved and are not allocated or reversed automatically.
+Deletion is a soft delete through `deleted_at`; the promise row and financial
+records remain intact. Repeated deletion returns `404`.
 
 ### customer_notes
 

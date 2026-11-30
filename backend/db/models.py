@@ -239,6 +239,19 @@ class PromiseToPay(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "promises_to_pay"
     __table_args__ = (
         _enum_check("status", ("pending", "kept", "broken")),
+        Index(
+            "ix_promises_to_pay_tenant_customer_deleted",
+            "tenant_id",
+            "customer_id",
+            "deleted_at",
+        ),
+        Index(
+            "uq_promises_to_pay_tenant_invoice_active",
+            "tenant_id",
+            "invoice_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -278,6 +291,10 @@ class PromiseToPay(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
         nullable=False,
     )
     resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )

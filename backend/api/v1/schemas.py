@@ -300,3 +300,84 @@ class ExecutiveDashboardResponse(BaseModel):
     expected_cash: DashboardExpectedCashResponse
     aging: DashboardAgingResponse
     top_accounts: DashboardTopAccountsResponse
+
+
+class MemoryStrictSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+
+class CustomerNoteCreateRequest(MemoryStrictSchema):
+    text: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("text")
+    @classmethod
+    def normalize_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Text must not be empty.")
+        return normalized
+
+
+class CallResultCreateRequest(MemoryStrictSchema):
+    text: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("text")
+    @classmethod
+    def normalize_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Text must not be empty.")
+        return normalized
+
+
+class CustomerNoteResponse(MemoryStrictSchema):
+    id: UUID
+    tenant_id: UUID
+    customer_id: UUID
+    note_type: Literal["collector", "sales_rep", "call_outcome"]
+    text: str
+    author_id: UUID
+    source: Literal["ui", "import"]
+    created_at: datetime
+    deleted_at: datetime | None = None
+
+
+class PromiseCreateRequest(MemoryStrictSchema):
+    invoice_id: UUID
+    promised_amount: Decimal = Field(gt=Decimal("0"))
+    promise_date: date
+
+    @field_validator("promised_amount")
+    @classmethod
+    def normalize_promised_amount(cls, value: Decimal) -> Decimal:
+        if not value.is_finite():
+            raise ValueError("Promised amount must be a finite number.")
+        sign, _digits, exponent = value.as_tuple()
+        if sign:
+            raise ValueError("Promised amount must be positive.")
+        decimal_places = max(-exponent, 0)
+        if decimal_places > 2:
+            raise ValueError("Promised amount supports at most two decimal places.")
+        integer_digits = max(value.adjusted() + 1, 0) if value else 0
+        if integer_digits > 12:
+            raise ValueError(
+                "Promised amount exceeds the supported NUMERIC(14,2) limit."
+            )
+        normalized = value.quantize(Decimal("0.01"))
+        if normalized.as_tuple().exponent != -2:
+            return normalized
+        return normalized
+
+
+class PromiseResponse(MemoryStrictSchema):
+    id: UUID
+    tenant_id: UUID
+    customer_id: UUID
+    invoice_id: UUID
+    promised_amount: DecimalString
+    promise_date: date
+    status: Literal["pending", "kept", "broken"]
+    recorded_by: UUID
+    created_at: datetime
+    resolved_at: datetime | None
+    deleted_at: datetime | None = None

@@ -5,6 +5,7 @@
 
 ## Done
 
+- T-045 Customer Memory API implementation: authenticated human note, call-result, and promise creation/retrieval; derived promise status; tenant/assignment/RBAC enforcement; and Manager/Owner soft deletion for notes and promises. Call-outcome enum values remain proposed and unapproved. Multiple-promise and reversal allocation remain unsupported until reviewer decisions.
 - T-016 tenant configuration and policy-rule services: typed settings schemas, tenant-scoped APIs, source validation, audit logging, settings seeding, confirmed-only policy-rule activation, and access-control tests (PR #93, Issue #28 closed)
 - T-013 receivables engine: pure Decimal calculations for balances, aging, overdue KPIs, disputed balances, ADBT, DSO, and edge validation, with focused tests (PR #92, Issue #27 closed)
 - T-098 synthetic-data due-date fix: invoice due dates may equal invoice dates (PR #89, Issue #84 closed)

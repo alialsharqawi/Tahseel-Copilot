@@ -122,6 +122,50 @@ tenant policy sources: the current synthetic policy corpus contains deliberate
 conflicts and is not authority for default tenant rules. No default rule values are
 seeded from those fixtures.
 
+## Customer memory
+
+Authenticated human users can record and retrieve customer notes, call results, and
+payment promises. These endpoints require tenant authentication and the existing
+Collector assigned-customer rules:
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/v1/customers/{customer_id}/notes` | Create a customer note |
+| `GET /api/v1/customers/{customer_id}/notes` | List active customer notes |
+| `POST /api/v1/customers/{customer_id}/call-results` | Record a call result as free-text customer memory |
+| `GET /api/v1/customers/{customer_id}/call-results` | List active call-result notes |
+| `POST /api/v1/customers/{customer_id}/promises` | Create a payment promise |
+| `GET /api/v1/customers/{customer_id}/promises` | List active promises and refresh their derived status |
+
+Finance Managers and Owners can soft-delete entries:
+
+| Method and path | Purpose |
+|---|---|
+| `DELETE /api/v1/customers/{customer_id}/notes/{entry_id}` | Soft-delete a note |
+| `DELETE /api/v1/customers/{customer_id}/call-results/{entry_id}` | Soft-delete a call result |
+| `DELETE /api/v1/customers/{customer_id}/promises/{entry_id}` | Soft-delete a promise |
+
+All writes set author, tenant, timestamp, and source from authenticated server
+state. The promise status is derived from the tenant's `promise_grace_days` setting
+(default `2`), qualifying invoice payments, and the inclusive promise deadline.
+The API does not accept a client-supplied promise status.
+
+Call-result fields intentionally remain free text because no structured call-outcome
+enum is currently approved. The proposed enum names are not implemented as official
+business rules. Multiple active promises for one invoice and payment reversals are
+unsupported: creation of a second active promise for an invoice is rejected, and
+promise retrieval fails safely instead of inventing payment allocation or precedence.
+Returned-payment handling remains outside the API and requires human verification
+under the existing policy corpus.
+
+Repeated deletion is not an audited second mutation: it returns `404` because the
+active-record lookup excludes a previously deleted entry.
+
+Promise retrieval recalculates and persists `status` and `resolved_at` as a
+rule-derived maintenance operation. It does not invent allocation or reversal
+behavior. A read can therefore update a promise after an associated payment record
+changes, and it commits that derived status change in the request transaction.
+
 ## Tests
 
 Install the development dependencies and run the backend tests:

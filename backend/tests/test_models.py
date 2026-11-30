@@ -94,6 +94,7 @@ EXPECTED_COLUMNS = {
         "recorded_by",
         "created_at",
         "resolved_at",
+        "deleted_at",
     },
     "customer_notes": {
         "id",
@@ -575,6 +576,17 @@ EXPECTED_INDEXES = {
         "ix_invoices_tenant_customer_due": ("tenant_id", "customer_id", "due_date")
     },
     "payments": {"ix_payments_tenant_invoice": ("tenant_id", "invoice_id")},
+    "promises_to_pay": {
+        "ix_promises_to_pay_tenant_customer_deleted": (
+            "tenant_id",
+            "customer_id",
+            "deleted_at",
+        ),
+        "uq_promises_to_pay_tenant_invoice_active": (
+            "tenant_id",
+            "invoice_id",
+        ),
+    },
     "customer_notes": {"ix_customer_notes_tenant_id": ("tenant_id",)},
     "document_chunks": {"ix_document_chunks_tenant_id": ("tenant_id",)},
 }
@@ -590,7 +602,7 @@ EXPECTED_NULLABLE_COLUMNS = {
         "contact_person",
     },
     "invoices": {"dispute_reason", "disputed_by", "disputed_at"},
-    "promises_to_pay": {"resolved_at"},
+    "promises_to_pay": {"resolved_at", "deleted_at"},
     "customer_notes": {"embedding", "deleted_at"},
     "agent_runs": {
         "output",
@@ -658,7 +670,7 @@ DATETIME_COLUMNS = {
         "customers": ("created_at",),
         "invoices": ("disputed_at", "created_at"),
         "payments": ("created_at",),
-        "promises_to_pay": ("created_at", "resolved_at"),
+        "promises_to_pay": ("created_at", "resolved_at", "deleted_at"),
         "customer_notes": ("created_at", "deleted_at"),
         "recommendations": ("decided_at", "created_at"),
         "draft_versions": ("created_at",),
@@ -863,6 +875,17 @@ def test_documented_enum_checks_indexes_and_unique_constraint() -> None:
             for index in Base.metadata.tables[table_name].indexes
         }
         assert actual_indexes == expected_indexes
+
+    promise_indexes = {
+        index.name: index
+        for index in Base.metadata.tables["promises_to_pay"].indexes
+    }
+    active_invoice_index = promise_indexes[
+        "uq_promises_to_pay_tenant_invoice_active"
+    ]
+    assert active_invoice_index.unique
+    postgresql_options = active_invoice_index.dialect_options["postgresql"]
+    assert str(postgresql_options["where"]) == "deleted_at IS NULL"
 
     invoice_unique_constraints = {
         constraint.name: tuple(column.name for column in constraint.columns)
