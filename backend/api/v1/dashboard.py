@@ -82,7 +82,12 @@ def get_executive_dashboard(
     payments = access.list(Payment)
 
     customer_by_id = {str(customer.id): customer for customer in customers}
-    invoice_by_id = {invoice.id: invoice for invoice in invoices}
+    eligible_invoices = [
+        invoice for invoice in invoices if invoice.invoice_date <= report_date
+    ]
+    eligible_invoice_ids = {invoice.id for invoice in eligible_invoices}
+    all_invoice_ids = {invoice.id for invoice in invoices}
+    invoice_by_id = {invoice.id: invoice for invoice in eligible_invoices}
 
     invoice_inputs: list[InvoiceInput] = []
     for invoice in invoices:
@@ -101,6 +106,16 @@ def get_executive_dashboard(
     payment_inputs: list[PaymentInput] = []
     for payment in payments:
         if payment.payment_date > report_date:
+            continue
+        if payment.invoice_id not in all_invoice_ids:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=(
+                    "Dashboard data contains a payment whose invoice is unavailable "
+                    "in the authenticated tenant."
+                ),
+            )
+        if payment.invoice_id not in eligible_invoice_ids:
             continue
         invoice = invoice_by_id.get(payment.invoice_id)
         if invoice is None:

@@ -18,10 +18,10 @@ provider updates the document language and direction (`en`/LTR or `ar`/RTL). Use
 logical properties for layouts that must work in both directions.
 
 The role navigation is a reusable component that requires a `Role` from the
-authenticated user; it does not select or establish a user's identity. It is not
-mounted on the public welcome page; mount it in an authenticated layout when the
-auth integration and protected routes exist. The Collection Queue is Collector-only
-because it is the Collector's home screen in the [UI/UX design](../docs/lms/parts/06_UI_UX_Design.md).
+authenticated user; it does not select or establish a user's identity. The
+authenticated home page displays it after `AuthProvider` verifies the session. The
+Collection Queue is Collector-only because it is the Collector's home screen in the
+[UI/UX design](../docs/lms/parts/06_UI_UX_Design.md).
 The generic Tasks link is visible to all roles; D15 permits task assignment only
 to the Owner and Finance Manager, so a future task screen must distinguish task
 access from assignment actions. Customer data remains assigned-only for Collectors.
@@ -34,25 +34,21 @@ retains Western digits.
 
 ## Executive dashboard
 
-`/dashboard` requests the protected backend endpoint
-`GET /api/v1/dashboard/executive` with a report date and the current month's start
-and end dates. It sends the bearer token in the `Authorization` header and never
-sends a tenant identifier; the backend derives tenant scope and enforces the
-Owner/Finance Manager permission.
+Authentication is implemented through `AuthProvider` and the same-origin
+`/bff/auth/login`, `/bff/auth/me`, and `/bff/auth/logout` routes. The access token is
+stored in an HttpOnly cookie and is not exposed to browser JavaScript or stored in
+`sessionStorage`. `AuthProvider` restores the session through the BFF and provides
+the authenticated user to the UI.
 
-In local development, the same-origin Next.js route proxies only the dashboard
-request to `TAHSEEL_API_URL` (or `NEXT_PUBLIC_API_URL`), defaulting to
-`http://localhost:8000`. This avoids requiring backend CORS configuration. In
-Compose/Caddy deployments, the browser uses the existing same-origin proxy at
-`/api/api/v1/dashboard/executive`.
+The `/dashboard` page requests live data from `/bff/dashboard/executive`, including
+the report date and reporting-period dates. The BFF reads the HttpOnly cookie and
+forwards the token to the backend as a Bearer token; the browser does not send a
+tenant identifier or role. The backend remains authoritative for tenant isolation
+and Owner/Finance Manager authorization.
 
-The frontend does not yet include a sign-in flow. The dashboard reads a bearer token
-from `sessionStorage` under `tahseel-access-token`; the login integration must store
-the `access_token` returned by `POST /api/v1/auth/login` there. Without a token the
-page displays an authentication-required state. This is not a frontend authorization
-boundary: the backend remains responsible for authorization and tenant isolation.
-Expected cash and high-risk exposure are rendered from their API availability and
-reason fields; unavailable values are not presented as zero or as estimates.
+Expected Cash and high-risk exposure remain explicitly unavailable pending their
+backend dependencies. DSO displays N/A when credit sales are zero; financial values
+are rendered from backend-provided decimal strings.
 
 `GET /api/health` returns `{"status":"ok"}` for the Compose health check.
 
@@ -71,5 +67,5 @@ npm run build
 
 The tests cover the language toggle, document direction and preference persistence,
 role-specific navigation, Intl formatting and Western digits, logical CSS, and the
-health API route, dashboard loading/empty/error/success states, bilingual dashboard
-rendering, bearer-token API requests, and the same-origin dashboard proxy.
+health API route, AuthProvider and cookie-backed BFF behavior, dashboard
+loading/empty/error/success states, and bilingual dashboard rendering.

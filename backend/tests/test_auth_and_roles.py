@@ -1669,6 +1669,67 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
     assert "Customer B" not in response.text
 
 
+def test_executive_dashboard_ignores_payment_for_future_invoice(
+    client: TestClient, fake_db: InMemorySession
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    future_invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-FUTURE-001",
+        invoice_date=date(2026, 4, 1),
+        due_date=date(2026, 4, 15),
+        amount=Decimal("100.00"),
+    )
+    _add_dashboard_payment(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a2"].id,
+        invoice_id=future_invoice.id,
+        payment_date=date(2026, 3, 20),
+        amount=Decimal("50.00"),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["kpis"]["total_receivables"] == "0"
+
+
+def test_executive_dashboard_rejects_payment_for_nonexistent_invoice(
+    client: TestClient, fake_db: InMemorySession
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    nonexistent_invoice_id = uuid4()
+    _add_dashboard_payment(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a2"].id,
+        invoice_id=nonexistent_invoice_id,
+        payment_date=date(2026, 3, 20),
+        amount=Decimal("50.00"),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 500, response.text
+    assert response.json()["detail"] == (
+        "Dashboard data contains a payment whose invoice is unavailable "
+        "in the authenticated tenant."
+    )
+
+
 def test_executive_dashboard_rejects_payment_for_different_customer(
     client: TestClient, fake_db: InMemorySession
 ) -> None:

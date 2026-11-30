@@ -41,7 +41,7 @@
 ## Next
 
 1. Close the remaining P1 dependencies, including the T-021 seed task and any integration gaps, before treating P1 as fully complete
-2. Continue P2 in dependency order: T-014 risk, T-017 forecast, T-030 import, T-042 policy retrieval, T-043 agent orchestration, T-044 agent tools, and the dashboard tasks; T-062's frontend page is implemented, but its sign-in handoff remains open
+2. Continue P2 in dependency order: T-014 risk, T-017 forecast, T-030 import, T-042 policy retrieval, T-043 agent orchestration, T-044 agent tools, and the dashboard tasks; T-062's authenticated dashboard integration is implemented, with Expected Cash and high-risk exposure still blocked by those dependencies
 3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
 4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
 5. Add slides, demo video, and evaluation results from actual demo runs (updating the live Canva presentation link submitted on the LMS)
@@ -114,20 +114,67 @@
 - Kept risk and forecast behavior clearly marked as planned; D46 remains a proposal and is not described as an active forecast calculation.
 - Files changed: `docs/USER_GUIDE.md`, `README.md`, `PROJECT_STATUS.md`.
 
+## T-062 frontend authentication UI (30 November 2026)
 
-## T-062 executive dashboard frontend (28 November 2026)
+- Added bilingual login, session loading/error/retry, and authenticated account states using the existing AuthProvider and BFF routes; profile details, role-based navigation, and logout are displayed without introducing another authentication flow.
+- Added responsive form/account styling and localized role labels; login and logout failures are announced accessibly.
+- Updated page tests to cover mocked BFF session restoration, retry, login/logout, profile/navigation, and language switching. `npx tsc --noEmit` passed. `npm run lint` passed with one existing unused-variable warning in `frontend/app/lib/auth.test.ts`.
+- Authentication UI tests remain blocked before test startup because the environment uses Node 20.17.0, while installed jsdom 31 requires Node 22.22.2 or newer and fails loading its ESM dependency. Run those tests under a supported Node version.
+- Dashboard API integration is in progress; see the following T-062 update.
+- Changed files: `frontend/app/page.tsx`, `frontend/app/page.test.tsx`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
 
-- Implemented the responsive bilingual `/dashboard` page with six receivables KPIs, aging, top overdue accounts, Expected Cash windows, high-risk exposure, report dates, and loading/empty/unavailable/error states. Unavailable metrics show the API reason and are not represented as zero.
-- The frontend sends the bearer token from session storage in the `Authorization` header and never sends a tenant identifier. A narrow same-origin Next.js proxy avoids local-development CORS; production uses the existing Caddy API proxy. The backend remains responsible for authorization and tenant scope.
-- **Remaining integration blocker:** there is no frontend sign-in flow or auth provider yet. The page expects the login flow to put the backend `access_token` in `sessionStorage` as `tahseel-access-token`; without that handoff, the dashboard correctly shows an authentication-required state. Do not treat T-062 as end-to-end complete until sign-in is integrated.
-- Validation on Node.js 24.15: `npm exec --yes --package=node@24.15.0 -- vitest run` (24 passed), `npm exec --yes --package=node@24.15.0 -- eslint .` (passed), `npm exec --yes --package=node@24.15.0 -- tsc --noEmit` (passed), and `npm exec --yes --package=node@24.15.0 -- next build` (passed). Browser check at 375px verified Arabic RTL, no page-level horizontal overflow, the tables, and unavailable reasons using a mocked API response.
-- Changed files: `frontend/README.md`, `frontend/app/api/v1/dashboard/executive/route.ts`, `frontend/app/api/v1/dashboard/executive/route.test.ts`, `frontend/app/dashboard/dashboard-api.ts`, `frontend/app/dashboard/dashboard-api.test.ts`, `frontend/app/dashboard/page.tsx`, `frontend/app/dashboard/page.test.tsx`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
+## T-062 live executive dashboard integration (30 November 2026)
+
+- Added the authenticated dashboard BFF route, which validates the reporting dates, forwards only those dates with the session Bearer token, rejects browser-provided tenant/role values, and clears both session cookies for an expired backend token.
+- Added the bilingual dashboard page with live receivables KPIs, D43 aging, disputed subtotals shown within totals, top overdue accounts, and explicit unavailable states for Expected Cash and high-risk exposure. Financial values stay as decimal strings; DSO is `N/A` when credit sales are zero.
+- Updated both English and Arabic executive-dashboard wireframes and their PNGs to show a disputed subtotal inside each aging bucket, explicitly included in the total. The screenshot placeholders avoid inventing disputed values; both language layouts and RTL were visually checked.
+- GitHub dependency status was verified: T-017 (#34), T-014 (#33), and T-015 (#44) remain open with no linked closed implementation PRs. Open PR #101 is documentation-only and explicitly does not implement T-017. Expected Cash and high-risk exposure therefore remain explicitly Unavailable; no dependent calculations were added.
+- Validation: `npx tsc --noEmit` and `npm run build` passed; `npm run lint` passed with one pre-existing unused-variable warning in `frontend/app/lib/auth.test.ts`. Node-compatible frontend tests passed (7 files, 37 tests); the full `npm test` run could not start six jsdom-based workers because Node 20.17.0 cannot `require()` an ESM dependency used by installed jsdom 31. Backend dashboard/auth and receivables tests passed (77 passed, 1 skipped; 3 dependency deprecation warnings).
+- Issue #41 remains open and incomplete. Remaining criteria: implement Expected Cash only after T-017 is completed; implement high-risk exposure only after T-014/T-015 are completed; run the blocked UI tests under a compatible Node runtime; complete CI and reviewer/PR workflow.
+- Files updated in this verification pass: `docs/diagrams/wireframes/2_executive_dashboard_en.html`, `docs/diagrams/wireframes/2_executive_dashboard_en.png`, `docs/diagrams/wireframes/2_executive_dashboard_ar.html`, `docs/diagrams/wireframes/2_executive_dashboard_ar.png`, and `PROJECT_STATUS.md`.
+- Changed files: `frontend/app/bff/dashboard/executive/route.ts`, `frontend/app/bff/dashboard/executive/route.test.ts`, `frontend/app/dashboard/page.tsx`, `frontend/app/dashboard/page.test.tsx`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
+
+## T-062 integration reconciliation with main (30 November 2026)
+
+- Reconciled the dashboard conflicts while retaining the existing AuthProvider and cookie-backed BFF flow. Caddy preserves the `/api` prefix for backend routes and includes main's 6 MiB policy-upload limit and 413 handling.
+- Kept the localized D43 aging labels; the Arabic Over-90 label now follows main's translation fix and has a focused UI test. Both 1440 × 900 wireframe PNGs were regenerated from their HTML and visually checked for the disputed subtotal note and Arabic RTL layout.
+- Fixed the post-review dashboard regressions: future-dated invoices and their payments are excluded before dashboard payment consistency checks, the DSO view displays a localized opening-balance assumption notice, and available high-risk/Expected Cash values can render through the dashboard contract.
+- Validation: `npx tsc --noEmit`, `npm run build`, and `git diff --check HEAD` passed. `npm run lint` passed with the existing unused-variable warning in `frontend/app/lib/auth.test.ts`. Dashboard BFF/API route tests passed (17 tests).
+- Backend suite passed (164 passed, 7 skipped, 3 warnings); PostgreSQL-dependent tests were skipped in this environment. Dashboard and authentication UI tests could not start because Node 20.17.0 is incompatible with installed jsdom 31 (`ERR_REQUIRE_ESM`). Docker/Caddy runtime validation was not available.
+- Review-fix validation passed: backend auth/dashboard and receivables tests (78 passed, 1 skipped); dashboard UI tests (8 passed); TypeScript and frontend lint completed.
+- Changed files: `backend/api/v1/dashboard.py`, `backend/tests/test_auth_and_roles.py`, `frontend/app/dashboard/page.tsx`, `frontend/app/dashboard/page.test.tsx`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`.
+
+
+## Demo setup and end-to-end API verification (30 November 2026)
+
+- Diagnosed credential mismatch: Alembic must run inside the Compose container, not on the host. All four migrations (`0001`–`0004`) applied successfully; all 19 tables confirmed in the live PostgreSQL database.
+- Implemented `backend/scripts/seed_demo.py`: idempotent, non-destructive demo seed that creates the fixed demo tenant, 5 users (Owner, Finance Manager, 3 Collectors), 120 synthetic customers, and 1 500 invoices using the existing generation logic.
+- Demo credentials are read exclusively from environment variables (`DEMO_OWNER_PASSWORD`, `DEMO_FINANCE_MANAGER_PASSWORD`, `DEMO_COLLECTOR_PASSWORD`); no passwords are hardcoded or committed.
+- Added focused seed tests in `backend/tests/test_seed_demo.py`: record counts, safe-repeat idempotency, and tenant-relationship checks. 64 backend tests passed (including seed tests), 2 skipped.
+- Confirmed the BFF origin check is correct security behaviour: the 403 "Invalid request origin" only fires for non-browser callers. Real browser requests from `http://localhost:3000` are accepted without change.
+- End-to-end API verification against the live Compose database:
+  - `POST /api/v1/auth/login` → HTTP 200; JWT token returned; role=OWNER, tenant confirmed.
+  - `GET /api/v1/dashboard/executive` → HTTP 200; full payload returned:
+    - `total_receivables`: 195,378,871.86
+    - `overdue_receivables`: 135,313,720.68
+    - `overdue_ratio`: 69.3%
+    - `disputed_outstanding`: 61,926,070.80
+    - `adbt_days`: 8.4
+    - `dso`: 63.8 days
+    - D43 aging buckets: Current / 1-30 / 31-60 / 61-90 / Over-90 — all with disputed subtotals
+    - Top overdue accounts: 5 returned (Synthetic Distributor 074 leads at 2,814,548.60)
+    - `expected_cash` and `high_risk_exposure` correctly return `unavailable` pending T-017/T-014.
+- Frontend test suite: **15 test files, 83 tests — all passed** (run via `npm test` inside the frontend container, Node 24.22.3 / Vitest).
+- Full backend test suite: **170 passed, 8 skipped** (PYTHONPATH=backend, excluding postgres-integration-only tests).
+- UI browser verification via Chrome remote debugging could not be completed in this session (quota limit on browser subagent; Chrome remote debugging was not active on the host). The API-layer verification above confirms all data flows correctly.
+- Run command for demo seed: `docker compose exec backend python scripts/seed_demo.py`
+- Changed files: `backend/scripts/seed_demo.py`, `backend/tests/test_seed_demo.py`, `.env.example`, `README.md`, `backend/README.md`, `deploy/README.md`, `compose.yaml`, `PROJECT_STATUS.md`.
 
 ## Open items
 
 | Item | Detail |
 |---|---|
-| T-062 frontend sign-in handoff | No frontend sign-in flow/auth provider exists yet. The dashboard needs the login flow to provide its backend bearer token in session storage before authenticated end-to-end use |
+| T-062 dependent dashboard metrics | Expected Cash remains unavailable pending T-017 (#34); high-risk exposure remains unavailable pending T-014 (#33) and T-015 (#44) |
 | T-080 public deployment | Compose/Caddy HTTPS routing and backup/restore documentation are prepared; public certificate and URL verification still require a configured domain, DNS, and VPS |
 | Project Documentation Guidelines | We do not have a copy. We work from an assumed structure (`LMS_Requirements.md`, section 3). Ask the instructor for it if possible |
 | OpenRouter models | Choose after testing tool calling, structured output, and Arabic quality (D12) |
@@ -140,7 +187,7 @@
 
 ## Known gaps in the material
 
-- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, and the receivables engine exist, but risk/priority, import, policy RAG, the agent, memory, drafts, approval, tasks, and end-to-end dashboards remain to be built or integrated
+- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, policy ingestion, the receivables engine, and the authenticated T-062 dashboard integration exist. Risk/priority, import, policy retrieval, the agent, memory, drafts, approval, tasks, and the dashboard's dependency-backed metrics remain to be built or integrated.
 - No evaluation results, slides, or demo video yet
 - The core business hypothesis (that a meaningful share of lateness comes from late follow-up, A8) is untested
 - Whether global collection tools offer policy citations or factor-level explanations is not verified

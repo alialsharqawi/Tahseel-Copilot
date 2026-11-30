@@ -35,6 +35,17 @@ services:
       DOCUMENT_STORAGE_DIR: /var/lib/tahseel/documents
       HF_HOME: /var/cache/huggingface
       EMBEDDING_MODEL: "${EMBEDDING_MODEL:-intfloat/multilingual-e5-small}"
+      DEMO_TENANT_NAME: "${DEMO_TENANT_NAME:-}"
+      DEMO_TENANT_INDUSTRY: "${DEMO_TENANT_INDUSTRY:-}"
+      DEMO_OWNER_EMAIL: "${DEMO_OWNER_EMAIL:-}"
+      DEMO_OWNER_PASSWORD: "${DEMO_OWNER_PASSWORD:-}"
+      DEMO_FINANCE_MANAGER_EMAIL: "${DEMO_FINANCE_MANAGER_EMAIL:-}"
+      DEMO_FINANCE_MANAGER_PASSWORD: "${DEMO_FINANCE_MANAGER_PASSWORD:-}"
+      DEMO_COLLECTOR_1_EMAIL: "${DEMO_COLLECTOR_1_EMAIL:-}"
+      DEMO_COLLECTOR_2_EMAIL: "${DEMO_COLLECTOR_2_EMAIL:-}"
+      DEMO_COLLECTOR_3_EMAIL: "${DEMO_COLLECTOR_3_EMAIL:-}"
+      DEMO_COLLECTOR_PASSWORD: "${DEMO_COLLECTOR_PASSWORD:-}"
+      DEMO_USER_PASSWORD: "${DEMO_USER_PASSWORD:-}"
     volumes:
       - policy_documents:/var/lib/tahseel/documents
       - embedding_cache:/var/cache/huggingface
@@ -62,8 +73,10 @@ services:
     restart: unless-stopped
     networks:
       - frontend_proxy
+      - backend_proxy
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
+      BACKEND_INTERNAL_URL: "http://backend:8000"
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

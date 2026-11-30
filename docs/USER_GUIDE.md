@@ -1,6 +1,6 @@
 # Tahseel User Guide
 
-**Status:** Guide to the current prototype, not a claim that every planned feature is available. The executive dashboard is implemented, but its sign-in handoff is still in progress. Risk scoring and the cash forecast are not yet implemented in the dashboard.
+**Status:** Guide to the current prototype, not a claim that every planned feature is available. The executive dashboard and its bilingual sign-in flow are implemented. Risk scoring and the cash forecast are not yet implemented in the dashboard.
 
 This guide explains what the displayed receivables figures mean, how the current dashboard derives them, and what to do when a value is unavailable. The calculations come from tested backend code; the AI does not calculate financial figures.
 
@@ -12,11 +12,11 @@ The executive dashboard is intended for the **Owner** and **Finance Manager**. T
 
 The interface supports Arabic (RTL) and English. Use the language control in the header to switch languages. Dates and amounts are formatted for display; the dashboard uses EGP and Western digits.
 
-> **Prototype limitation:** The frontend sign-in flow has not been connected yet. The dashboard requires an authenticated session, so it may show an authentication message until the sign-in handoff is completed. This is an integration limitation, not an empty financial result.
+Sign in through the implemented bilingual login screen using your account credentials. The AuthProvider checks the session, and login and logout use the existing BFF authentication routes. The access token is held in an HttpOnly cookie, not browser storage; CSRF protection applies to the relevant authentication requests. If session verification fails, use **Retry**. If your session expires, sign in again. Backend authorization remains authoritative.
 
 ## 2. Open and read the dashboard
 
-1. Open the dashboard after signing in with an Owner or Finance Manager account.
+1. Sign in through the login screen with an Owner or Finance Manager account, then open the executive dashboard. Collectors are not authorized to view it.
 2. Check the **Report date** and **Reporting period** at the top. The current page requests today's report date and the period from the first day of this month through today. The current dashboard does not provide a date-range selector.
 3. Review the key metrics, then the aging buckets and top overdue accounts.
 4. Read any note beside a metric. A note such as “opening receivables assumed to be zero” explains an input assumption; it is not an extra amount.
@@ -47,13 +47,14 @@ The DSO calculation uses invoice data because the current product does not have 
 
 ## 4. Understanding unavailable, empty, and error states
 
+- **Loading:** The app first checks your session; while it loads dashboard data, it shows a loading message. Wait for the request to finish before interpreting the report.
+- **Session verification failed:** Use **Retry** to check the session again. If you are signed out or your session has expired, sign in again through the login screen.
 - **A metric is unavailable:** The service or evidence needed for that metric is not available. Do not treat the missing value as zero.
 - **Risk service not implemented:** High-risk exposure is not currently calculated. No high-risk amount should be inferred from this screen.
 - **Forecast service not implemented:** Expected cash, its range, and confidence are not currently calculated. The forecast area may show an unavailable reason instead of values.
 - **No receivables found:** The report returned no invoices for its data scope. This is different from a report with invoices whose balances happen to be zero.
-- **Sign-in required / session expired:** Sign in again once the frontend sign-in flow is available.
-- **Access denied:** The account does not have permission to view the executive dashboard. Ask an Owner to check the account role; do not use another tenant's account.
-- **Dashboard could not be loaded:** Retry. If it continues, report the displayed error to the project administrator rather than estimating the missing figures.
+- **Access denied:** Only Owners and Finance Managers may view the tenant-wide executive dashboard. Collectors cannot access it. The backend enforces this permission; ask an Owner to check your assigned role rather than using another tenant's account.
+- **Dashboard could not be loaded:** The page shows an error and a **Retry** action for failed requests. Check the displayed message, correct invalid report dates if prompted, and retry. If it continues, report the error to the project administrator rather than estimating the missing figures.
 
 ## 5. Risk, priority, and cash forecast: planned behavior
 

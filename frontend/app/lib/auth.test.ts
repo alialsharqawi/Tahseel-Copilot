@@ -1,0 +1,60 @@
+﻿import { describe, expect, it } from "vitest";
+
+import {
+  mapBackendRole,
+  parseAuthenticatedUser,
+} from "./auth";
+
+const validUser = {
+  id: "user-123",
+  tenant_id: "tenant-456",
+  name: "Test User",
+  email: "test@example.com",
+  role: "OWNER",
+  created_at: "2026-11-29T10:00:00Z",
+};
+
+describe("mapBackendRole", () => {
+  it.each([
+    ["OWNER", "owner"],
+    ["FINANCE_MANAGER", "finance_manager"],
+    ["COLLECTOR", "collector"],
+  ])("maps %s to %s", (backendRole, frontendRole) => {
+    expect(mapBackendRole(backendRole)).toBe(frontendRole);
+  });
+
+  it.each([["ADMIN"], [""], [null], [undefined], [123]])(
+    "rejects an unknown role: %s",
+    (role) => {
+      expect(mapBackendRole(role)).toBeNull();
+    },
+  );
+});
+
+describe("parseAuthenticatedUser", () => {
+  it("parses a valid backend user and maps the role", () => {
+    expect(parseAuthenticatedUser(validUser)).toEqual({
+      ...validUser,
+      role: "owner",
+    });
+  });
+
+  it("rejects an unknown role", () => {
+    expect(
+      parseAuthenticatedUser({ ...validUser, role: "ADMIN" }),
+    ).toBeNull();
+  });
+
+  it("rejects missing required fields", () => {
+    const { tenant_id: _tenantId, ...incompleteUser } = validUser;
+
+    expect(parseAuthenticatedUser(incompleteUser)).toBeNull();
+  });
+
+  it.each([null, undefined, [], "user", 123])(
+    "rejects non-object user data",
+    (value) => {
+      expect(parseAuthenticatedUser(value)).toBeNull();
+    },
+  );
+});
