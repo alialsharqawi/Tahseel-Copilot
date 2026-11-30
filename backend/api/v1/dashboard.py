@@ -238,7 +238,7 @@ def get_executive_dashboard(
             high_risk_exposure=DashboardMetricResponse(
                 availability="unavailable",
                 value=None,
-                reason="risk_service_not_implemented",
+                reason="risk_dashboard_aggregation_not_implemented",
             ),
         ),
         expected_cash=DashboardExpectedCashResponse(

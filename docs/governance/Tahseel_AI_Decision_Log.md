@@ -124,6 +124,8 @@
 |---|:---:|:---:|:---:|
 | Import data, manage policies and documents | yes | yes | no |
 | See all customers | yes | yes | assigned only |
+| Read customer risk score | yes | yes | assigned customers only |
+| Recalculate customer risk score | yes | yes | no |
 | Approve routine message drafts | yes | yes | yes (assigned customers) |
 | Approve recommendations flagged "requires manager review" | yes | yes | no |
 | Assign tasks | yes | yes | no |
@@ -502,3 +504,21 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Why:** A shared visual reference keeps screens consistent, while role-based navigation reflects the permission matrix. Existing requirements do not define a disputed-invoices destination or dedicated endpoint.
 - **Alternatives rejected:** A `/users` page; Tasks in the sidebar; screen-specific layouts or colors; inventing a disputed-invoices route or endpoint.
 - **Consequences:** T-099 adds user management inside Settings for Owners only. T-100 supplies the shared shell and dashboard before the dependent screens are built. Unspecified routes continue to return 404.
+
+## N. Risk engine clarifications (30 November 2026)
+
+### D48. T-014 risk-scoring owner clarifications `[Owner-confirmed]`
+- **Chosen:**
+  - Count only promises whose status is `broken` and whose stored `resolved_at` is not null. Use the calendar date of that stored value for the inclusive 12-month window; do not replace it with a recomputed date. A broken promise is ineligible before `promise_date + promise_grace_days`. The synthetic generator uses that grace-boundary date as `resolved_at` for broken promises.
+  - Apply `min_history_invoices` only to the 12-month historical-delay factor. Calculate recent behavior from fully settled invoices in the 90-day window even when historical invoice count is below that minimum. If there are no recent payments while overdue invoices exist, award the full recent-behavior weight.
+  - Calculate and round each factor's points with `Decimal` and `ROUND_HALF_UP` before summing the integer score.
+  - Reuse T-013's final settlement date for payment delay: the earliest date cumulative payments reach the invoice amount, after same-day payments are aggregated. Partial payments do not make an invoice eligible.
+- **Not chosen:** Python's default ties-to-even `round()`, applying the historical minimum to recent behavior, counting broken promises before their grace boundary, or deriving settlement from the last payment date.
+- **Why:** The owner confirmed these interpretations on Issue #33 after the PRD left tie handling and the relationship between historical and recent minimum-history eligibility implicit. T-013 already defines settlement semantics, so using its result keeps risk and receivables calculations consistent.
+- **Consequences:** These are confirmed implementation rules, not proposals or assumptions. The PRD §11 and T-014 tests record the rules and boundary cases.
+
+### D49. T-014 risk endpoint authorization `[Owner-approved]`
+- **Chosen:** Owner and Finance Manager may read and recalculate risk scores for any customer in their tenant. Collectors may read existing scores only for assigned customers and may not recalculate scores. Enforce recalculation with the existing server-side role dependency; continue using tenant-scoped access and customer visibility checks. Add no new permission.
+- **Not chosen:** Allowing Collectors to recalculate scores, or relying on frontend restrictions.
+- **Why:** Recalculation creates a risk-score record; the approved policy reserves that operation for managers while retaining assigned-customer visibility for Collector reads.
+- **Consequences:** The endpoint role policy is explicit and consistent with the D15/D30 matrix and API documentation.

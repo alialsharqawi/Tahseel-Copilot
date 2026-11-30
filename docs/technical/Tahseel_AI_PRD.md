@@ -6,7 +6,7 @@
 **Primary Customer:** B2B distributors selling on credit  
 **Status:** Detailed product specification, consolidated  
 **Version:** 1.3
-**Date:** 2026-10-08 (original), 2026-10-31 (consolidated), 2026-11-25 (D43–D44), 2026-11-26 (D45)
+**Date:** 2026-10-08 (original), 2026-10-31 (consolidated), 2026-11-25 (D43–D44), 2026-11-26 (D45), 2026-11-30 (D46–D47)
 
 ---
 
@@ -474,8 +474,11 @@ Disputed invoices are included in aging/overdue/ratio/DSO; this does not change 
 Rules:
 
 - The weights, caps, and thresholds above are **defaults** stored in `tenant_settings` (D22). The weights must total 100.
-- With fewer paid invoices than `min_history_invoices` (default 3), the historical-delay factor gives `insufficient_history_ratio` of its weight (default 0.4) and the explanation says "limited history".
-- Each factor's points are rounded to an integer. The score is the sum of the rounded points, so the factors always add up to the score exactly.
+- Historical and recent payment delays use only fully settled invoices. Their settlement date is the T-013 final settlement date: the earliest date cumulative payments reach the invoice amount, after aggregating payments on each date. Partially paid invoices are ineligible.
+- The 12-month historical-delay window is based on final settlement date. The 90-day recent-behavior window is also based on final settlement date; both windows include their lower date boundary and `report_date`.
+- With fewer paid invoices than `min_history_invoices` (default 3), the historical-delay factor gives `insufficient_history_ratio` of its weight (default 0.4) and the explanation says "limited history". This rule does not suppress the separate recent-behavior factor.
+- Broken promises count only when their status is `broken`. Their 12-month window uses `resolved_at`; the effective broken transition is no earlier than `promise_date + promise_grace_days` (default 2 days), and that effective transition time is used as `resolved_at`.
+- Calculate each factor's points with `Decimal`, round that factor to an integer using `ROUND_HALF_UP`, and then sum the rounded factor points. Do not use Python's default `round()`; the factor points always add up to the score exactly.
 - Risk levels apply to the integer score:
 
 ```text
@@ -1455,9 +1458,9 @@ serialized as decimal strings to preserve precision. When credit sales are zero,
 unknown, T-013 receives `opening_ar=null`, uses its documented zero assumption, and
 sets `opening_ar_assumed=true`.
 
-Until the T-014/T-015 risk output and T-017 forecast service are available,
-`kpis.high_risk_exposure` and `expected_cash` have `availability="unavailable"`;
-their numeric values and forecast confidence are null, not zero or estimates.
+`kpis.high_risk_exposure` remains unavailable until the dashboard aggregates the
+T-014 risk output; `expected_cash` remains unavailable until T-017 is implemented.
+Unavailable values and forecast confidence are null, not zero or estimates.
 
 ### Collection Queue and Risk
 
@@ -1466,6 +1469,12 @@ GET /collection/queue
 GET /customers/{id}/risk
 POST /customers/{id}/risk/recalculate
 ```
+
+The risk `GET` returns the latest saved score, or 404 if no score exists. Owner and
+Finance Manager may read any customer in their tenant; Collectors may read assigned
+customers only. Recalculation requires an explicit `report_date` query parameter,
+applies tenant and customer-visibility scoping, and saves an explainable score in
+`risk_scores`. Only Owner and Finance Manager may recalculate; Collectors receive 403.
 
 ### Customer memory (written by humans)
 

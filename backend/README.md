@@ -157,6 +157,21 @@ tenant policy sources: the current synthetic policy corpus contains deliberate
 conflicts and is not authority for default tenant rules. No default rule values are
 seeded from those fixtures.
 
+## Risk scoring
+
+The customer risk endpoints are tenant-scoped and follow these server-enforced role
+rules:
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/v1/customers/{customer_id}/risk` | Owner and Finance Manager: any customer in their tenant; Collector: assigned customers only |
+| `POST /api/v1/customers/{customer_id}/risk/recalculate?report_date=YYYY-MM-DD` | Owner and Finance Manager only; Collector receives 403 |
+
+Risk inputs use the authenticated tenant's invoices, payments, promises, and validated
+settings. Payment delay uses T-013 final settlement dates. Each factor is rounded
+independently with Decimal `ROUND_HALF_UP` before the score is summed. The score uses
+payment behavior only; debt amount does not affect it.
+
 ## Tests
 
 Install the development dependencies and run the backend tests:

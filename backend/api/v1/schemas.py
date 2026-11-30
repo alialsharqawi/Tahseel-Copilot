@@ -189,6 +189,26 @@ class ErrorResponse(BaseModel):
     detail: str
 
 
+class RiskFactorResponse(BaseModel):
+    factor: str
+    points: int
+    detail: str
+
+
+class RiskScoreResponse(BaseModel):
+    """Persisted, explainable risk score for one tenant-scoped customer."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    tenant_id: UUID
+    customer_id: UUID
+    score: int
+    level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    factors: list[RiskFactorResponse]
+    calculated_at: datetime
+
+
 class CustomerSummaryResponse(BaseModel):
     """Tenant- and role-scoped customer record."""
 
