@@ -469,8 +469,9 @@
     "use strict";
 
     const repository = "alialsharqawi/Tahseel-Copilot";
+    const issuePageSize = 100;
     const dataUrls = {
-      issues: `https://api.github.com/repos/${repository}/issues?state=all&per_page=100`,
+      issues: `https://api.github.com/repos/${repository}/issues?state=all&per_page=${issuePageSize}`,
       backlog: `https://raw.githubusercontent.com/${repository}/main/docs/team/backlog.csv`,
       assignments: `https://raw.githubusercontent.com/${repository}/main/docs/team/assignments.csv`
     };
@@ -573,6 +574,16 @@
         throw new Error(`تعذر جلب قائمة GitHub: HTTP ${response.status}`);
       }
       return response.json();
+    }
+
+    async function fetchAllIssues() {
+      const allIssues = [];
+      for (let page = 1; ; page += 1) {
+        const issuePage = await fetchJson(`${dataUrls.issues}&page=${page}`);
+        if (!Array.isArray(issuePage)) throw new Error("استجابة GitHub غير متوقعة.");
+        allIssues.push(...issuePage);
+        if (issuePage.length < issuePageSize) return allIssues;
+      }
     }
 
     function displayName(name) {
@@ -754,12 +765,10 @@
       setNotice("بجلب المهام والاعتماديات من GitHub…", "", true);
       try {
         const [issueList, backlogText, assignmentText] = await Promise.all([
-          fetchJson(dataUrls.issues),
+          fetchAllIssues(),
           fetchText(dataUrls.backlog),
           fetchText(dataUrls.assignments)
         ]);
-        if (!Array.isArray(issueList)) throw new Error("استجابة GitHub غير متوقعة.");
-
         const backlogRows = parseCsv(backlogText);
         const assignmentRows = parseCsv(assignmentText);
         const backlogById = new Map(backlogRows.map((row, index) => [row.id, { ...row, order: index }]));
