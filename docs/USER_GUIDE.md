@@ -1,6 +1,6 @@
 # Tahseel User Guide
 
-**Status:** Guide to the current prototype, not a claim that every planned feature is available. The executive dashboard and its bilingual sign-in flow are implemented. Risk scoring and the cash forecast are not yet implemented in the dashboard.
+**Status (30 November 2026):** Guide to the current prototype, not a claim that every planned feature is available. The authenticated executive dashboard and bilingual sign-in flow are implemented. Risk scoring and the cash forecast are not yet implemented in the dashboard. The wireframe-aligned app shell and navigation are approved in D47 and tracked by open T-100 (#106); they are not implemented yet.
 
 This guide explains what the displayed receivables figures mean, how the current dashboard derives them, and what to do when a value is unavailable. The calculations come from tested backend code; the AI does not calculate financial figures.
 
@@ -11,6 +11,8 @@ For the authoritative calculation rules, see [Decision Log D43–D46](./governan
 The executive dashboard is intended for the **Owner** and **Finance Manager**. The **Collector** role does not have permission to view this tenant-wide dashboard. Access is checked by the backend, not just hidden in the interface.
 
 The interface supports Arabic (RTL) and English. Use the language control in the header to switch languages. Dates and amounts are formatted for display; the dashboard uses EGP and Western digits.
+
+The current dashboard is the implemented experience. The approved navigation design gives Owners the dashboard and is intended to give Collectors the Collection Queue once that screen exists. The Collector queue and the new shared shell are still planned work; the wireframes do not define a destination or API for the “Disputed invoices” sidebar label.
 
 Sign in through the implemented bilingual login screen using your account credentials. The AuthProvider checks the session, and login and logout use the existing BFF authentication routes. The access token is held in an HttpOnly cookie, not browser storage; CSRF protection applies to the relevant authentication requests. If session verification fails, use **Retry**. If your session expires, sign in again. Backend authorization remains authoritative.
 
