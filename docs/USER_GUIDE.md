@@ -4,7 +4,7 @@
 
 This guide explains what the displayed receivables figures mean, how the current dashboard derives them, and what to do when a value is unavailable. The calculations come from tested backend code; the AI does not calculate financial figures.
 
-For the authoritative calculation rules, see [Decision Log D43–D46](./governance/Tahseel_AI_Decision_Log.md) and the [PRD](./technical/Tahseel_AI_PRD.md). D46's detailed forecast rules are still proposed and are not an active product behavior.
+For the authoritative calculation rules, see [Decision Log D43–D46](./governance/Tahseel_AI_Decision_Log.md) and the [PRD](./technical/Tahseel_AI_PRD.md). D46's detailed forecast rules are approved, but the forecast service is not implemented and forecast amounts are not yet available.
 
 ## 1. Who can use the dashboard
 
@@ -60,7 +60,7 @@ The DSO calculation uses invoice data because the current product does not have 
 
 ## 5. Risk, priority, and cash forecast: planned behavior
 
-Risk and priority rules below reflect approved design decisions, but their services are not yet available in the current dashboard. The forecast is also not available, and its detailed D46 method is still a proposal pending confirmation. None of these sections describes a live score or forecast.
+Risk and priority rules below reflect approved design decisions, but their services are not yet available in the current dashboard. D46 is approved, but the forecast service is not implemented and forecast amounts are not available. None of these sections describes a live score or forecast.
 
 ### Risk score
 
@@ -87,7 +87,7 @@ Overdue exposure is the sum of overdue, non-disputed balances. Urgency uses the 
 
 ### Cash forecast
 
-The planned forecast will show 7-day and 30-day Low, Expected, and High amounts plus a confidence label. It is an estimate, never guaranteed cash. **The forecast service is not implemented, and the detailed method in D46 is still proposed pending project-owner/team confirmation.** Do not use or communicate a forecast amount until the service and its final rules are implemented and tested.
+The planned forecast will show 7-day and 30-day Low, Expected, and High amounts plus a confidence label. It is an estimate, never guaranteed cash. **D46 is approved, but the forecast service is not implemented and forecast amounts are not yet available.** Do not use or communicate a forecast amount until the service is implemented and tested.
 
 ## 6. Important limitations and safe use
 
@@ -102,6 +102,6 @@ The planned forecast will show 7-day and 30-day Low, Expected, and High amounts 
 
 - Receivables, aging, ADBT, and DSO rules: [Decision Log D43–D45](./governance/Tahseel_AI_Decision_Log.md) and [PRD receivables specification](./technical/Tahseel_AI_PRD.md).
 - Risk and priority rules: [PRD sections 11–12](./technical/Tahseel_AI_PRD.md) and [Decision Log D34](./governance/Tahseel_AI_Decision_Log.md).
-- Forecast proposal and implementation status: [Decision Log D46](./governance/Tahseel_AI_Decision_Log.md) and [Project Status](../PROJECT_STATUS.md).
+- Forecast method and implementation status: [Decision Log D46](./governance/Tahseel_AI_Decision_Log.md) and [Project Status](../PROJECT_STATUS.md).
 
 Update this guide when a user-facing feature ships or a calculation decision is approved or amended.

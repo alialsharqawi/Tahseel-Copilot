@@ -776,7 +776,7 @@ Days beyond terms is the primary metric. DSO is the secondary KPI and the unit t
 
 ### Cash Forecast
 
-The forecast uses the deterministic, history-based MVP heuristic specified in section 18 and proposed by D46. Collection probability is used here and only here (D34).
+The forecast uses the deterministic, history-based MVP heuristic specified in section 18 and approved by D46. Collection probability is used here and only here (D34).
 
 ### Customer History
 
@@ -937,7 +937,7 @@ Note by Ahmed, 12 Oct
 
 ## 18. Cash Forecast
 
-T-017 uses the deterministic, history-based method proposed by D46. This is an MVP heuristic, not a trained or calibrated model. Use an explicit `as_of` date and D45 balance/cutoff semantics.
+T-017 uses the deterministic, history-based method approved by D46. This is an MVP heuristic, not a trained or calibrated model. Use an explicit `as_of` date and D45 balance/cutoff semantics.
 
 ### Payment probability and window
 

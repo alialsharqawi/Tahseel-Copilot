@@ -18,7 +18,7 @@
 - CI pipeline for T-004: backend and frontend lint/test jobs on pull requests to `main`, with required status checks configured
 - Repository skeleton for T-002: `backend/`, `frontend/`, `data/`, `evals/`, and `deploy/` directories; `.env.example`; `.pre-commit-config.yaml`; and expanded `.gitignore` protections
 - Idea, scope, tiers, and non-goals (`docs/foundation/Tahseel_AI_Final_Concept.md`)
-- 47 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D47; D46 remains proposed pending confirmation)
+- 47 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D47; D46 is approved)
 - Detailed specification: scoring formulas, a 19-table data model, API, and acceptance criteria (`docs/technical/Tahseel_AI_PRD.md`, version 1.3)
 - User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`docs/USER_GUIDE.md`)
 - D43/D44 fix the MVP aging and DSO formulas and defer tenant-level reporting customization; T-013 remains independent of the settings service
@@ -110,15 +110,15 @@
 
 ## T-017 forecast clarification (30 November 2026)
 
-- Added proposed D46 rules for historical payment probability, insufficient-history behavior, inclusive windows, disputed invoices, promise allocation, Low/Expected/High, confidence, chronological backtesting, and the forecast API response.
-- Synchronized PRD section 18 with the proposed method. D46 is explicitly pending project-owner/team confirmation; these are not presented as previously approved rules.
-- Forecast remains unimplemented. After confirmation, implement T-017 against D46 and add focused tests; do not claim synthetic backtest results as real-world accuracy.
+- Added the approved D46 rules for historical payment probability, insufficient-history behavior, inclusive windows, disputed invoices, promise allocation, Low/Expected/High, confidence, chronological backtesting, and the forecast API response.
+- Synchronized PRD section 18 with the approved method.
+- Forecast remains unimplemented. Implement T-017 against D46 and add focused tests; do not claim synthetic backtest results as real-world accuracy.
 - Files changed: `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 
 ## User guide (30 November 2026)
 
 - Added an end-user guide explaining the current executive dashboard, receivables formulas, report-date behavior, unavailable metrics, role access, and prototype limitations.
-- Kept risk and forecast behavior clearly marked as planned; D46 remains a proposal and is not described as an active forecast calculation.
+- Kept risk and forecast behavior clearly marked as planned; D46 is approved, but the forecast service is not implemented and forecast amounts are not available.
 - Files changed: `docs/USER_GUIDE.md`, `README.md`, `PROJECT_STATUS.md`.
 
 ## T-062 frontend authentication UI (30 November 2026)
