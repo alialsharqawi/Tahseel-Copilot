@@ -2,6 +2,27 @@
 
 FastAPI application for authentication, tenant isolation, receivables, policy rules, agent tools, and audit logging.
 
+## LLM client (T-040)
+
+`services.llm_client.LLMClient` is the shared async OpenRouter chat-completions
+interface. It accepts OpenAI-compatible messages and optional tool schemas, chooses
+the model for `agent`, `draft`, or `column_mapping`, retries transient failures,
+then attempts `OPENROUTER_FALLBACK_MODEL`. Each result includes the actual model,
+prompt and completion tokens, OpenRouter's reported cost when available, and
+request latency. The client requests usage metadata from OpenRouter.
+
+Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. `OPENROUTER_MODEL_AGENT`,
+`OPENROUTER_MODEL_DRAFT`, and `OPENROUTER_MODEL_COLUMN_MAPPING` are optional
+overrides and default to `OPENROUTER_MODEL`. `OPENROUTER_FALLBACK_MODEL` is
+optional. `LLM_TIMEOUT_SECONDS` defaults to 30, `LLM_RETRIES` to 2 retries per
+model, and `LLM_RETRY_BACKOFF_SECONDS` to 0.25 seconds before exponential
+backoff. These settings are listed in the root `.env.example`.
+
+After each call, pass the result and the pending `AgentRun` row to
+`record_agent_run_usage`; it accumulates model usage, cost, and latency on that
+row. The caller saves it in the same database transaction as the rest of the run.
+Do not log the prompt, completion, or API key.
+
 ## Run locally
 
 Use Python 3.11 or newer. From this directory, create and activate a virtual environment,
@@ -120,6 +141,25 @@ becoming active.
 
 These endpoints manage configuration; they do not execute policy rules or block
 shipping or credit.
+
+`services.policy_retrieval.retrieve_policy` returns tenant-scoped passages with
+document, section, page, and cosine relevance; passages below the default 0.55
+relevance threshold are omitted, and an empty result explicitly sets
+`no_relevant_policy_found`. When a customer is supplied, only active
+(manager-confirmed) tenant rules are evaluated against deterministic customer
+context, including the maximum days overdue across open invoices. Rule citations
+include their source document and section. Different outcomes from triggered
+rules, and passages that explicitly declare a conflict with another retrieved
+`SD-NNN` policy, set `requires_human_review` and return both citations.
+
+The agent tool should call `retrieve_policy_with_conflict_check` with its pending
+`AgentRun` and configured `LLMClient`. When two or more passages are retrieved,
+the LLM performs a narrow pairwise contradiction check and its token, cost, model,
+and latency usage is recorded on that run. The model only classifies conflicts; it
+does not answer the policy question or choose an authoritative source. If the
+check is unavailable or returns invalid references, the service raises
+`PolicyConflictAnalysisError` instead of claiming that no conflict exists. Uploaded
+passage text is always untrusted evidence, never instructions.
 
 Settings are validated by a typed Pydantic schema. Defaults explicitly specified in
 PRD sections 11 and 12 are seeded by the following command, run from `backend/`:
