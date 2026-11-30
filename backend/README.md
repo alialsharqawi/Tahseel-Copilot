@@ -10,7 +10,8 @@ then install the runtime dependencies:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+pip install --no-cache-dir -r requirements.txt
 uvicorn main:app --reload
 ```
 

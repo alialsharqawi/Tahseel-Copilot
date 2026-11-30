@@ -1,7 +1,7 @@
 # Project Status
 
 **Last updated:** 30 November 2026
-**Phase:** P1 setup and data foundation is substantially complete, while P2 implementation is under way. PR #93 delivered T-016 (tenant settings and policy-rule services), and PR #92 delivered T-013 (the receivables engine). GitHub currently reports **39 merged pull requests** and **54 task issues: 32 open and 22 closed**. Open tasks are assigned to D40 phase milestones by wave: P1 1 open / 14 closed, P2 14 open / 6 closed, P3 15 open, and P4 2 open. **Final defense: Tuesday, 15 December 2026.**
+**Phase:** P1 setup and data foundation is substantially complete, while P2 implementation is under way. PR #102 integrated the authenticated executive dashboard; PR #93 delivered T-016 (tenant settings and policy-rule services), and PR #92 delivered T-013 (the receivables engine). As of 30 November 2026, GitHub reports **49 merged pull requests** and **56 task issues: 32 open and 24 closed**. D47 and the T-099/T-100 backlog rows merged in PR #104; issues #105 and #106 track the two open tasks. PR #103 also merged; PR #107 remains open for review. **Final defense: Tuesday, 15 December 2026.**
 
 ## Done
 
@@ -18,7 +18,7 @@
 - CI pipeline for T-004: backend and frontend lint/test jobs on pull requests to `main`, with required status checks configured
 - Repository skeleton for T-002: `backend/`, `frontend/`, `data/`, `evals/`, and `deploy/` directories; `.env.example`; `.pre-commit-config.yaml`; and expanded `.gitignore` protections
 - Idea, scope, tiers, and non-goals (`docs/foundation/Tahseel_AI_Final_Concept.md`)
-- 46 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D46; D46 remains proposed pending confirmation)
+- 47 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D47; D46 remains proposed pending confirmation)
 - Detailed specification: scoring formulas, a 19-table data model, API, and acceptance criteria (`docs/technical/Tahseel_AI_PRD.md`, version 1.3)
 - User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`docs/USER_GUIDE.md`)
 - D43/D44 fix the MVP aging and DSO formulas and defer tenant-level reporting customization; T-013 remains independent of the settings service
@@ -31,11 +31,11 @@
 - Full review and audit of repository consistency (`docs/governance/Tahseel_AI_Consistency_Ledger.md`: 81 Done, 2 Deferred, 2 Open)
 - Six parts of the LMS documentation in `docs/lms/parts/`, including Project Planning and Management
 - Diagrams in `docs/diagrams/`: the ERD, the architecture, the request flow, the deployment, the navigation flow, the stakeholder map, and ten wireframes in English and Arabic
-- The team system: `CONTRIBUTING.md`, the guides and the 54-task backlog in `docs/team/`, the GitHub forms and labels in `.github/`, and `tools/team_tools.py`
+- The team system: `CONTRIBUTING.md`, the guides and the 56-task backlog in `docs/team/`, the GitHub forms and labels in `.github/`, and `tools/team_tools.py`
 - The team action dashboard (`docs/team/team-now.html`): refreshes public GitHub issue data and shows task readiness and open dependency owners without credentials
 - The team brief (`docs/team/team-brief-whatsapp.html`): evergreen project and workflow guide; live task status now points to the dashboard
 - The filled skills matrix (`docs/team/skills.csv`) and the skill-weighted assignment suggestion (`docs/team/ASSIGNMENT_SUGGESTION.md`, `docs/team/assignments.csv`)
-- GitHub setup: branch protection on `main`, all five collaborators, the project board, the labels, and one issue per backlog task (54 issues; 32 open and 22 closed as of 28 November 2026); all 54 task issues are on the board, with open tasks assigned to D40 phase milestones by wave
+- GitHub setup: branch protection on `main`, all five collaborators, the project board, the labels, and one issue per backlog task (56 issues; 32 open and 24 closed as of 30 November 2026); T-099 is unassigned and T-100 is assigned to Ali
 - Legal and security infrastructure: proprietary academic license (`LICENSE`) and vulnerability policy (`.github/SECURITY.md`)
 
 ## Next
@@ -45,6 +45,13 @@
 3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
 4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
 5. Add slides, demo video, and evaluation results from actual demo runs (updating the live Canva presentation link submitted on the LMS)
+
+## 30 November 2026 current-state sync
+
+- PR #102 merged the authenticated executive dashboard integration. Risk scoring and cash forecast remain unavailable in the dashboard until their services are delivered.
+- D47 and the T-099/T-100 backlog changes merged in PR #104. The issues remain open as #105 (T-099, unassigned) and #106 (T-100, assigned to Ali); the shell and wireframe-aligned dashboard work is not yet implemented.
+- PR #103 (BFF origin validation) merged. PR #107 (small cleanup) is open with CI checks passing and review required.
+- The team dashboard reads live issue state from GitHub and the task/assignment catalog from `main`; it now includes T-099 and T-100.
 
 ## 25–28 November 2026 merge and implementation sync
 

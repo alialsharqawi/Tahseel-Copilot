@@ -46,7 +46,8 @@ describe("parseAuthenticatedUser", () => {
   });
 
   it("rejects missing required fields", () => {
-    const { tenant_id: _tenantId, ...incompleteUser } = validUser;
+    const incompleteUser = { ...validUser } as Partial<typeof validUser>;
+    delete incompleteUser.tenant_id;
 
     expect(parseAuthenticatedUser(incompleteUser)).toBeNull();
   });
