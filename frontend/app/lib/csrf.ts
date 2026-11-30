@@ -1,6 +1,8 @@
 ﻿import { timingSafeEqual } from "node:crypto";
 import { NextRequest } from "next/server";
 
+import { isAllowedOrigin } from "./origins";
+
 const CSRF_COOKIE = "tahseel_csrf_token";
 const CSRF_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 
@@ -10,8 +12,7 @@ export function hasValidCsrfToken(request: NextRequest): boolean {
   const headerToken = request.headers.get("x-csrf-token");
 
   if (
-    !origin ||
-    origin !== request.nextUrl.origin ||
+    !isAllowedOrigin(origin) ||
     !cookieToken ||
     !headerToken ||
     !CSRF_TOKEN_PATTERN.test(cookieToken) ||
