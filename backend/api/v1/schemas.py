@@ -252,6 +252,7 @@ class DashboardKpisResponse(BaseModel):
 
 
 class DashboardForecastWindowResponse(BaseModel):
+    availability: Literal["available", "unavailable"]
     low: DecimalString | None
     expected: DecimalString | None
     high: DecimalString | None
@@ -263,6 +264,20 @@ class DashboardExpectedCashResponse(BaseModel):
     reason: str | None
     next_7_days: DashboardForecastWindowResponse
     next_30_days: DashboardForecastWindowResponse
+
+
+class ForecastResponse(BaseModel):
+    as_of: date
+    window_days: Literal[7, 30]
+    window_start: date
+    window_end: date
+    availability: Literal["available", "unavailable"]
+    low: DecimalString | None
+    expected: DecimalString | None
+    high: DecimalString | None
+    confidence: Literal["high", "medium", "low"] | None
+    excluded_disputed_amount: DecimalString
+    unavailable_reason: Literal["insufficient_history"] | None
 
 
 class DashboardAgingBucketResponse(BaseModel):
