@@ -112,10 +112,7 @@ def wilson_interval(successes: int, outcomes: int) -> ProbabilityEstimate:
         center = (p + z_squared / (TWO * n)) / denominator
         half_width = (
             WILSON_Z
-            * (
-                p * (ONE - p) / n
-                + z_squared / (FOUR * n * n)
-            ).sqrt()
+            * (p * (ONE - p) / n + z_squared / (FOUR * n * n)).sqrt()
             / denominator
         )
         low = max(ZERO, center - half_width)
@@ -200,6 +197,8 @@ def _receivables_at(
         period_end=report_date,
         opening_ar=ZERO,
     )
+
+
 @dataclass(frozen=True)
 class _PaymentBalanceSeries:
     payment_dates: tuple[date, ...]
@@ -226,11 +225,7 @@ class _PaymentBalanceIndex:
             paid = ZERO
         else:
             index = bisect_right(series.payment_dates, report_date)
-            paid = (
-                series.cumulative_amounts[index - 1]
-                if index > 0
-                else ZERO
-            )
+            paid = series.cumulative_amounts[index - 1] if index > 0 else ZERO
 
         return max(invoice.amount - paid, ZERO)
 
@@ -298,11 +293,7 @@ def _payment_probability(
     for historic_invoice in invoices:
         if customer_id is not None and historic_invoice.customer_id != customer_id:
             continue
-        if not (
-            historical_lower_bound
-            <= historic_invoice.due_date
-            < as_of
-        ):
+        if not (historical_lower_bound <= historic_invoice.due_date < as_of):
             continue
 
         aligned_date = historic_invoice.due_date + elapsed
@@ -481,7 +472,9 @@ def calculate_forecast(
             excluded_disputed_amount += balance
         else:
             non_disputed_open_balance += balance
-            target_invoices.append((invoice_by_key[(invoice.customer_id, invoice.invoice_number)], balance))
+            target_invoices.append(
+                (invoice_by_key[(invoice.customer_id, invoice.invoice_number)], balance)
+            )
 
     if non_disputed_open_balance == ZERO:
         return ForecastResult(
@@ -555,9 +548,7 @@ def calculate_forecast(
             )
 
             remaining_balance = balance
-            allocated_promises: list[
-                tuple[Decimal, ProbabilityEstimate]
-            ] = []
+            allocated_promises: list[tuple[Decimal, ProbabilityEstimate]] = []
 
             linked_pending_promises = sorted(
                 (
@@ -567,9 +558,7 @@ def calculate_forecast(
                     and promise.invoice_number == target_invoice.invoice_number
                     and promise.status == "pending"
                     and promise.promise_date > as_of
-                    and window_start
-                    <= promise.promise_date
-                    <= window_end
+                    and window_start <= promise.promise_date <= window_end
                 ),
                 key=lambda promise: promise.promise_date,
             )
@@ -649,7 +638,9 @@ def calculate_forecast(
     )
 
 
-def _backtest_split_boundary(invoices: Iterable[InvoiceInput]) -> tuple[date, date, date] | None:
+def _backtest_split_boundary(
+    invoices: Iterable[InvoiceInput],
+) -> tuple[date, date, date] | None:
     eligible_dates = [
         invoice.invoice_date
         for invoice in invoices
@@ -691,9 +682,7 @@ def _backtest_actual_cash_capped(
             continue
         if eligible_invoice_keys is not None and key not in eligible_invoice_keys:
             continue
-        actual_by_invoice[key] = (
-            actual_by_invoice.get(key, ZERO) + payment.amount
-        )
+        actual_by_invoice[key] = actual_by_invoice.get(key, ZERO) + payment.amount
 
     actual = ZERO
     for key, invoice_actual in actual_by_invoice.items():
@@ -785,10 +774,7 @@ def calculate_backtest(
                 as_of=origin,
                 window_days=horizon_days,
             )
-            if (
-                forecast.availability == "available"
-                and forecast.expected is not None
-            ):
+            if forecast.availability == "available" and forecast.expected is not None:
                 actual = _backtest_actual_cash_capped(
                     invoices=invoice_list,
                     payments=payment_list,
@@ -800,9 +786,7 @@ def calculate_backtest(
                     absolute_errors.append(abs(forecast.expected - actual))
                     actuals.append(actual)
                     if forecast.low is not None and forecast.high is not None:
-                        interval_hits.append(
-                            forecast.low <= actual <= forecast.high
-                        )
+                        interval_hits.append(forecast.low <= actual <= forecast.high)
                     forecast_origins.append(origin)
 
             origin += timedelta(days=30)

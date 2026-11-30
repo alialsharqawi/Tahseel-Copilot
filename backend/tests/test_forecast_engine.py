@@ -93,12 +93,8 @@ def test_wilson_interval_matches_zero_and_full_success_extremes() -> None:
     full = wilson_interval(1, 1)
 
     assert zero.low == Decimal("0")
-    assert zero.high == Decimal(
-        "0.73016911650622972052266242132743303134760288988876"
-    )
-    assert full.low == Decimal(
-        "0.26983088349377027947733757867256696865239711011124"
-    )
+    assert zero.high == Decimal("0.73016911650622972052266242132743303134760288988876")
+    assert full.low == Decimal("0.26983088349377027947733757867256696865239711011124")
     assert full.high == Decimal("1")
 
 
@@ -111,7 +107,9 @@ def test_wilson_interval_accepts_integer_counts(
 
     assert isinstance(estimate.successes, int)
     assert isinstance(estimate.outcomes, int)
-    assert Decimal("0") <= estimate.low <= estimate.point <= estimate.high <= Decimal("1")
+    assert (
+        Decimal("0") <= estimate.low <= estimate.point <= estimate.high <= Decimal("1")
+    )
 
 
 @pytest.mark.parametrize(
@@ -193,9 +191,7 @@ def test_concrete_thirty_day_payment_probability_is_full_success() -> None:
             invoice_number=historic.invoice_number,
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=30)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=30)
             ),
         )
         for historic in historical
@@ -274,9 +270,7 @@ def test_payment_history_exact_customer_and_tenant_thresholds(
         invoice(
             number=f"PAY-HIST-{index}",
             customer_id=(
-                "customer-1"
-                if historical_count in (4, 5)
-                else f"customer-{index + 2}"
+                "customer-1" if historical_count in (4, 5) else f"customer-{index + 2}"
             ),
             invoice_date=as_of - timedelta(days=300),
             due_date=as_of - timedelta(days=250 - index),
@@ -290,18 +284,12 @@ def test_payment_history_exact_customer_and_tenant_thresholds(
             customer_id=historic.customer_id,
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for historic in historical
     ]
-    customer_id = (
-        "customer-1"
-        if historical_count in (4, 5)
-        else None
-    )
+    customer_id = "customer-1" if historical_count in (4, 5) else None
     minimum = 5 if customer_id is not None else 20
 
     estimate = _payment_probability(
@@ -338,16 +326,22 @@ def test_promise_keep_tenant_threshold_requires_twenty_resolved_promises() -> No
         ),
     ]
 
-    assert _promise_keep_probability(
-        promises=nineteen,
-        as_of=as_of,
-        customer_id=None,
-    ) is None
-    assert _promise_keep_probability(
-        promises=twenty,
-        as_of=as_of,
-        customer_id=None,
-    ) is not None
+    assert (
+        _promise_keep_probability(
+            promises=nineteen,
+            as_of=as_of,
+            customer_id=None,
+        )
+        is None
+    )
+    assert (
+        _promise_keep_probability(
+            promises=twenty,
+            as_of=as_of,
+            customer_id=None,
+        )
+        is not None
+    )
 
 
 def test_resolved_promise_exactly_at_365_day_boundary_is_eligible() -> None:
@@ -533,7 +527,9 @@ def test_tenant_history_fallback_requires_twenty_outcomes() -> None:
             invoice_number=f"TENANT-HIST-{index}",
             customer_id=f"customer-{index + 2}",
             amount=Decimal("100.00"),
-            payment_date=(historic.due_date + (as_of - target.due_date) + timedelta(days=5)),
+            payment_date=(
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
+            ),
         )
         for index, historic in enumerate(historical)
     ]
@@ -576,9 +572,7 @@ def test_thirty_outcomes_can_return_high_confidence() -> None:
             customer_id="customer-1",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -645,9 +639,7 @@ def test_partial_payment_reduces_forecast_balance() -> None:
             invoice_number=f"HIST-{index}",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -833,9 +825,7 @@ def test_historical_settlement_after_forecast_window_is_failure() -> None:
             invoice_number=historic.invoice_number,
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=8)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=8)
             ),
         )
         for historic in historical
@@ -948,9 +938,7 @@ def test_historical_due_date_just_outside_365_day_boundary_is_excluded() -> None
             invoice_number=historic.invoice_number,
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for historic in historical
@@ -1005,9 +993,7 @@ def test_overpayment_does_not_offset_another_invoice() -> None:
                 invoice_number=f"HIST-{index}",
                 amount=Decimal("100.00"),
                 payment_date=(
-                    historic.due_date
-                    + (as_of - target.due_date)
-                    + timedelta(days=5)
+                    historic.due_date + (as_of - target.due_date) + timedelta(days=5)
                 ),
             )
         )
@@ -1046,9 +1032,7 @@ def test_promise_inside_window_never_increases_invoice_balance() -> None:
             invoice_number=f"HIST-{index}",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -1095,9 +1079,7 @@ def test_supported_broken_and_kept_promise_history_weights_tranche() -> None:
             invoice_number=f"HIST-{index}",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -1155,9 +1137,7 @@ def test_promise_keep_history_unavailable_falls_back_to_invoice_probability() ->
             invoice_number=f"HIST-{index}",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -1179,9 +1159,7 @@ def test_promise_keep_history_unavailable_falls_back_to_invoice_probability() ->
 
     assert result.availability == "available"
     assert result.expected == Decimal("100.00")
-    assert result.low == Decimal(
-        "64.884295080797168449362674011568869812906135134522"
-    )
+    assert result.low == Decimal("64.884295080797168449362674011568869812906135134522")
     assert result.high == Decimal("100.00")
 
 
@@ -1207,9 +1185,7 @@ def test_after_window_promise_contributes_zero() -> None:
             invoice_number=f"HIST-{index}",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -1246,12 +1222,8 @@ def test_after_window_promise_contributes_zero() -> None:
 
     assert result.availability == "available"
     assert result.expected == Decimal("54.00")
-    assert result.low == Decimal(
-        "30.363768122235711831605276229163762422807574494897"
-    )
-    assert result.high == Decimal(
-        "64.292264008467212179152539895232408106096756856221"
-    )
+    assert result.low == Decimal("30.363768122235711831605276229163762422807574494897")
+    assert result.high == Decimal("64.292264008467212179152539895232408106096756856221")
 
 
 def test_mixed_invoice_and_promise_components_have_exact_range() -> None:
@@ -1276,9 +1248,7 @@ def test_mixed_invoice_and_promise_components_have_exact_range() -> None:
             invoice_number=f"HIST-{index}",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -1311,12 +1281,8 @@ def test_mixed_invoice_and_promise_components_have_exact_range() -> None:
     assert result.availability == "available"
     assert result.expected == Decimal("80.00")
     assert result.confidence == "low"
-    assert result.low == Decimal(
-        "46.065247037894285845676929537900811755122735010437"
-    )
-    assert result.high == Decimal(
-        "92.865330010584015223940674869040510132620946070276"
-    )
+    assert result.low == Decimal("46.065247037894285845676929537900811755122735010437")
+    assert result.high == Decimal("92.865330010584015223940674869040510132620946070276")
 
 
 def test_promise_after_window_contributes_zero() -> None:
@@ -1342,9 +1308,7 @@ def test_promise_after_window_contributes_zero() -> None:
             invoice_number=f"HIST-{index}",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -1368,7 +1332,7 @@ def test_promise_after_window_contributes_zero() -> None:
                 invoice_number="TARGET",
                 promise_date=as_of + timedelta(days=8),
                 promised_amount=Decimal("100.00"),
-            )
+            ),
         ],
         as_of=as_of,
         window_days=7,
@@ -1376,9 +1340,7 @@ def test_promise_after_window_contributes_zero() -> None:
 
     assert result.availability == "available"
     assert result.expected == Decimal("100.00")
-    assert result.low == Decimal(
-        "64.884295080797168449362674011568869812906135134522"
-    )
+    assert result.low == Decimal("64.884295080797168449362674011568869812906135134522")
     assert result.high == Decimal("100")
     assert result.confidence == "low"
 
@@ -1406,9 +1368,7 @@ def test_stale_pending_promise_is_ignored() -> None:
             invoice_number=f"HIST-{index}",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)
@@ -1458,9 +1418,7 @@ def test_probability_weighted_totals_retain_more_than_28_significant_digits() ->
             customer_id="customer-1",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date
-                + (as_of - target.due_date)
-                + timedelta(days=5)
+                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
             ),
         )
         for index, historic in enumerate(historical)

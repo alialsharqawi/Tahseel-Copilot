@@ -54,9 +54,7 @@ def _fixture() -> dict[str, object]:
 
 
 def test_fixture_mapping_links_records_through_invoice_id() -> None:
-    invoices, payments, promises, reference_date = map_synthetic_fixture(
-        _fixture()
-    )
+    invoices, payments, promises, reference_date = map_synthetic_fixture(_fixture())
 
     assert reference_date == date(2026, 12, 15)
     assert len(invoices) == 1
@@ -129,14 +127,12 @@ def test_fixture_mapping_rejects_invalid_promise_reference(kind: str) -> None:
     fixture = _fixture()
     promises = fixture["promises_to_pay"]
     assert isinstance(promises, list)
-    promises[0]["invoice_id"] = (
-        "missing-invoice" if kind == "missing" else "invoice-1"
-    )
-    promises[0]["customer_id"] = (
-        "customer-1" if kind == "missing" else "customer-2"
-    )
+    promises[0]["invoice_id"] = "missing-invoice" if kind == "missing" else "invoice-1"
+    promises[0]["customer_id"] = "customer-1" if kind == "missing" else "customer-2"
 
-    with pytest.raises(FixtureValidationError, match="missing invoice|does not match linked invoice"):
+    with pytest.raises(
+        FixtureValidationError, match="missing invoice|does not match linked invoice"
+    ):
         map_synthetic_fixture(fixture)
 
 
@@ -155,12 +151,15 @@ def test_resolved_promise_datetime_is_parsed_safely() -> None:
 
     _, _, promises, _ = map_synthetic_fixture(fixture)
 
-    assert promises[0].resolved_at == datetime(
-        2026,
-        2,
-        3,
-        tzinfo=None,
-    ).date()
+    assert (
+        promises[0].resolved_at
+        == datetime(
+            2026,
+            2,
+            3,
+            tzinfo=None,
+        ).date()
+    )
 
 
 def test_resolved_promise_naive_datetime_is_accepted_and_mapped_to_date() -> None:

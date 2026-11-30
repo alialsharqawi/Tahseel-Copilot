@@ -28,9 +28,7 @@ router = APIRouter(prefix="/forecast", tags=["forecast"])
         "Return a tenant-scoped 7-day or 30-day estimate with an indicative range "
         "and confidence. The forecast is not guaranteed cash."
     ),
-    dependencies=[
-        Depends(require_permission(Permission.VIEW_EXECUTIVE_DASHBOARD))
-    ],
+    dependencies=[Depends(require_permission(Permission.VIEW_EXECUTIVE_DASHBOARD))],
     responses={
         401: {
             "model": ErrorResponse,
@@ -131,9 +129,7 @@ def get_forecast(
                 ),
             )
         resolved_at = (
-            promise.resolved_at.date()
-            if promise.resolved_at is not None
-            else None
+            promise.resolved_at.date() if promise.resolved_at is not None else None
         )
         promise_inputs.append(
             PromiseInput(

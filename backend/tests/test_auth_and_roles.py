@@ -1992,21 +1992,30 @@ def test_forecast_requires_auth_and_manager_permission(
         "CollectorPass123!",
     )
 
-    assert client.get(
-        path,
-        params={"window": "7", "as_of": "2026-03-31"},
-        headers=owner_headers,
-    ).status_code == 200
-    assert client.get(
-        path,
-        params={"window": "30", "as_of": "2026-03-31"},
-        headers=manager_headers,
-    ).status_code == 200
-    assert client.get(
-        path,
-        params={"window": "7", "as_of": "2026-03-31"},
-        headers=collector_headers,
-    ).status_code == 403
+    assert (
+        client.get(
+            path,
+            params={"window": "7", "as_of": "2026-03-31"},
+            headers=owner_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            path,
+            params={"window": "30", "as_of": "2026-03-31"},
+            headers=manager_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            path,
+            params={"window": "7", "as_of": "2026-03-31"},
+            headers=collector_headers,
+        ).status_code
+        == 403
+    )
 
 
 def test_forecast_empty_and_disputed_responses(
@@ -2078,11 +2087,14 @@ def test_forecast_rejects_invalid_window_and_as_of(
         )
         assert response.status_code == 422
 
-    assert client.get(
-        "/api/v1/forecast",
-        params={"window": "7", "as_of": "not-a-date"},
-        headers=owner_headers,
-    ).status_code == 422
+    assert (
+        client.get(
+            "/api/v1/forecast",
+            params={"window": "7", "as_of": "not-a-date"},
+            headers=owner_headers,
+        ).status_code
+        == 422
+    )
 
 
 def test_forecast_is_tenant_scoped(
@@ -2145,4 +2157,8 @@ def test_forecast_openapi_contract(client: TestClient) -> None:
     assert set(operation["responses"]) == {"200", "401", "403", "422", "500"}
     parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
     assert set(parameters) == {"window", "as_of"}
-    assert all(parameter["required"] for parameter in parameters.values() if parameter["name"] == "window")
+    assert all(
+        parameter["required"]
+        for parameter in parameters.values()
+        if parameter["name"] == "window"
+    )

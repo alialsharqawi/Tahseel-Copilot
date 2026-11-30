@@ -42,9 +42,7 @@ def _parse_iso_datetime(value: object, label: str) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError as exc:
-        raise FixtureValidationError(
-            f"{label} must be a valid ISO datetime"
-        ) from exc
+        raise FixtureValidationError(f"{label} must be a valid ISO datetime") from exc
     return parsed
 
 
@@ -74,9 +72,7 @@ def map_synthetic_fixture(
     if not isinstance(metadata, dict):
         raise FixtureValidationError("Fixture metadata must be a JSON object")
     if metadata.get("synthetic") is not True:
-        raise FixtureValidationError(
-            "Refusing to run: metadata.synthetic must be true"
-        )
+        raise FixtureValidationError("Refusing to run: metadata.synthetic must be true")
     reference_date = _parse_iso_date(
         metadata.get("reference_date"),
         "metadata.reference_date",
@@ -115,9 +111,7 @@ def map_synthetic_fixture(
         if invoice_id in invoice_by_id:
             raise FixtureValidationError(f"Duplicate invoice id: {invoice_id}")
         if invoice_number in seen_numbers:
-            raise FixtureValidationError(
-                f"Duplicate invoice number: {invoice_number}"
-            )
+            raise FixtureValidationError(f"Duplicate invoice number: {invoice_number}")
         seen_numbers.add(invoice_number)
         invoice_by_id[invoice_id] = raw
 
@@ -310,7 +304,11 @@ def main() -> int:
             promises=(),
             available_through=available_through,
         )
-    except (FixtureValidationError, ForecastValidationError, ReceivablesValidationError) as exc:
+    except (
+        FixtureValidationError,
+        ForecastValidationError,
+        ReceivablesValidationError,
+    ) as exc:
         print(f"Fixture validation failed: {exc}")
         return 1
     print(format_backtest_summary(result))
