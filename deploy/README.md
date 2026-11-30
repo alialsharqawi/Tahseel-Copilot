@@ -9,7 +9,9 @@ The root `compose.yaml` starts PostgreSQL with pgvector, the FastAPI backend, an
 Next.js frontend. Before starting the stack, set `POSTGRES_PASSWORD` in your shell or
 in a local, untracked `.env` file.
 `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PORT` can also be set; defaults are
-`tahseel`, `tahseel`, and `5432`.
+`tahseel`, `tahseel`, and host port `5433` (container port `5432`). The non-standard
+host default avoids collisions with a native PostgreSQL installation. If 5433 is busy,
+choose a free loopback port in `.env`.
 
 ```bash
 docker compose up --build -d

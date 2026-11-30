@@ -16,7 +16,7 @@ Tahseel reads the receivables data, scores each customer's risk and explains the
 
 ## Status
 
-Documentation baseline, system architecture, database design, bilingual wireframes, team framework, and repository legal/security standards are completed (November 2026). The skills matrix is filled and skill-weighted assignments are generated. **The repository foundation and first receivables/dashboard capabilities are implemented:** PR #69 added the repository skeleton, PR #72 delivered Docker Compose, PR #73 delivered the bilingual synthetic policy corpus, PR #74 delivered CI, PR #76 delivered database models/migrations, PR #87/88 delivered authentication and API documentation, PR #81 delivered the synthetic data generator, PR #92 delivered T-013 (the receivables engine), PR #93 delivered T-016 (tenant settings and policy-rule services), and PR #102 integrated the authenticated executive dashboard. As of 30 November 2026, GitHub has **49 merged pull requests** and **56 task issues: 32 open and 24 closed**. D47 and the T-099/T-100 backlog additions merged in PR #104; the new tasks are tracked as issues #105 and #106. PR #103 also merged; PR #107 remains open for review. The final vertical-slice features are not complete yet. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). Current status, recent merges, next steps, and open items are tracked in `PROJECT_STATUS.md`.
+The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. The `main` history includes PRs #111 (T-045 customer memory), #112 (T-014 risk scoring), and #113 (T-017 cash forecasting), along with authentication, tenant settings, receivables, and policy ingestion/retrieval. The Core vertical slice remains incomplete: priority, import, agent orchestration/tools, memory recall, drafts, approval, tasks, and key customer/queue screens remain. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
 
 ---
 
@@ -153,14 +153,32 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Open `.env` and set a local value for `POSTGRES_PASSWORD`. This setting is required by
-Docker Compose. Do not use a real secret or commit `.env`; it is ignored by Git.
+Open `.env` and set a unique local value for `POSTGRES_PASSWORD` (at least 16 characters).
+This is required by Docker Compose. Do not use a production credential or commit `.env`;
+it is ignored by Git and should be mode `0600` on macOS/Linux (`chmod 600 .env`).
+Compose gives exported shell variables precedence over `.env`. To make `.env` the single
+source of local values, remove exported database overrides before running Compose:
 
-Required for the Compose stack:
+**macOS/Linux**
+
+```bash
+unset POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB POSTGRES_PORT DATABASE_URL
+```
+
+**PowerShell**
+
+```powershell
+'POSTGRES_PASSWORD','POSTGRES_USER','POSTGRES_DB','POSTGRES_PORT','DATABASE_URL' | ForEach-Object {
+  Remove-Item "Env:$_" -ErrorAction SilentlyContinue
+}
+```
+
+Local Compose and sign-in settings:
 
 | Setting | Required value |
 |---|---|
-| `POSTGRES_PASSWORD` | A non-empty local password |
+| `POSTGRES_PASSWORD` | Required to start the database; choose a unique local password |
+| `APP_SECRET_KEY` | Required for authenticated API use and demo sign-in; at least 32 bytes. Health-only startup does not use it. |
 
 The other database settings are optional. Their defaults are:
 
@@ -168,7 +186,7 @@ The other database settings are optional. Their defaults are:
 |---|---|
 | `POSTGRES_DB` | `tahseel` |
 | `POSTGRES_USER` | `tahseel` |
-| `POSTGRES_PORT` | `5432` |
+| `POSTGRES_PORT` | `5433` (host port; container port stays 5432) |
 
 Set `DOMAIN=localhost` for local use. For a public deployment, replace it with the
 public DNS name.
@@ -180,6 +198,20 @@ The other variables in `.env.example` are for future application configuration a
 are not required to start the current Docker Compose stack. This includes OpenRouter
 and embedding settings.
 
+Generate a local signing key without putting it in shell history:
+
+```bash
+openssl rand -hex 32
+```
+
+Copy the generated value into `APP_SECRET_KEY` in `.env`, and use separate synthetic
+demo passwords for the Owner, Finance Manager, and Collector accounts before seeding.
+
+If `5433` is also in use, change `POSTGRES_PORT` in `.env` to an available local port.
+Keep the chosen port in `.env` for the team member's local machine; it does not affect
+the database container or other services. Compose binds database, backend, and frontend
+ports to loopback.
+
 ### 3. Start the stack
 
 From the repository root:
@@ -189,7 +221,26 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Compose starts PostgreSQL with pgvector, the FastAPI backend, and the Next.js frontend.
+Compose starts PostgreSQL with pgvector, the FastAPI backend, the Next.js frontend, and
+the Caddy reverse proxy. The PostgreSQL volume persists across restarts. If
+`POSTGRES_PASSWORD` changes after the volume has been initialized, recreate only the DB
+container so it receives the new local environment, synchronize the existing role, then
+recreate the backend. The named database volume remains attached. From bash, run:
+
+```bash
+docker compose up -d --force-recreate db
+docker compose exec -T db sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v new_password="$POSTGRES_PASSWORD"' \
+  <<'SQL'
+ALTER ROLE tahseel WITH PASSWORD :'new_password';
+SQL
+docker compose up -d --force-recreate backend
+```
+
+The command reads the updated value from the recreated DB container environment and does
+not place it in the command text. If `POSTGRES_USER` was customized, replace `tahseel` in
+the SQL statement with that role. This is a local-only credential sync; never delete
+`postgres_data` to resolve a password mismatch.
 To apply database migrations and seed optional synthetic demo data for local testing:
 
 1. In `.env`, set `APP_SECRET_KEY` (at least 32 bytes) and the demo login password variables
@@ -222,15 +273,14 @@ Then open:
 - Frontend: https://localhost
 - Frontend health: http://127.0.0.1:3000/api/health
 - Backend health: http://127.0.0.1:8000/health
-- PostgreSQL: `127.0.0.1:5432` by default
+- PostgreSQL: `127.0.0.1:5433` by default (container port 5432)
 
 The frontend and backend health URLs should return `{"status":"ok"}`. The public
 backend health check is https://localhost/api/health. These endpoints verify only the
 current starter application, not unfinished collection, policy, memory, or agent
 features.
 
-If a port is already in use, stop the conflicting local service before starting Compose.
-To use a different PostgreSQL host port, set `POSTGRES_PORT` in `.env`.
+If a port is already in use, set `POSTGRES_PORT` in `.env` to another available host port.
 
 ### 5. Stop the stack
 
