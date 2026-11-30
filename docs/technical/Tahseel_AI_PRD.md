@@ -779,7 +779,7 @@ Days beyond terms is the primary metric. DSO is the secondary KPI and the unit t
 
 ### Cash Forecast
 
-The forecast uses the deterministic, history-based MVP heuristic specified in section 18 and proposed by D46. Collection probability is used here and only here (D34).
+The forecast uses the deterministic, history-based MVP heuristic specified in section 18 and approved by D46. Collection probability is used here and only here (D34).
 
 ### Customer History
 
@@ -940,7 +940,8 @@ Note by Ahmed, 12 Oct
 
 ## 18. Cash Forecast
 
-T-017 uses the deterministic, history-based method proposed by D46. This is an MVP heuristic, not a trained or calibrated model. Use an explicit `as_of` date and D45 balance/cutoff semantics.
+T-017 uses the deterministic, history-based method approved by D46. This is an MVP heuristic, not a trained or calibrated model. Use an explicit `as_of` date and D45 balance/cutoff semantics.
+The pure forecast and backtest engines and the tenant-scoped forecast API are implemented for T-017. Forecast values remain estimates, and synthetic backtest results do not prove real-world predictive accuracy.
 
 ### Payment probability and window
 
@@ -970,7 +971,8 @@ Confidence uses the smallest evidence count `n` used by any positive-balance com
 
 ### Backtesting
 
-Use a chronological split on the invoice-date span: the earliest 70% is the initial training period; evaluate on the final 30% using expanding-window forecast origins every 30 days. At each origin, use only data available on or before that date and evaluate 7- and 30-day windows only when their full outcome period is present. Actual cash is the sum of payment records dated after the origin and through the inclusive window end, linked to non-disputed invoices that had a positive balance at the origin, capped at each invoice's origin balance. Per horizon, report MAE (mean absolute error per forecast origin), WAPE (`sum(abs(expected-actual)) / sum(actual)`; null when actual total is zero), and low-to-high interval coverage (fraction of actuals within the returned range). Synthetic results test the pipeline only; they do not prove real-world predictive accuracy.
+Use a chronological split on the invoice-date span: the earliest 70% is the initial training period; evaluate on the final 30% using expanding-window forecast origins every 30 days. At each origin, use only data available on or before that date and evaluate 7- and 30-day windows only when their full outcome period is present. Actual cash is the sum of payment records dated after the origin and through the inclusive window end, linked to non-disputed invoices that had a positive balance at the origin, capped at each invoice's origin balance. Per horizon, report MAE (mean absolute error per forecast origin), WAPE (`sum(abs(expected-actual)) / sum(actual)`; null when actual total is zero), and low-to-high interval coverage (fraction of actuals within the returned range). Synthetic results test the pipeline only; they do not prove real-world predictive accuracy. The current backtest is a no-promise baseline: promise data is excluded because reliable historical recording timestamps are unavailable. Therefore, it does not validate the full D46 forecast; promise allocation and promise-keeping behavior remain covered by focused forecast tests.
+An offline synthetic backtest runner reads `data/demo/receivables.json`, requires `metadata.synthetic=true`, and passes `metadata.reference_date` explicitly as `available_through`. It does not expose a backtest API or dashboard endpoint.
 
 ---
 
@@ -1459,8 +1461,9 @@ unknown, T-013 receives `opening_ar=null`, uses its documented zero assumption, 
 sets `opening_ar_assumed=true`.
 
 `kpis.high_risk_exposure` remains unavailable until the dashboard aggregates the
-T-014 risk output; `expected_cash` remains unavailable until T-017 is implemented.
-Unavailable values and forecast confidence are null, not zero or estimates.
+T-014 risk output and T-015 integration is complete. T-017 forecast outputs follow
+the D46 availability contract and use null values with
+`unavailable_reason="insufficient_history"` when evidence is insufficient.
 
 ### Collection Queue and Risk
 
@@ -1521,7 +1524,7 @@ GET /forecast?window=7|30&as_of=YYYY-MM-DD
 
 Amounts are decimal strings. If tenant history is insufficient, `availability` is `"unavailable"`, the three forecast amount and confidence fields are null, and `unavailable_reason` is `"insufficient_history"`. If there are no non-disputed open balances, `availability` is `"available"`, the amounts are zero, and confidence is null.
 
-Backtesting uses the earliest 70% of the dataset's invoice-date span as initial training data, then expanding-window origins every 30 days in the final 30%. At each origin the forecast may use only data available on or before that date. Evaluate 7- and 30-day windows only when the full outcome window is present. Actual cash is payment records dated after the origin and through the inclusive window end, linked to non-disputed invoices with a positive balance at the origin and capped at each invoice's origin balance. Report MAE, WAPE (null if actual total is zero), and low-to-high interval coverage separately for each horizon. Synthetic results test the pipeline only; they do not prove real-world predictive accuracy.
+Backtesting uses the earliest 70% of the dataset's invoice-date span as initial training data, then expanding-window origins every 30 days in the final 30%. At each origin the forecast may use only data available on or before that date. Evaluate 7- and 30-day windows only when the full outcome window is present. Actual cash is payment records dated after the origin and through the inclusive window end, linked to non-disputed invoices with a positive balance at the origin and capped at each invoice's origin balance. Report MAE, WAPE (null if actual total is zero), and low-to-high interval coverage separately for each horizon. Synthetic results test the pipeline only; they do not prove real-world predictive accuracy. The current backtest is a no-promise baseline: promise data is excluded because reliable historical recording timestamps are unavailable. Therefore, it does not validate the full D46 forecast; promise allocation and promise-keeping behavior remain covered by focused forecast tests.
 
 ### Tasks
 

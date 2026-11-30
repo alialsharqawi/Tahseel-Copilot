@@ -7,6 +7,7 @@ from api.v1.configuration import router as configuration_router
 from api.v1.customers import router as customers_router
 from api.v1.dashboard import router as dashboard_router
 from api.v1.documents import router as documents_router
+from api.v1.forecast import router as forecast_router
 from api.v1.risk import router as risk_router
 from api.v1.users import router as users_router
 
@@ -17,4 +18,5 @@ router.include_router(customers_router)
 router.include_router(dashboard_router)
 router.include_router(configuration_router)
 router.include_router(documents_router)
+router.include_router(forecast_router)
 router.include_router(risk_router)

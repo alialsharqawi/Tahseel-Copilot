@@ -43,7 +43,15 @@ from core.config import (
     get_auth_secret_key,
     get_database_url,
 )
-from db.models import AuditLog, Customer, Invoice, Payment, Tenant, User
+from db.models import (
+    AuditLog,
+    Customer,
+    Invoice,
+    Payment,
+    PromiseToPay,
+    Tenant,
+    User,
+)
 from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
@@ -1540,6 +1548,40 @@ def _add_dashboard_payment(
     )
 
 
+def _add_forecast_promise(
+    fake_db: InMemorySession,
+    *,
+    tenant_id: UUID,
+    customer_id: UUID,
+    invoice_id: UUID,
+    recorded_by: UUID,
+    promised_amount: Decimal,
+    promise_date: date,
+    status: str = "pending",
+    resolved_at: datetime | None = None,
+    created_at: datetime | None = None,
+) -> PromiseToPay:
+    if created_at is None:
+        created_at = datetime.combine(
+            promise_date,
+            datetime.min.time(),
+            tzinfo=timezone.utc,
+        )
+    promise = PromiseToPay(
+        tenant_id=tenant_id,
+        customer_id=customer_id,
+        invoice_id=invoice_id,
+        promised_amount=promised_amount,
+        promise_date=promise_date,
+        status=status,
+        recorded_by=recorded_by,
+        resolved_at=resolved_at,
+        created_at=created_at,
+    )
+    fake_db.add(promise)
+    return promise
+
+
 def _dashboard_params(
     *,
     report_date: str = "2026-03-31",
@@ -1647,17 +1689,20 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
             "disputed_overdue_amount": "74.85",
         }
     ]
-    assert body["expected_cash"]["availability"] == "unavailable"
+    assert body["expected_cash"]["availability"] == "available"
+    assert body["expected_cash"]["reason"] is None
     assert body["expected_cash"]["next_7_days"] == {
-        "low": None,
-        "expected": None,
-        "high": None,
+        "availability": "available",
+        "low": "0",
+        "expected": "0",
+        "high": "0",
         "confidence": None,
     }
     assert body["expected_cash"]["next_30_days"] == {
-        "low": None,
-        "expected": None,
-        "high": None,
+        "availability": "available",
+        "low": "0",
+        "expected": "0",
+        "high": "0",
         "confidence": None,
     }
     assert body["kpis"]["high_risk_exposure"] == {
@@ -1700,6 +1745,84 @@ def test_executive_dashboard_ignores_payment_for_future_invoice(
 
     assert response.status_code == 200, response.text
     assert response.json()["kpis"]["total_receivables"] == "0"
+
+
+def test_executive_dashboard_ignores_promise_for_future_invoice(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    future_invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-FUTURE-PROMISE",
+        invoice_date=date(2026, 4, 1),
+        due_date=date(2026, 4, 30),
+        amount=Decimal("100.00"),
+    )
+    _add_forecast_promise(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_id=future_invoice.id,
+        recorded_by=data["owner_a"].id,
+        promised_amount=Decimal("100.00"),
+        promise_date=date(2026, 4, 5),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["kpis"]["total_receivables"] == "0"
+
+
+@pytest.mark.parametrize("kind", ["missing", "mismatch"])
+def test_executive_dashboard_rejects_invalid_promise_reference(
+    kind: str,
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-PROMISE-INVOICE",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("100.00"),
+    )
+    if kind == "missing":
+        invoice_id = uuid4()
+        customer_id = data["cust_a1"].id
+    else:
+        invoice_id = invoice.id
+        customer_id = data["cust_a2"].id
+    _add_forecast_promise(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=customer_id,
+        invoice_id=invoice_id,
+        recorded_by=data["owner_a"].id,
+        promised_amount=Decimal("50.00"),
+        promise_date=date(2026, 3, 5),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 500
+    assert "promise" in response.text.lower()
 
 
 def test_executive_dashboard_rejects_payment_for_nonexistent_invoice(
@@ -1854,3 +1977,230 @@ def test_executive_dashboard_openapi_contract(client: TestClient) -> None:
     parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
     assert set(parameters) == {"report_date", "period_start", "period_end"}
     assert all(parameter["required"] for parameter in parameters.values())
+
+
+def test_forecast_requires_auth_and_manager_permission(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    _seed_two_tenants(fake_db)
+    path = "/api/v1/forecast"
+
+    assert client.get(path, params={"window": "7"}).status_code == 401
+
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+    manager_headers = _login_headers(
+        client,
+        "manager.a@example.synthetic",
+        "ManagerPass123!",
+    )
+    collector_headers = _login_headers(
+        client,
+        "collector.a1@example.synthetic",
+        "CollectorPass123!",
+    )
+
+    assert (
+        client.get(
+            path,
+            params={"window": "7", "as_of": "2026-03-31"},
+            headers=owner_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            path,
+            params={"window": "30", "as_of": "2026-03-31"},
+            headers=manager_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            path,
+            params={"window": "7", "as_of": "2026-03-31"},
+            headers=collector_headers,
+        ).status_code
+        == 403
+    )
+
+
+def test_forecast_empty_and_disputed_responses(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    empty = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+    assert empty.status_code == 200
+    assert empty.json() == {
+        "as_of": "2026-03-31",
+        "window_days": 7,
+        "window_start": "2026-04-01",
+        "window_end": "2026-04-07",
+        "availability": "available",
+        "low": "0",
+        "expected": "0",
+        "high": "0",
+        "confidence": None,
+        "excluded_disputed_amount": "0",
+        "unavailable_reason": None,
+    }
+
+    disputed = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-DISPUTED-FORECAST",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("40.00"),
+        status="disputed",
+    )
+    assert disputed.status == "disputed"
+
+    disputed_response = client.get(
+        "/api/v1/forecast",
+        params={"window": "30", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+    assert disputed_response.status_code == 200
+    body = disputed_response.json()
+    assert body["availability"] == "available"
+    assert body["low"] == "0"
+    assert body["expected"] == "0"
+    assert body["high"] == "0"
+    assert body["confidence"] is None
+    assert body["excluded_disputed_amount"] == "40.00"
+
+
+def test_forecast_rejects_invalid_window_and_as_of(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    _seed_two_tenants(fake_db)
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    for window in ("7.0", "30.0", "14", "true", ""):
+        response = client.get(
+            "/api/v1/forecast",
+            params={"window": window, "as_of": "2026-03-31"},
+            headers=owner_headers,
+        )
+        assert response.status_code == 422
+
+    assert (
+        client.get(
+            "/api/v1/forecast",
+            params={"window": "7", "as_of": "not-a-date"},
+            headers=owner_headers,
+        ).status_code
+        == 422
+    )
+
+
+def test_forecast_is_tenant_scoped(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+    tenant_b_invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_b"].id,
+        customer_id=data["cust_b1"].id,
+        invoice_number="B-FORECAST-SECRET",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("9999.99"),
+    )
+    assert tenant_b_invoice.invoice_number == "B-FORECAST-SECRET"
+
+    response = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200
+    assert "B-FORECAST-SECRET" not in response.text
+
+
+def test_forecast_ignores_future_payment_before_integrity_check(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    fake_db.add(
+        Payment(
+            tenant_id=data["tenant_a"].id,
+            customer_id=data["cust_a1"].id,
+            invoice_id=uuid4(),
+            payment_date=date(2026, 4, 1),
+            amount=Decimal("50.00"),
+            method="cash",
+        )
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200
+
+
+def test_forecast_ignores_future_created_promise_before_integrity_check(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    _add_forecast_promise(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_id=uuid4(),
+        recorded_by=data["owner_a"].id,
+        promised_amount=Decimal("50.00"),
+        promise_date=date(2026, 3, 25),
+        created_at=datetime(2026, 4, 1, tzinfo=timezone.utc),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200, response.text
+
+    dashboard_response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert dashboard_response.status_code == 200, dashboard_response.text
+
+
+def test_forecast_openapi_contract(client: TestClient) -> None:
+    operation = client.get("/openapi.json").json()["paths"]["/api/v1/forecast"]["get"]
+
+    assert operation["security"] == [{"HTTPBearer": []}]
+    assert set(operation["responses"]) == {"200", "401", "403", "422", "500"}
+    parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
+    assert set(parameters) == {"window", "as_of"}
+    assert all(
+        parameter["required"]
+        for parameter in parameters.values()
+        if parameter["name"] == "window"
+    )
