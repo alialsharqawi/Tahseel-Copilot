@@ -35,3 +35,6 @@ Thumbs.db
 *.p12
 *.pfx
 /backups/
+# Created by venv; see https://docs.python.org/3/library/venv.html
+/backend/.venv-test/
+**/.venv-test/

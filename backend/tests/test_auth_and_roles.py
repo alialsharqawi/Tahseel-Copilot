@@ -91,6 +91,8 @@ class InMemorySession:
             CustomerNote: [],
             TenantSettings: [],
         }
+        self.commits = 0
+        self.rollbacks = 0
 
     def add(self, record: Any) -> None:
         if isinstance(record, User):
@@ -117,10 +119,10 @@ class InMemorySession:
         return None
 
     def commit(self) -> None:
-        return None
+        self.commits += 1
 
     def rollback(self) -> None:
-        return None
+        self.rollbacks += 1
 
     def refresh(self, _record: Any) -> None:
         return None
@@ -1819,9 +1821,7 @@ def test_customer_memory_api_authorization_tenant_scope_and_soft_delete(
     unassigned = data["cust_a2"]
     tenant_b_customer = data["cust_b1"]
 
-    owner_headers = _login_headers(
-        client, "owner.a@example.synthetic", "OwnerPass123!"
-    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
     manager_headers = _login_headers(
         client, "manager.a@example.synthetic", "ManagerPass123!"
     )
@@ -1829,15 +1829,90 @@ def test_customer_memory_api_authorization_tenant_scope_and_soft_delete(
         client, "collector.a1@example.synthetic", "CollectorPass123!"
     )
 
-    for method, path in (
-        ("get", f"/api/v1/customers/{assigned.id}/notes"),
-        ("post", f"/api/v1/customers/{assigned.id}/notes"),
+    invoice = Invoice(
+        id=uuid4(),
+        tenant_id=data["tenant_a"].id,
+        customer_id=assigned.id,
+        invoice_number="AUTH-MEM-001",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2026, 12, 1),
+        amount=Decimal("1000.00"),
+        paid_amount=Decimal("0.00"),
+        status="open",
+        dispute_reason=None,
+        disputed_by=None,
+        disputed_at=None,
+    )
+    fake_db.add(invoice)
+
+    for path in (
+        f"/api/v1/customers/{assigned.id}/notes",
+        f"/api/v1/customers/{assigned.id}/call-results",
+        f"/api/v1/customers/{assigned.id}/promises",
     ):
-        response = getattr(client, method)(
-            path,
-            json={"text": "Unauthorized"} if method == "post" else None,
-        )
+        response = client.get(path)
         assert response.status_code == 401
+
+    unauthenticated_mutations = (
+        (
+            f"/api/v1/customers/{assigned.id}/notes",
+            {"text": "Unauthorized"},
+        ),
+        (
+            f"/api/v1/customers/{assigned.id}/call-results",
+            {"text": "Unauthorized"},
+        ),
+        (
+            f"/api/v1/customers/{assigned.id}/promises",
+            {
+                "invoice_id": str(invoice.id),
+                "promised_amount": "100.00",
+                "promise_date": "2026-12-01",
+            },
+        ),
+    )
+    for path, payload in unauthenticated_mutations:
+        assert client.post(path, json=payload).status_code == 401
+
+    for path in (
+        f"/api/v1/customers/{assigned.id}/notes/{uuid4()}",
+        f"/api/v1/customers/{assigned.id}/call-results/{uuid4()}",
+        f"/api/v1/customers/{assigned.id}/promises/{uuid4()}",
+    ):
+        assert client.delete(path).status_code == 401
+
+    assert (
+        client.get(
+            f"/api/v1/customers/{uuid4()}/notes", headers=owner_headers
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/notes/{uuid4()}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
+
+    for invalid_amount in (
+        "0",
+        "-0.01",
+        "1000000000000.00",
+        "1.001",
+        "NaN",
+        "Infinity",
+    ):
+        invalid = client.post(
+            f"/api/v1/customers/{assigned.id}/promises",
+            headers=collector_headers,
+            json={
+                "invoice_id": str(invoice.id),
+                "promised_amount": invalid_amount,
+                "promise_date": "2026-12-01",
+            },
+        )
+        assert invalid.status_code == 422, invalid.text
 
     created = client.post(
         f"/api/v1/customers/{assigned.id}/notes",
@@ -1848,6 +1923,12 @@ def test_customer_memory_api_authorization_tenant_scope_and_soft_delete(
     note_id = created.json()["id"]
     assert created.json()["author_id"] == str(data["collector_a1"].id)
     assert created.json()["source"] == "ui"
+    note_audit = next(
+        entry for entry in fake_db.tables[AuditLog] if entry.entity_id == note_id
+    )
+    assert note_audit.after["created_at"]
+    assert note_audit.after["deleted_at"] is None
+    assert "text" not in note_audit.after
 
     assert (
         client.post(
@@ -1872,6 +1953,18 @@ def test_customer_memory_api_authorization_tenant_scope_and_soft_delete(
     )
     assert call_result.status_code == 200
     call_result_id = call_result.json()["id"]
+    call_audit = next(
+        entry for entry in fake_db.tables[AuditLog] if entry.entity_id == call_result_id
+    )
+    assert call_audit.after["note_type"] == "call_outcome"
+    assert call_audit.after["created_at"]
+    assert (
+        client.get(
+            f"/api/v1/customers/{assigned.id}/call-results",
+            headers=owner_headers,
+        ).json()[0]["id"]
+        == call_result_id
+    )
 
     assert (
         client.delete(
@@ -1883,6 +1976,41 @@ def test_customer_memory_api_authorization_tenant_scope_and_soft_delete(
     assert (
         client.delete(
             f"/api/v1/customers/{assigned.id}/notes/{call_result_id}",
+            headers=manager_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/call-results/{call_result_id}",
+            headers=collector_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/call-results/{uuid4()}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/call-results/{call_result_id}",
+            headers=manager_headers,
+        ).status_code
+        == 204
+    )
+    assert (
+        client.get(
+            f"/api/v1/customers/{assigned.id}/call-results",
+            headers=owner_headers,
+        ).json()
+        == []
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/call-results/{call_result_id}",
             headers=manager_headers,
         ).status_code
         == 404
@@ -1928,9 +2056,7 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
     collector_headers = _login_headers(
         client, "collector.a1@example.synthetic", "CollectorPass123!"
     )
-    owner_headers = _login_headers(
-        client, "owner.a@example.synthetic", "OwnerPass123!"
-    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
 
     invoice = Invoice(
         id=uuid4(),
@@ -1971,6 +2097,14 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
     assert created.status_code == 200, created.text
     assert created.json()["status"] == "kept"
     promise_id = created.json()["id"]
+    promise_audit = next(
+        entry for entry in fake_db.tables[AuditLog] if entry.entity_id == promise_id
+    )
+    assert promise_audit.after["tenant_id"] == str(data["tenant_a"].id)
+    assert promise_audit.after["created_at"]
+    assert promise_audit.after["resolved_at"]
+    assert promise_audit.after["deleted_at"] is None
+    assert promise_audit.after["status"] == "kept"
 
     duplicate = client.post(
         f"/api/v1/customers/{customer.id}/promises",
@@ -1983,6 +2117,29 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
     )
     assert duplicate.status_code == 409
 
+    commits_before_read = fake_db.commits
+    listed = client.get(
+        f"/api/v1/customers/{customer.id}/promises",
+        headers=owner_headers,
+    )
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["status"] == "kept"
+    assert fake_db.commits == commits_before_read
+
+    assert (
+        client.delete(
+            f"/api/v1/customers/{customer.id}/promises/{promise_id}",
+            headers=collector_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{customer.id}/promises/{uuid4()}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
     deleted = client.delete(
         f"/api/v1/customers/{customer.id}/promises/{promise_id}",
         headers=owner_headers,
@@ -1995,6 +2152,13 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
         ).json()
         == []
     )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{customer.id}/promises/{promise_id}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
 
     promise_row = next(
         row for row in fake_db.tables[PromiseToPay] if row.id == UUID(promise_id)
@@ -2003,3 +2167,15 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
     assert fake_db.tables[Invoice][0].id == invoice.id
     assert len(fake_db.tables[Payment]) == 1
     assert fake_db.tables[Payment][0].amount == Decimal("100.00")
+    delete_audit = next(
+        entry
+        for entry in reversed(fake_db.tables[AuditLog])
+        if entry.entity_id == promise_id
+        and entry.action == "customer_memory.promise.delete"
+    )
+    assert delete_audit.before["created_at"]
+    assert delete_audit.before["resolved_at"]
+    assert delete_audit.before["status"] == "kept"
+    assert delete_audit.before["invoice_id"] == str(invoice.id)
+    assert delete_audit.before["deleted_at"] is None
+    assert delete_audit.after["deleted_at"]

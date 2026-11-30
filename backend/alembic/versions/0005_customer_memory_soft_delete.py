@@ -4,7 +4,7 @@ Revision ID: 0005_customer_memory_soft_delete
 Revises: 0004_document_duplicate_guard
 """
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 
@@ -14,11 +14,33 @@ branch_labels = None
 depends_on = None
 
 
+def _assert_no_active_duplicate_promises(connection) -> None:
+    duplicate = connection.execute(
+        sa.text(
+            """
+            SELECT tenant_id, invoice_id
+            FROM promises_to_pay
+            WHERE deleted_at IS NULL
+            GROUP BY tenant_id, invoice_id
+            HAVING count(*) > 1
+            LIMIT 1
+            """
+        )
+    ).first()
+    if duplicate is not None:
+        raise RuntimeError(
+            "Cannot enforce one active promise per tenant and invoice: "
+            "existing duplicate records require manual review."
+        )
+
+
 def upgrade() -> None:
     op.add_column(
         "promises_to_pay",
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
     )
+    if not context.is_offline_mode():
+        _assert_no_active_duplicate_promises(op.get_bind())
     op.create_index(
         "ix_promises_to_pay_tenant_customer_deleted",
         "promises_to_pay",

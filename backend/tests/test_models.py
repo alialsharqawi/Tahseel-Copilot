@@ -4,7 +4,9 @@ import os
 import re
 import subprocess
 import sys
+import importlib.util
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import (
@@ -877,12 +879,9 @@ def test_documented_enum_checks_indexes_and_unique_constraint() -> None:
         assert actual_indexes == expected_indexes
 
     promise_indexes = {
-        index.name: index
-        for index in Base.metadata.tables["promises_to_pay"].indexes
+        index.name: index for index in Base.metadata.tables["promises_to_pay"].indexes
     }
-    active_invoice_index = promise_indexes[
-        "uq_promises_to_pay_tenant_invoice_active"
-    ]
+    active_invoice_index = promise_indexes["uq_promises_to_pay_tenant_invoice_active"]
     assert active_invoice_index.unique
     postgresql_options = active_invoice_index.dialect_options["postgresql"]
     assert str(postgresql_options["where"]) == "deleted_at IS NULL"
@@ -1015,6 +1014,32 @@ def test_initial_migration_renders_all_tables_and_unbounded_vectors() -> None:
         "DROP INDEX uq_documents_tenant_name_type_null_effective_date"
         in downgrade.stdout
     )
+
+
+def test_customer_memory_migration_refuses_existing_active_duplicates() -> None:
+    migration_path = (
+        BACKEND_DIR / "alembic" / "versions" / "0005_customer_memory_soft_delete.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "customer_memory_soft_delete_migration",
+        migration_path,
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    connection = Mock()
+    connection.execute.return_value.first.return_value = ("tenant", "invoice")
+    with pytest.raises(RuntimeError, match="duplicate records require manual review"):
+        migration._assert_no_active_duplicate_promises(connection)
+
+    query = str(connection.execute.call_args.args[0]).lower()
+    assert "where deleted_at is null" in query
+    assert "group by tenant_id, invoice_id" in query
+    assert "having count(*) > 1" in query
+
+    connection.execute.return_value.first.return_value = None
+    migration._assert_no_active_duplicate_promises(connection)
 
 
 @pytest.mark.skipif(

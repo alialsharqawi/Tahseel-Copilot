@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
@@ -19,6 +20,13 @@ from db.tenant_access import TenantScopedDataAccess
 
 
 PromiseStatus = Literal["pending", "kept", "broken"]
+
+
+@dataclass(frozen=True)
+class PromiseStatusView:
+    promise: PromiseToPay
+    status: PromiseStatus
+    resolved_at: datetime | None
 
 
 class CustomerMemoryAmbiguityError(ValueError):
@@ -94,13 +102,7 @@ class CustomerMemoryService:
             "call_outcome" if note_type == "call_outcome" else "customer_note",
             str(record.id),
             None,
-            {
-                "customer_id": str(customer_id),
-                "note_type": note_type,
-                "text": text,
-                "author_id": str(actor_id),
-                "source": "ui",
-            },
+            self._memory_snapshot(record),
         )
         return record
 
@@ -169,18 +171,11 @@ class CustomerMemoryService:
             "promise",
             str(record.id),
             None,
-            {
-                "customer_id": str(customer_id),
-                "invoice_id": str(invoice_id),
-                "promised_amount": format(promised_amount, "f"),
-                "promise_date": promise_date.isoformat(),
-                "status": status,
-                "recorded_by": str(actor_id),
-            },
+            self._memory_snapshot(record),
         )
         return record
 
-    def list_promises(self, customer_id: UUID) -> list[PromiseToPay]:
+    def list_promises(self, customer_id: UUID) -> list[PromiseStatusView]:
         promises = self.access.list(
             PromiseToPay,
             PromiseToPay.customer_id == customer_id,
@@ -199,6 +194,7 @@ class CustomerMemoryService:
                     "Multiple promises against one invoice are not supported."
                 )
 
+        views: list[PromiseStatusView] = []
         for promise in promises:
             payments = self.access.list(
                 Payment,
@@ -212,23 +208,14 @@ class CustomerMemoryService:
                 grace_days=grace_days,
                 reference_date=reference_date,
             )
-            if (
-                promise.status != status
-                or promise.resolved_at != resolved_at
-                and not (
-                    promise.resolved_at is not None
-                    and resolved_at is not None
-                    and promise.resolved_at.date() == resolved_at.date()
+            views.append(
+                PromiseStatusView(
+                    promise=promise,
+                    status=status,
+                    resolved_at=resolved_at,
                 )
-            ):
-                self.access.update(
-                    PromiseToPay,
-                    promise.id,
-                    {"status": status, "resolved_at": resolved_at},
-                )
-                promise.status = status
-                promise.resolved_at = resolved_at
-        return promises
+            )
+        return views
 
     def soft_delete(
         self,
@@ -253,7 +240,7 @@ class CustomerMemoryService:
             entity_type,
             str(record_id),
             before,
-            {"deleted": True},
+            self._memory_snapshot(record),
         )
         return True
 
@@ -291,16 +278,22 @@ class CustomerMemoryService:
         if isinstance(record, CustomerNote):
             return {
                 "id": str(record.id),
+                "tenant_id": str(record.tenant_id),
                 "customer_id": str(record.customer_id),
                 "note_type": record.note_type,
-                "text": record.text,
+                "text_length": len(record.text),
                 "author_id": str(record.author_id),
                 "source": record.source,
                 "created_at": record.created_at.isoformat(),
-                "deleted_at": None,
+                "deleted_at": (
+                    record.deleted_at.isoformat()
+                    if record.deleted_at is not None
+                    else None
+                ),
             }
         return {
             "id": str(record.id),
+            "tenant_id": str(record.tenant_id),
             "customer_id": str(record.customer_id),
             "invoice_id": str(record.invoice_id),
             "promised_amount": format(record.promised_amount, "f"),
@@ -309,7 +302,11 @@ class CustomerMemoryService:
             "recorded_by": str(record.recorded_by),
             "created_at": record.created_at.isoformat(),
             "resolved_at": (
-                record.resolved_at.isoformat() if record.resolved_at is not None else None
+                record.resolved_at.isoformat()
+                if record.resolved_at is not None
+                else None
             ),
-            "deleted_at": None,
+            "deleted_at": (
+                record.deleted_at.isoformat() if record.deleted_at is not None else None
+            ),
         }

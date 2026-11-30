@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
+from db.models import PromiseToPay, TenantSettings
 from api.v1.schemas import (
     CallResultCreateRequest,
     PromiseCreateRequest,
@@ -38,6 +39,18 @@ def test_promise_pending_before_grace_deadline() -> None:
     assert resolved_at is None
 
 
+def test_single_payment_keeps_promise_and_sets_resolution_date() -> None:
+    status, resolved_at = derive_promise_status(
+        promised_amount=Decimal("100.00"),
+        promise_date=date(2026, 11, 30),
+        payments=[_payment(date(2026, 12, 1), "100.00")],
+        grace_days=2,
+        reference_date=date(2026, 12, 3),
+    )
+    assert status == "kept"
+    assert resolved_at == datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
 def test_promise_kept_on_exact_grace_deadline() -> None:
     status, resolved_at = derive_promise_status(
         promised_amount=Decimal("100.00"),
@@ -51,6 +64,105 @@ def test_promise_kept_on_exact_grace_deadline() -> None:
     )
     assert status == "kept"
     assert resolved_at == datetime(2026, 12, 2, tzinfo=timezone.utc)
+
+
+def test_payment_changes_and_late_payments_recalculate_status() -> None:
+    promise_date = date(2026, 11, 30)
+    reference_date = date(2026, 12, 3)
+    original_payment = _payment(date(2026, 12, 1), "40.00")
+
+    assert derive_promise_status(
+        promised_amount=Decimal("100.00"),
+        promise_date=promise_date,
+        payments=[original_payment],
+        grace_days=2,
+        reference_date=reference_date,
+    ) == ("broken", None)
+
+    changed_amount = _payment(date(2026, 12, 1), "100.00")
+    assert derive_promise_status(
+        promised_amount=Decimal("100.00"),
+        promise_date=promise_date,
+        payments=[changed_amount],
+        grace_days=2,
+        reference_date=reference_date,
+    ) == ("kept", datetime(2026, 12, 1, tzinfo=timezone.utc))
+
+    changed_date = _payment(date(2026, 12, 3), "100.00")
+    assert derive_promise_status(
+        promised_amount=Decimal("100.00"),
+        promise_date=promise_date,
+        payments=[changed_date],
+        grace_days=2,
+        reference_date=reference_date,
+    ) == ("broken", None)
+
+    late_payment_added = _payment(date(2026, 12, 3), "100.00")
+    assert derive_promise_status(
+        promised_amount=Decimal("100.00"),
+        promise_date=promise_date,
+        payments=[original_payment, late_payment_added],
+        grace_days=2,
+        reference_date=reference_date,
+    ) == ("broken", None)
+
+
+def test_custom_grace_period_is_inclusive() -> None:
+    status, resolved_at = derive_promise_status(
+        promised_amount=Decimal("100.00"),
+        promise_date=date(2026, 11, 30),
+        payments=[_payment(date(2026, 12, 4), "100.00")],
+        grace_days=4,
+        reference_date=date(2026, 12, 5),
+    )
+    assert status == "kept"
+    assert resolved_at == datetime(2026, 12, 4, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("grace_days", "payment_day"),
+    [(None, date(2026, 12, 2)), (4, date(2026, 12, 4))],
+)
+def test_promise_list_derives_status_without_mutating_persisted_record(
+    grace_days: int | None,
+    payment_day: date,
+) -> None:
+    customer_id = uuid4()
+    invoice_id = uuid4()
+    promise = SimpleNamespace(
+        id=uuid4(),
+        customer_id=customer_id,
+        invoice_id=invoice_id,
+        promised_amount=Decimal("100.00"),
+        promise_date=date(2026, 11, 30),
+        status="pending",
+        resolved_at=None,
+    )
+    payment = _payment(payment_day, "100.00")
+
+    class FakeAccess:
+        tenant_id = uuid4()
+
+        def get(self, model: type[object], _record_id: UUID) -> object | None:
+            if model is TenantSettings and grace_days is not None:
+                return SimpleNamespace(settings={"promise_grace_days": grace_days})
+            return None
+
+        def list(self, model: type[object], *conditions: object) -> list[object]:
+            if model is PromiseToPay:
+                return [promise]
+            return [payment]
+
+    views = CustomerMemoryService(FakeAccess(), object()).list_promises(customer_id)  # type: ignore[arg-type]
+    assert len(views) == 1
+    assert views[0].status == "kept"
+    assert views[0].resolved_at == datetime.combine(
+        payment_day,
+        datetime.min.time(),
+        tzinfo=timezone.utc,
+    )
+    assert promise.status == "pending"
+    assert promise.resolved_at is None
 
 
 def test_promise_broken_after_grace_deadline() -> None:
@@ -131,6 +243,9 @@ def test_call_result_schema_has_no_approved_outcome_enum() -> None:
         "1000000000000.00",
         "1.001",
         "9999999999999.99",
+        "NaN",
+        "Infinity",
+        "-Infinity",
     ],
 )
 def test_promise_amount_rejects_database_incompatible_values(amount: str) -> None:

@@ -157,7 +157,9 @@ def create_promise(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IntegrityError as exc:
         db.rollback()
-        constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", "")
+        constraint_name = getattr(
+            getattr(exc.orig, "diag", None), "constraint_name", ""
+        )
         if constraint_name == "uq_promises_to_pay_tenant_invoice_active":
             raise HTTPException(
                 status_code=409,
@@ -191,8 +193,15 @@ def list_promises(
         records = _memory_service(access, db).list_promises(customer_id)
     except CustomerMemoryAmbiguityError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    db.commit()
-    return [PromiseResponse.model_validate(record) for record in records]
+    return [
+        PromiseResponse.model_validate(view.promise).model_copy(
+            update={
+                "status": view.status,
+                "resolved_at": view.resolved_at,
+            }
+        )
+        for view in records
+    ]
 
 
 @router.delete(
@@ -210,7 +219,11 @@ def soft_delete_note(
 ) -> None:
     get_accessible_customer(access, current_user, customer_id)
     record = access.get(CustomerNote, entry_id)
-    if record is None or record.customer_id != customer_id:
+    if (
+        record is None
+        or record.customer_id != customer_id
+        or record.note_type == "call_outcome"
+    ):
         raise HTTPException(status_code=404, detail="Customer note not found.")
     try:
         deleted = _memory_service(access, db).soft_delete(

@@ -135,7 +135,7 @@ Collector assigned-customer rules:
 | `POST /api/v1/customers/{customer_id}/call-results` | Record a call result as free-text customer memory |
 | `GET /api/v1/customers/{customer_id}/call-results` | List active call-result notes |
 | `POST /api/v1/customers/{customer_id}/promises` | Create a payment promise |
-| `GET /api/v1/customers/{customer_id}/promises` | List active promises and refresh their derived status |
+| `GET /api/v1/customers/{customer_id}/promises` | List active promises with status derived from current payments |
 
 Finance Managers and Owners can soft-delete entries:
 
@@ -161,10 +161,10 @@ under the existing policy corpus.
 Repeated deletion is not an audited second mutation: it returns `404` because the
 active-record lookup excludes a previously deleted entry.
 
-Promise retrieval recalculates and persists `status` and `resolved_at` as a
-rule-derived maintenance operation. It does not invent allocation or reversal
-behavior. A read can therefore update a promise after an associated payment record
-changes, and it commits that derived status change in the request transaction.
+Promise retrieval calculates `status` and `resolved_at` from current payment
+records without writing to the database. The stored values are initialized when a
+promise is recorded; the response reflects later payment changes at read time. It
+does not invent allocation or reversal behavior.
 
 ## Tests
 
