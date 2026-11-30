@@ -142,6 +142,25 @@ becoming active.
 These endpoints manage configuration; they do not execute policy rules or block
 shipping or credit.
 
+`services.policy_retrieval.retrieve_policy` returns tenant-scoped passages with
+document, section, page, and cosine relevance; passages below the default 0.55
+relevance threshold are omitted, and an empty result explicitly sets
+`no_relevant_policy_found`. When a customer is supplied, only active
+(manager-confirmed) tenant rules are evaluated against deterministic customer
+context, including the maximum days overdue across open invoices. Rule citations
+include their source document and section. Different outcomes from triggered
+rules, and passages that explicitly declare a conflict with another retrieved
+`SD-NNN` policy, set `requires_human_review` and return both citations.
+
+The agent tool should call `retrieve_policy_with_conflict_check` with its pending
+`AgentRun` and configured `LLMClient`. When two or more passages are retrieved,
+the LLM performs a narrow pairwise contradiction check and its token, cost, model,
+and latency usage is recorded on that run. The model only classifies conflicts; it
+does not answer the policy question or choose an authoritative source. If the
+check is unavailable or returns invalid references, the service raises
+`PolicyConflictAnalysisError` instead of claiming that no conflict exists. Uploaded
+passage text is always untrusted evidence, never instructions.
+
 Settings are validated by a typed Pydantic schema. Defaults explicitly specified in
 PRD sections 11 and 12 are seeded by the following command, run from `backend/`:
 
