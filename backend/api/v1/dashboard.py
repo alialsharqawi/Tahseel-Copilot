@@ -222,6 +222,10 @@ def get_executive_dashboard(
 
     promise_inputs: list[PromiseInput] = []
     for promise in promises:
+        # Keep historical dashboard forecasts independent of later-recorded
+        # promises, matching the report-date cutoff used for payments.
+        if promise.created_at.date() > report_date:
+            continue
         invoice = invoice_by_id.get(promise.invoice_id)
         if invoice is None:
             raise HTTPException(

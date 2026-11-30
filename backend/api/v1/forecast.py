@@ -111,6 +111,10 @@ def get_forecast(
 
     promise_inputs: list[PromiseInput] = []
     for promise in promises:
+        # A historical forecast may only use promises that had been recorded
+        # by its cutoff, even when the promise date or current status is older.
+        if promise.created_at.date() > resolved_as_of:
+            continue
         invoice = invoice_by_id.get(promise.invoice_id)
         if invoice is None:
             raise HTTPException(

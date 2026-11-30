@@ -1559,7 +1559,14 @@ def _add_forecast_promise(
     promise_date: date,
     status: str = "pending",
     resolved_at: datetime | None = None,
+    created_at: datetime | None = None,
 ) -> PromiseToPay:
+    if created_at is None:
+        created_at = datetime.combine(
+            promise_date,
+            datetime.min.time(),
+            tzinfo=timezone.utc,
+        )
     promise = PromiseToPay(
         tenant_id=tenant_id,
         customer_id=customer_id,
@@ -1569,6 +1576,7 @@ def _add_forecast_promise(
         status=status,
         recorded_by=recorded_by,
         resolved_at=resolved_at,
+        created_at=created_at,
     )
     fake_db.add(promise)
     return promise
@@ -2148,6 +2156,40 @@ def test_forecast_ignores_future_payment_before_integrity_check(
     )
 
     assert response.status_code == 200
+
+
+def test_forecast_ignores_future_created_promise_before_integrity_check(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    _add_forecast_promise(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_id=uuid4(),
+        recorded_by=data["owner_a"].id,
+        promised_amount=Decimal("50.00"),
+        promise_date=date(2026, 3, 25),
+        created_at=datetime(2026, 4, 1, tzinfo=timezone.utc),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200, response.text
+
+    dashboard_response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert dashboard_response.status_code == 200, dashboard_response.text
 
 
 def test_forecast_openapi_contract(client: TestClient) -> None:
