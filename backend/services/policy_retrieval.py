@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -13,6 +14,10 @@ from services.embeddings import MultilingualEmbeddingService
 DEFAULT_POLICY_LIMIT = 5
 DEFAULT_MIN_RELEVANCE = 0.55
 _OPERATORS = {"eq", "ne", "gt", "gte", "lt", "lte", "in"}
+_POLICY_ID = re.compile(r"\b(SD-\d{3})\b", re.IGNORECASE)
+_CONFLICT_REFERENCE = re.compile(
+    r"\bdeliberately\s+conflicts\s+with\s+(SD-\d{3})\b", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -135,7 +140,8 @@ def retrieve_policy(
                     )
                 )
 
-    conflicts = _conflicting_rule_citations(triggered_rules)
+    conflicts = _conflicting_passage_citations(passages)
+    conflicts.extend(_conflicting_rule_citations(triggered_rules))
     return PolicyRetrievalResult(
         query=query,
         passages=tuple(passages),
@@ -232,4 +238,28 @@ def _conflicting_rule_citations(
         if len(values) > 1:
             for sources in values.values():
                 citations.extend(sources)
+    return list(dict.fromkeys(citations))
+
+
+def _conflicting_passage_citations(
+    passages: list[RetrievedPolicyPassage],
+) -> list[PolicyCitation]:
+    """Flag retrieved source pairs that explicitly declare a policy conflict."""
+    policy_ids = {
+        passage.citation: {
+            match.upper() for match in _POLICY_ID.findall(passage.document)
+        }
+        for passage in passages
+    }
+    citations: list[PolicyCitation] = []
+    for passage in passages:
+        declared_conflicts = {
+            match.upper() for match in _CONFLICT_REFERENCE.findall(passage.content)
+        }
+        if not declared_conflicts:
+            continue
+        for citation, document_ids in policy_ids.items():
+            if declared_conflicts.intersection(document_ids):
+                citations.append(passage.citation)
+                citations.append(citation)
     return list(dict.fromkeys(citations))

@@ -178,6 +178,34 @@ def test_conflicting_triggered_rule_outcomes_require_human_review() -> None:
     }
 
 
+def test_declared_conflicting_passages_require_human_review() -> None:
+    document_a = _document("SD-002-escalation-15-days-en.md")
+    document_b = _document("SD-003-escalation-30-days-ar.md")
+    passage_a = _chunk(
+        document_a,
+        "Synthetic demo sample — deliberately conflicts with SD-003.",
+    )
+    passage_b = _chunk(
+        document_b,
+        "Synthetic demo sample — deliberately conflicts with SD-002.",
+    )
+
+    result = retrieve_policy(
+        "escalation review",
+        FakeAccess(
+            chunks=[passage_a, passage_b],
+            documents=[document_a, document_b],
+        ),
+        FakeEmbeddings(),
+    )
+
+    assert result.requires_human_review is True
+    assert {citation.document for citation in result.conflict_citations} == {
+        "SD-002-escalation-15-days-en.md",
+        "SD-003-escalation-30-days-ar.md",
+    }
+
+
 def test_unrelated_passages_below_relevance_threshold_are_not_returned() -> None:
     document = _document()
     unrelated = SimpleNamespace(

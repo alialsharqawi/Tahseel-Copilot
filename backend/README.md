@@ -150,8 +150,10 @@ customer is supplied, only active (manager-confirmed) tenant rules are evaluated
 against deterministic customer context, including the maximum days overdue
 across open invoices. Rule citations include their source document and section.
 If two triggered rules assign different values to the same outcome field, their
-source citations are returned and `requires_human_review` is set. Uploaded passage
-text is returned as untrusted evidence and is not treated as instructions.
+source citations are returned and `requires_human_review` is set. Retrieved
+passages that explicitly declare a conflict with another retrieved `SD-NNN`
+policy are also flagged with both citations. Uploaded passage text is returned as
+untrusted evidence and is not treated as instructions.
 
 Settings are validated by a typed Pydantic schema. Defaults explicitly specified in
 PRD sections 11 and 12 are seeded by the following command, run from `backend/`:
