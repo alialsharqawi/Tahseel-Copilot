@@ -4,13 +4,16 @@ Next.js and React application for the executive dashboard, collection queue, cus
 
 ## Run locally
 
-Use Node.js 24.15 or newer. From this directory, install the locked dependencies and
-start the development server:
+Use Node.js 24.15 or newer (the repository `.nvmrc` and CI use the same baseline). From
+this directory, install the locked dependencies and start the development server:
 
 ```bash
 npm ci
 npm run dev
 ```
+
+With nvm, run `nvm use` from the repository root to select the pinned Node 24.15 line.
+The `engines` field also makes unsupported Node versions visible during npm install.
 
 The app listens on `http://localhost:3000`. The starter page has English and Arabic
 labels from centralized dictionaries with a persistent language toggle. The locale

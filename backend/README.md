@@ -25,14 +25,16 @@ Do not log the prompt, completion, or API key.
 
 ## Run locally
 
-Use Python 3.11 or newer. From this directory, create and activate a virtual environment,
-then install the runtime dependencies:
+Use Python 3.11. From this directory, create and activate a virtual environment,
+then install the hash-locked runtime dependencies:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-pip install --no-cache-dir -r requirements.txt
+pip install --no-cache-dir \
+  --index-url https://pypi.org/simple \
+  --extra-index-url https://download.pytorch.org/whl/cpu \
+  --require-hashes -r requirements.lock
 uvicorn main:app --reload
 ```
 
@@ -239,7 +241,10 @@ payment behavior only; debt amount does not affect it.
 Install the development dependencies and run the backend tests:
 
 ```bash
-pip install -r requirements-dev.txt
+pip install --no-cache-dir \
+  --index-url https://pypi.org/simple \
+  --extra-index-url https://download.pytorch.org/whl/cpu \
+  --require-hashes -r requirements-dev.lock
 python -m pytest
 ```
 

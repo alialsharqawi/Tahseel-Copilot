@@ -1,14 +1,14 @@
 # Project Status
 
-**Last updated:** 30 November 2026
-**Phase:** P1 setup and data foundation is substantially complete, while P2 implementation is under way. PR #102 integrated the authenticated executive dashboard; PR #93 delivered T-016 (tenant settings and policy-rule services), and PR #92 delivered T-013 (the receivables engine). T-014 risk scoring is implemented on `feat/T-014-risk-engine` and awaits review. As of 30 November 2026, GitHub reports **49 merged pull requests** and **56 task issues: 32 open and 24 closed**. D47 and the T-099/T-100 backlog rows merged in PR #104; issues #105 and #106 track the two open tasks. PR #103 also merged; PR #107 remains open for review. **Final defense: Tuesday, 15 December 2026.**
+**Last updated:** 1 December 2026
+**Phase:** P1 setup and data foundation is substantially complete; P2 is under way and the Core vertical slice is not yet complete. The checked-out `origin/main` history includes PR #111 (T-045 Customer Memory API), PR #112 (T-014 risk scoring), and PR #113 (T-017 cash forecasting). T-013 receivables, T-016 tenant settings, T-041 policy ingestion, and T-042 policy retrieval are also complete. D47 and the T-099/T-100 backlog rows merged in PR #104. The Core vertical slice still needs priority, import, agent orchestration/tools, memory recall, drafts, approval, tasks, and key customer/queue screens. **Final defense: Tuesday, 15 December 2026.**
 
 ## Done
 
-- T-045 Customer Memory API implementation: authenticated human note, call-result, and promise creation/retrieval; derived promise status; tenant/assignment/RBAC enforcement; and Manager/Owner soft deletion for notes and promises. Call-outcome enum values remain proposed and unapproved. Multiple-promise and reversal allocation remain unsupported until reviewer decisions.
+- T-045 Customer Memory API (PR #111, Issue #32 closed): authenticated human note, free-text call-result, and promise creation/retrieval; payment-derived promise status; tenant/assignment/RBAC enforcement; audited Manager/Owner soft deletion; and PostgreSQL-backed concurrency, transaction, status, and financial-preservation tests. Call-outcome enum values remain proposed and unapproved. Multiple-promise and reversal allocation remain unsupported until reviewer decisions.
 - T-016 tenant configuration and policy-rule services: typed settings schemas, tenant-scoped APIs, source validation, audit logging, settings seeding, confirmed-only policy-rule activation, and access-control tests (PR #93, Issue #28 closed)
 - T-013 receivables engine: pure Decimal calculations for balances, aging, overdue KPIs, disputed balances, ADBT, DSO, and edge validation, with focused tests (PR #92, Issue #27 closed)
-- T-014 risk engine implementation: four explainable weighted factors, tenant-configured weights/caps, T-013 final settlement reuse, Decimal `ROUND_HALF_UP`, tenant-scoped score APIs, and owner-approved read/recalculate roles (Issue #33; awaiting review)
+- T-014 risk engine: four explainable weighted factors, tenant-configured weights/caps, T-013 final settlement reuse, Decimal `ROUND_HALF_UP`, tenant-scoped score APIs, and owner-approved read/recalculate roles (PR #112, Issue #33 closed)
 - T-098 synthetic-data due-date fix: invoice due dates may equal invoice dates (PR #89, Issue #84 closed)
 - T-011 authentication and role documentation: JWT login, Argon2id, Owner/Finance Manager/Collector RBAC, assigned-only Collector access, Owner-only user management, and API documentation (PR #87 and #88, Issue #21 closed)
 - T-020 synthetic receivables generator with realistic customer and invoice patterns (PR #81, Issue #29 closed)
@@ -38,23 +38,31 @@
 - The team action dashboard (`docs/team/team-now.html`): refreshes public GitHub issue data and shows task readiness and open dependency owners without credentials
 - The team brief (`docs/team/team-brief-whatsapp.html`): evergreen project and workflow guide; live task status now points to the dashboard
 - The filled skills matrix (`docs/team/skills.csv`) and the skill-weighted assignment suggestion (`docs/team/ASSIGNMENT_SUGGESTION.md`, `docs/team/assignments.csv`)
-- GitHub setup: branch protection on `main`, all five collaborators, the project board, the labels, and one issue per backlog task (56 issues; 32 open and 24 closed as of 30 November 2026); T-099 is unassigned and T-100 is assigned to Ali
+- GitHub setup: branch protection on `main`, all five collaborators, the project board, the labels, and one issue per backlog task; T-099 and T-100 are tracked as issues #105 and #106. Use GitHub/team dashboard for current assignments and issue state.
 - Legal and security infrastructure: proprietary academic license (`LICENSE`) and vulnerability policy (`.github/SECURITY.md`)
 
 ## Next
 
-1. Close the remaining P1 dependencies, including the T-021 seed task and any integration gaps, before treating P1 as fully complete
-2. Continue P2 in dependency order: review T-014 risk, then T-030 import, T-042 policy retrieval, T-043 agent orchestration, T-044 agent tools, and the remaining dashboard tasks; T-017 forecast and dashboard integration are implemented, while high-risk exposure remains blocked by T-014/T-015
+1. Close the remaining P1 dependency and integration gaps, starting with T-021 seed task, before treating P1 as fully complete
+2. Continue P2 in dependency order: T-015 priority, T-030 import, T-043 agent orchestration, and T-044 agent tools. Then complete note recall, conversation memory, drafts, the approval gate, collection tasks, queue/profile screens, and remaining dashboard integration.
 3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
 4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
 5. Add slides, demo video, and evaluation results from actual demo runs (updating the live Canva presentation link submitted on the LMS)
 
-## 30 November 2026 current-state sync
+## 1 December 2026 repository-state refresh
 
-- PR #102 merged the authenticated executive dashboard integration. The T-014 risk-scoring API is implemented on its feature branch and awaits review; T-017 forecast and dashboard integration are implemented, while high-risk exposure awaits T-014/T-015 integration.
-- D47 and the T-099/T-100 backlog changes merged in PR #104. The issues remain open as #105 (T-099, unassigned) and #106 (T-100, assigned to Ali); the shell and wireframe-aligned dashboard work is not yet implemented.
-- PR #103 (BFF origin validation) merged. PR #107 (small cleanup) is open with CI checks passing and review required.
-- The team dashboard reads live issue state from GitHub and the task/assignment catalog from `main`; it now includes T-099 and T-100.
+**This refresh supersedes older same-day status snapshots below.** Their implementation notes are retained as historical records.
+
+- PR #111 merged T-045. Its backend and frontend CI jobs passed, GitHub approval was recorded, and the PostgreSQL-backed migration and customer-memory tests passed before merge. Issue #32 was not auto-closed because the PR description did not reference it with a closing keyword; it is now closed after this status update.
+- PR #112 merged T-014 and PR #113 merged T-017. T-042 policy retrieval is also complete (Issue #37 closed). The previously reported T-014/T-017/T-042 blockers are resolved; dashboard high-risk exposure still depends on T-015 and its integration.
+- D47 and the T-099/T-100 backlog changes merged in PR #104. Issues #105 (T-099, unassigned) and #106 (T-100, assigned to Ali) remain open; the shell and wireframe-aligned dashboard work is not yet implemented.
+- The main branch history contains the PR #111, #112, and #113 merge commits. Live issue and pull-request counts are maintained by GitHub and the team dashboard rather than duplicated here.
+
+### T-045 verification
+
+- Backend suite: **349 passed** with PostgreSQL integration enabled; Ruff lint and format checks passed.
+- Fresh PostgreSQL 18.6 database with pgvector 0.8.1 migrated through Alembic head; all six customer-memory PostgreSQL tests passed, including concurrent promise creation, payment-derived status, audit rollback, and preservation of invoice/payment rows after soft deletion.
+- Customer memory remains human-written; no agent write path, unapproved CallResult enum, editing endpoint, or payment allocation/reversal behavior was added.
 
 ## 25–28 November 2026 merge and implementation sync
 
@@ -195,7 +203,7 @@
 
 | Item | Detail |
 |---|---|
-| T-062 dependent dashboard metrics | High-risk exposure remains unavailable pending T-014 review/integration (#33) and T-015 (#44); T-017 forecast integration is implemented |
+| T-062 dependent dashboard metrics | Forecast integration is implemented. High-risk exposure remains unavailable until T-015 (#44) priority/risk integration is completed |
 | T-080 public deployment | Compose/Caddy HTTPS routing and backup/restore documentation are prepared; public certificate and URL verification still require a configured domain, DNS, and VPS |
 | Project Documentation Guidelines | We do not have a copy. We work from an assumed structure (`LMS_Requirements.md`, section 3). Ask the instructor for it if possible |
 | OpenRouter models | Choose after testing tool calling, structured output, and Arabic quality (D12) |
@@ -208,7 +216,7 @@
 
 ## Known gaps in the material
 
-- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, policy ingestion, the receivables engine, the T-014 risk engine (implemented on its feature branch and awaiting review), and the authenticated T-062 dashboard integration exist. Priority, import, policy retrieval, the agent, memory, drafts, approval, tasks, and the dashboard's dependency-backed metrics remain to be built or integrated.
+- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, policy ingestion and retrieval, receivables, risk, forecast, the customer-memory API, and the authenticated executive dashboard exist. Priority, import, agent orchestration/tools, note recall, conversation memory, drafts, approval, tasks, and queue/profile screens remain to be built or integrated. Expected Cash is implemented; high-risk exposure remains unavailable pending T-015 integration.
 - No evaluation results, slides, or demo video yet
 - The core business hypothesis (that a meaningful share of lateness comes from late follow-up, A8) is untested
 - Whether global collection tools offer policy citations or factor-level explanations is not verified

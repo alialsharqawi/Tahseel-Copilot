@@ -235,7 +235,16 @@ describe("Home authentication and localization", () => {
     fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "correct-horse-battery-staple" },
     });
+    fireEvent.change(screen.getByLabelText("Tenant ID (if needed)"), {
+      target: { value: " tenant-456 " },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      email: "test@example.com",
+      password: "correct-horse-battery-staple",
+      tenant_id: "tenant-456",
+    });
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(
