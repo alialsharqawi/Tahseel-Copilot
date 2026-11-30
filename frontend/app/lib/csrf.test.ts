@@ -53,6 +53,15 @@ describe("hasValidCsrfToken", () => {
     expect(hasValidCsrfToken(request)).toBe(false);
   });
 
+  it("rejects a missing origin", () => {
+    const request = createRequest({
+      cookie: validToken,
+      header: validToken,
+    });
+
+    expect(hasValidCsrfToken(request)).toBe(false);
+  });
+
   it("rejects a missing CSRF header", () => {
     const request = createRequest({
       origin: "http://localhost:3000",

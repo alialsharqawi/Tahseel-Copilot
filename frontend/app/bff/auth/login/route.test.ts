@@ -48,6 +48,18 @@ describe("POST /bff/auth/login", () => {
     expect(mockFetchBackend).not.toHaveBeenCalled();
   });
 
+  it("rejects requests with a missing origin", async () => {
+    const request = createRequest(
+      JSON.stringify({ email: "user@example.com", password: "secret" }),
+    );
+    request.headers.delete("origin");
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(403);
+    expect(mockFetchBackend).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed JSON", async () => {
     const response = await POST(createRequest("{invalid"));
 

@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { fetchBackend } from "../../../lib/backend";
+import { isAllowedOrigin } from "../../../lib/origins";
 
 export const runtime = "nodejs";
 
@@ -25,7 +26,7 @@ function errorResponse(message: string, status: number): NextResponse {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const origin = request.headers.get("origin");
 
-  if (!origin || origin !== request.nextUrl.origin) {
+  if (!isAllowedOrigin(origin)) {
     return errorResponse("Invalid request origin", 403);
   }
 
