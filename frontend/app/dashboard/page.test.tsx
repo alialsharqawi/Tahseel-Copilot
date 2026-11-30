@@ -265,6 +265,57 @@ describe("ExecutiveDashboardPage", () => {
     }
 
     expect(screen.getByText("N/A")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Opening receivables were unavailable and were assumed to be zero.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("renders available high-risk exposure and expected-cash values", async () => {
+    mockDashboardResponse({
+      ...dashboardData,
+      kpis: {
+        ...dashboardData.kpis,
+        dso: {
+          value: "45.25",
+          opening_ar_assumed: false,
+          null_reason: null,
+        },
+        high_risk_exposure: {
+          availability: "available",
+          value: "125.50",
+          reason: null,
+        },
+      },
+      expected_cash: {
+        availability: "available",
+        reason: null,
+        next_7_days: {
+          low: "80.00",
+          expected: "100.00",
+          high: "120.00",
+          confidence: "medium",
+        },
+        next_30_days: {
+          low: "300.00",
+          expected: "350.00",
+          high: "400.00",
+          confidence: "high",
+        },
+      },
+    });
+    renderDashboard();
+
+    expect(await screen.findByText("EGP 125.50")).toBeTruthy();
+    expect(screen.getByText("EGP 100.00")).toBeTruthy();
+    expect(screen.getByText("EGP 350.00")).toBeTruthy();
+    expect(
+      screen.getByText("Range: EGP 80.00 – EGP 120.00"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Confidence: medium"),
+    ).toBeTruthy();
   });
 
   it("shows an empty state while retaining backend-provided zero values", async () => {

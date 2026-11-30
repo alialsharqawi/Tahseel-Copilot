@@ -68,6 +68,8 @@
     "dashboard.metric.disputedOutstanding": "Disputed outstanding",
     "dashboard.metric.adbt": "Average days beyond terms (ADBT)",
     "dashboard.metric.dso": "Days sales outstanding (DSO)",
+    "dashboard.dso.assumed":
+      "Opening receivables were unavailable and were assumed to be zero.",
     "dashboard.metric.highRiskExposure": "High-risk exposure",
     "dashboard.expectedCash.title": "Expected Cash",
     "dashboard.expectedCash.sevenDays": "Next 7 days",
@@ -154,6 +156,8 @@
     "dashboard.metric.disputedOutstanding": "الرصيد المتنازع عليه",
     "dashboard.metric.adbt": "متوسط أيام التأخر عن شروط السداد",
     "dashboard.metric.dso": "أيام المبيعات المستحقة (DSO)",
+    "dashboard.dso.assumed":
+      "الرصيد الافتتاحي للمستحقات غير متاح وتم افتراض أنه صفر.",
     "dashboard.metric.highRiskExposure": "الرصيد عالي المخاطر",
     "dashboard.expectedCash.title": "النقد المتوقع",
     "dashboard.expectedCash.sevenDays": "الأيام السبعة القادمة",

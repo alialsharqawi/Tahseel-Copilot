@@ -552,11 +552,22 @@ export default function ExecutiveDashboardPage() {
                           )
                         : `${dashboard.kpis.dso.value} ${t("dashboard.days")}`}
                     </p>
+                    {dashboard.kpis.dso.opening_ar_assumed && (
+                      <p className="dashboard-subtotal-note">
+                        {t("dashboard.dso.assumed")}
+                      </p>
+                    )}
                   </article>
                   <article className="dashboard-card">
                     <h2>{t("dashboard.metric.highRiskExposure")}</h2>
                     <p className="dashboard-value">
-                      {t("dashboard.notAvailable")}
+                      {dashboard.kpis.high_risk_exposure.availability === "available" &&
+                      dashboard.kpis.high_risk_exposure.value !== null
+                        ? formatMoney(
+                            dashboard.kpis.high_risk_exposure.value,
+                            locale,
+                          )
+                        : t("dashboard.notAvailable")}
                     </p>
                   </article>
                 </section>
@@ -571,15 +582,40 @@ export default function ExecutiveDashboardPage() {
                             ? t("dashboard.expectedCash.sevenDays")
                             : t("dashboard.expectedCash.thirtyDays")}
                         </h3>
-                        <p>{t("dashboard.notAvailable")}</p>
-                        <p>
-                          {t("dashboard.expectedCash.range")}:{" "}
-                          {t("dashboard.notAvailable")}
-                        </p>
-                        <p>
-                          {t("dashboard.expectedCash.confidence")}:{" "}
-                          {t("dashboard.notAvailable")}
-                        </p>
+                        {(() => {
+                          const window =
+                            days === 7
+                              ? dashboard.expected_cash.next_7_days
+                              : dashboard.expected_cash.next_30_days;
+                          const expected = window.expected;
+                          const available =
+                            dashboard.expected_cash.availability === "available" &&
+                            expected !== null;
+
+                          return (
+                            <>
+                              <p>
+                                {available && expected !== null
+                                  ? formatMoney(expected, locale)
+                                  : t("dashboard.notAvailable")}
+                              </p>
+                              <p>
+                                {t("dashboard.expectedCash.range")}:{" "}
+                                {available &&
+                                window.low !== null &&
+                                window.high !== null
+                                  ? `${formatMoney(window.low, locale)} – ${formatMoney(window.high, locale)}`
+                                  : t("dashboard.notAvailable")}
+                              </p>
+                              <p>
+                                {t("dashboard.expectedCash.confidence")}:{" "}
+                                {available && window.confidence !== null
+                                  ? window.confidence
+                                  : t("dashboard.notAvailable")}
+                              </p>
+                            </>
+                          );
+                        })()}
                       </article>
                     ))}
                   </div>
