@@ -813,8 +813,8 @@ def test_documented_types_are_used() -> None:
             ("agent_runs", "cost_estimate"),
         }:
             assert isinstance(column.type, Numeric), (table_name, column_name)
-            expected_precision = 10 if column_name == "cost_estimate" else 14
-            expected_scale = 4 if column_name == "cost_estimate" else 2
+            expected_precision = 12 if column_name == "cost_estimate" else 14
+            expected_scale = 8 if column_name == "cost_estimate" else 2
             assert (column.type.precision, column.type.scale) == (
                 expected_precision,
                 expected_scale,

@@ -2,6 +2,27 @@
 
 FastAPI application for authentication, tenant isolation, receivables, policy rules, agent tools, and audit logging.
 
+## LLM client (T-040)
+
+`services.llm_client.LLMClient` is the shared async OpenRouter chat-completions
+interface. It accepts OpenAI-compatible messages and optional tool schemas, chooses
+the model for `agent`, `draft`, or `column_mapping`, retries transient failures,
+then attempts `OPENROUTER_FALLBACK_MODEL`. Each result includes the actual model,
+prompt and completion tokens, OpenRouter's reported cost when available, and
+request latency. The client requests usage metadata from OpenRouter.
+
+Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. `OPENROUTER_MODEL_AGENT`,
+`OPENROUTER_MODEL_DRAFT`, and `OPENROUTER_MODEL_COLUMN_MAPPING` are optional
+overrides and default to `OPENROUTER_MODEL`. `OPENROUTER_FALLBACK_MODEL` is
+optional. `LLM_TIMEOUT_SECONDS` defaults to 30, `LLM_RETRIES` to 2 retries per
+model, and `LLM_RETRY_BACKOFF_SECONDS` to 0.25 seconds before exponential
+backoff. These settings are listed in the root `.env.example`.
+
+After each call, pass the result and the pending `AgentRun` row to
+`record_agent_run_usage`; it accumulates model usage, cost, and latency on that
+row. The caller saves it in the same database transaction as the rest of the run.
+Do not log the prompt, completion, or API key.
+
 ## Run locally
 
 Use Python 3.11 or newer. From this directory, create and activate a virtual environment,
