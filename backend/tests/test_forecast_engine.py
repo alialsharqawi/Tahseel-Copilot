@@ -1,16 +1,22 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
+import core.forecast as forecast_module
 
 from core.forecast import (
     ForecastValidationError,
     PromiseInput,
+    _backtest_actual_cash_capped,
+    _backtest_metrics,
+    _backtest_split_boundary,
     _confidence,
     _payment_probability,
     _promise_keep_probability,
+    calculate_backtest,
     calculate_forecast,
     wilson_interval,
 )
@@ -1471,3 +1477,257 @@ def test_probability_weighted_totals_retain_more_than_28_significant_digits() ->
 
     assert result.availability == "available"
     assert len(result.expected.as_tuple().digits) > 28
+
+
+def test_backtest_split_uses_70_percent_of_invoice_date_span() -> None:
+    invoices = [
+        invoice(number="FIRST", invoice_date=date(2026, 1, 1)),
+        invoice(number="LAST", invoice_date=date(2026, 5, 31)),
+    ]
+
+    split = _backtest_split_boundary(invoices)
+
+    assert split is not None
+    span_start, span_end, boundary = split
+    assert span_start == date(2026, 1, 1)
+    assert span_end == date(2026, 5, 31)
+    assert boundary == date(2026, 4, 16)
+
+
+def test_backtest_metrics_are_exact() -> None:
+    mae, wape, coverage = _backtest_metrics(
+        absolute_errors=[Decimal("10"), Decimal("30")],
+        actuals=[Decimal("40"), Decimal("60")],
+        interval_hits=[True, False],
+    )
+
+    assert mae == Decimal("20")
+    assert wape == Decimal("0.4")
+    assert coverage == Decimal("0.5")
+
+
+def test_backtest_wape_is_null_when_actual_total_is_zero() -> None:
+    mae, wape, coverage = _backtest_metrics(
+        absolute_errors=[Decimal("10")],
+        actuals=[Decimal("0")],
+        interval_hits=[True],
+    )
+
+    assert mae == Decimal("10")
+    assert wape is None
+    assert coverage == Decimal("1")
+
+
+def test_backtest_actual_cash_caps_per_invoice_and_excludes_disputed() -> None:
+    as_of = date(2026, 1, 1)
+    open_invoice = invoice(
+        number="OPEN",
+        invoice_date=date(2025, 12, 1),
+        due_date=date(2026, 1, 1),
+        amount=Decimal("60"),
+    )
+    disputed_invoice = invoice(
+        number="DISPUTED",
+        invoice_date=date(2025, 12, 1),
+        due_date=date(2026, 1, 1),
+        amount=Decimal("100"),
+        status="disputed",
+    )
+    payments = [
+        payment(
+            invoice_number="OPEN",
+            amount=Decimal("80"),
+            payment_date=date(2026, 1, 5),
+        ),
+        payment(
+            invoice_number="DISPUTED",
+            amount=Decimal("100"),
+            payment_date=date(2026, 1, 6),
+        ),
+        payment(
+            invoice_number="OPEN",
+            amount=Decimal("999"),
+            payment_date=date(2026, 1, 20),
+        ),
+    ]
+
+    actual = _backtest_actual_cash_capped(
+        invoices=[open_invoice, disputed_invoice],
+        payments=payments,
+        origin=as_of,
+        horizon_end=date(2026, 1, 8),
+    )
+
+    assert actual == Decimal("60")
+
+
+def test_backtest_actual_cash_ignores_payments_after_horizon_end() -> None:
+    origin = date(2026, 1, 1)
+    target = invoice(
+        number="TARGET",
+        invoice_date=date(2025, 12, 1),
+        due_date=date(2026, 1, 1),
+        amount=Decimal("100"),
+    )
+    payments = [
+        payment(
+            invoice_number="TARGET",
+            amount=Decimal("30"),
+            payment_date=date(2026, 1, 5),
+        ),
+        payment(
+            invoice_number="TARGET",
+            amount=Decimal("70"),
+            payment_date=date(2026, 1, 20),
+        ),
+    ]
+
+    actual = _backtest_actual_cash_capped(
+        invoices=[target],
+        payments=payments,
+        origin=origin,
+        horizon_end=date(2026, 1, 8),
+    )
+
+    assert actual == Decimal("30")
+
+
+def test_backtest_incomplete_horizons_return_no_origins() -> None:
+    invoices = [
+        invoice(number="FIRST", invoice_date=date(2026, 1, 1)),
+        invoice(number="LAST", invoice_date=date(2026, 5, 31)),
+    ]
+
+    result = calculate_backtest(
+        invoices=invoices,
+        payments=[],
+        promises=[],
+        available_through=date(2026, 2, 1),
+    )
+
+    assert result.invoice_span_start == date(2026, 1, 1)
+    assert result.invoice_span_end == date(2026, 5, 31)
+    assert result.evaluation_boundary == date(2026, 4, 16)
+    assert result.horizons[0].forecast_origins == ()
+    assert result.horizons[1].forecast_origins == ()
+    assert result.horizons[0].mae is None
+    assert result.horizons[1].mae is None
+
+
+def test_backtest_empty_input_has_no_split_or_origins() -> None:
+    result = calculate_backtest(
+        invoices=[],
+        payments=[],
+        promises=[],
+        available_through=date(2026, 5, 31),
+    )
+
+    assert result.invoice_span_start is None
+    assert result.invoice_span_end is None
+    assert result.evaluation_boundary is None
+    assert all(horizon.mae is None for horizon in result.horizons)
+    assert all(horizon.forecast_origins == () for horizon in result.horizons)
+
+
+def test_backtest_requires_explicit_available_through() -> None:
+    with pytest.raises(TypeError):
+        calculate_backtest(
+            invoices=[],
+            payments=[],
+            promises=[],
+        )
+
+
+@pytest.mark.parametrize(
+    "available_through",
+    [datetime(2026, 5, 31), "2026-05-31", 0, True],
+)
+def test_backtest_rejects_invalid_available_through(
+    available_through: object,
+) -> None:
+    with pytest.raises(
+        ForecastValidationError,
+        match="available_through must be a date",
+    ):
+        calculate_backtest(
+            invoices=[],
+            payments=[],
+            promises=[],
+            available_through=available_through,
+        )
+
+
+def test_backtest_origins_start_at_boundary_then_every_30_days(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_calculate_forecast = forecast_module.calculate_forecast
+    received_promises: list[tuple[PromiseInput, ...]] = []
+
+    def recording_calculate_forecast(**kwargs: Any) -> Any:
+        received_promises.append(tuple(kwargs["promises"]))
+        return original_calculate_forecast(**kwargs)
+
+    monkeypatch.setattr(
+        forecast_module,
+        "calculate_forecast",
+        recording_calculate_forecast,
+    )
+
+    invoices = [
+        invoice(
+            number=f"HIST-{index}",
+            invoice_date=date(2026, 1, 1) + timedelta(days=index),
+            due_date=date(2026, 1, 31),
+            amount=Decimal("100"),
+            status="paid",
+        )
+        for index in range(30)
+    ]
+    invoices.append(
+        invoice(
+            number="TARGET",
+            invoice_date=date(2026, 6, 30),
+            due_date=date(2026, 7, 30),
+            amount=Decimal("100"),
+        )
+    )
+    invoices.append(
+        invoice(
+            number="TARGET-AT-BOUNDARY",
+            invoice_date=date(2026, 4, 1),
+            due_date=date(2026, 5, 31),
+            amount=Decimal("100"),
+        )
+    )
+
+    result = calculate_backtest(
+        invoices=invoices,
+        payments=[
+            payment(
+                invoice_number=f"HIST-{index}",
+                amount=Decimal("100"),
+                payment_date=date(2026, 2, 5),
+            )
+            for index in range(30)
+        ],
+        promises=[
+            promise(
+                invoice_number="TARGET",
+                promise_date=date(2026, 7, 2),
+                promised_amount=Decimal("100"),
+            )
+        ],
+        available_through=date(2026, 8, 1),
+    )
+
+    assert received_promises
+    assert all(not items for items in received_promises)
+    assert result.evaluation_boundary is not None
+    assert result.horizons[0].forecast_origins
+    assert result.horizons[0].forecast_origins[0] == result.evaluation_boundary
+    for previous, current in zip(
+        result.horizons[0].forecast_origins,
+        result.horizons[0].forecast_origins[1:],
+        strict=False,
+    ):
+        assert current == previous + timedelta(days=30)

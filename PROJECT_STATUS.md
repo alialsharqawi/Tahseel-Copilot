@@ -24,6 +24,7 @@
 - D43/D44 fix the MVP aging and DSO formulas and defer tenant-level reporting customization; T-013 remains independent of the settings service
 - D45 records the confirmed T-013 calculation rules and approved edge cases; currency remains an unenforced one-currency-per-tenant assumption, and D34 is unchanged
 - T-013 receivables engine: pure Decimal calculations for balances, aging, overdue KPIs, ADBT, and DSO, with focused tests
+- T-017 cash forecast engine and backtest harness: approved D46 probability, Wilson range, promise handling, confidence, chronological synthetic backtesting, tenant-scoped API, and dashboard integration
 - Technical strength case, memory design, evaluation plan, and security (`docs/technical/Tahseel_AI_Technical_Strength.md`)
 - Business case with evidence labels, verified sources, competitors, stakeholder analysis, ROI model, and validation plan (`docs/business/Tahseel_AI_Business_Strength.md`)
 - Multi-sector design (`docs/architecture/Tahseel_AI_Adaptability_Strategy.md`)
@@ -41,14 +42,14 @@
 ## Next
 
 1. Close the remaining P1 dependencies, including the T-021 seed task and any integration gaps, before treating P1 as fully complete
-2. Continue P2 in dependency order: T-014 risk, T-017 forecast, T-030 import, T-042 policy retrieval, T-043 agent orchestration, T-044 agent tools, and the dashboard tasks; T-062's authenticated dashboard integration is implemented, with Expected Cash and high-risk exposure still blocked by those dependencies
+2. Continue P2 in dependency order: T-014 risk, T-030 import, T-042 policy retrieval, T-043 agent orchestration, T-044 agent tools, and the remaining dashboard tasks; T-017 forecast and dashboard integration are implemented, while high-risk exposure remains blocked by T-014/T-015
 3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
 4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
 5. Add slides, demo video, and evaluation results from actual demo runs (updating the live Canva presentation link submitted on the LMS)
 
 ## 30 November 2026 current-state sync
 
-- PR #102 merged the authenticated executive dashboard integration. Risk scoring and cash forecast remain unavailable in the dashboard until their services are delivered.
+- PR #102 merged the authenticated executive dashboard integration. Risk scoring remains unavailable until T-014/T-015 are delivered; T-017 forecast and its tenant-scoped API are implemented.
 - D47 and the T-099/T-100 backlog changes merged in PR #104. The issues remain open as #105 (T-099, unassigned) and #106 (T-100, assigned to Ali); the shell and wireframe-aligned dashboard work is not yet implemented.
 - PR #103 (BFF origin validation) merged. PR #107 (small cleanup) is open with CI checks passing and review required.
 - The team dashboard reads live issue state from GitHub and the task/assignment catalog from `main`; it now includes T-099 and T-100.
@@ -108,17 +109,18 @@
 - Frontend API/auth wiring and wireframe changes are not part of this backend phase. Expected Cash remains dependent on T-017; high-risk exposure remains dependent on T-014/T-015.
 - Changed files: `backend/api/v1/dashboard.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/tests/test_auth_and_roles.py`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 
-## T-017 forecast clarification (30 November 2026)
+## T-017 forecast implementation (30 November 2026)
 
-- Added the approved D46 rules for historical payment probability, insufficient-history behavior, inclusive windows, disputed invoices, promise allocation, Low/Expected/High, confidence, chronological backtesting, and the forecast API response.
-- Synchronized PRD section 18 with the approved method.
-- Forecast remains unimplemented. Implement T-017 against D46 and add focused tests; do not claim synthetic backtest results as real-world accuracy.
+- Implemented the approved D46 pure forecast engine and chronological synthetic backtest.
+- Added the tenant-scoped `GET /api/v1/forecast` API and integrated forecast values into the executive dashboard.
+- Added the offline synthetic backtest runner using `metadata.reference_date` as the explicit availability cutoff.
+- Added focused engine, backtest, authentication, authorization, tenant-isolation, and validation tests. Synthetic backtest results remain pipeline evidence only.
 - Files changed: `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 
 ## User guide (30 November 2026)
 
 - Added an end-user guide explaining the current executive dashboard, receivables formulas, report-date behavior, unavailable metrics, role access, and prototype limitations.
-- Kept risk and forecast behavior clearly marked as planned; D46 is approved, but the forecast service is not implemented and forecast amounts are not available.
+- Kept risk behavior clearly marked as planned; D46 is approved and the forecast service is implemented, while synthetic backtest results remain pipeline evidence.
 - Files changed: `docs/USER_GUIDE.md`, `README.md`, `PROJECT_STATUS.md`.
 
 ## T-062 frontend authentication UI (30 November 2026)
@@ -181,7 +183,7 @@
 
 | Item | Detail |
 |---|---|
-| T-062 dependent dashboard metrics | Expected Cash remains unavailable pending T-017 (#34); high-risk exposure remains unavailable pending T-014 (#33) and T-015 (#44) |
+| T-062 dependent dashboard metrics | High-risk exposure remains unavailable pending T-014 (#33) and T-015 (#44); T-017 forecast integration is implemented |
 | T-080 public deployment | Compose/Caddy HTTPS routing and backup/restore documentation are prepared; public certificate and URL verification still require a configured domain, DNS, and VPS |
 | Project Documentation Guidelines | We do not have a copy. We work from an assumed structure (`LMS_Requirements.md`, section 3). Ask the instructor for it if possible |
 | OpenRouter models | Choose after testing tool calling, structured output, and Arabic quality (D12) |

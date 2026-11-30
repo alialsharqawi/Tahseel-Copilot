@@ -1,5 +1,6 @@
 from __future__ import annotations
-
+from bisect import bisect_right
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
@@ -66,7 +67,26 @@ class ForecastResult:
     high: Decimal | None
     confidence: Literal["high", "medium", "low"] | None
     excluded_disputed_amount: Decimal
+    unforecasted_amount: Decimal
     unavailable_reason: Literal["insufficient_history"] | None
+    forecasted_invoice_keys: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class BacktestHorizonResult:
+    horizon_days: int
+    mae: Decimal | None
+    wape: Decimal | None
+    interval_coverage: Decimal | None
+    forecast_origins: tuple[date, ...]
+
+
+@dataclass(frozen=True)
+class BacktestResult:
+    invoice_span_start: date | None
+    invoice_span_end: date | None
+    evaluation_boundary: date | None
+    horizons: tuple[BacktestHorizonResult, ...]
 
 
 def wilson_interval(successes: int, outcomes: int) -> ProbabilityEstimate:
@@ -180,6 +200,69 @@ def _receivables_at(
         period_end=report_date,
         opening_ar=ZERO,
     )
+@dataclass(frozen=True)
+class _PaymentBalanceSeries:
+    payment_dates: tuple[date, ...]
+    cumulative_amounts: tuple[Decimal, ...]
+
+
+@dataclass(frozen=True)
+class _PaymentBalanceIndex:
+    series_by_invoice: dict[tuple[str, str], _PaymentBalanceSeries]
+
+    def balance_at(
+        self,
+        invoice: InvoiceInput,
+        report_date: date,
+    ) -> Decimal | None:
+        if invoice.invoice_date > report_date:
+            return None
+
+        series = self.series_by_invoice.get(
+            (invoice.customer_id, invoice.invoice_number)
+        )
+
+        if series is None:
+            paid = ZERO
+        else:
+            index = bisect_right(series.payment_dates, report_date)
+            paid = (
+                series.cumulative_amounts[index - 1]
+                if index > 0
+                else ZERO
+            )
+
+        return max(invoice.amount - paid, ZERO)
+
+
+def _build_payment_balance_index(
+    payments: list[PaymentInput],
+) -> _PaymentBalanceIndex:
+    grouped: dict[tuple[str, str], list[PaymentInput]] = defaultdict(list)
+
+    for payment in payments:
+        grouped[(payment.customer_id, payment.invoice_number)].append(payment)
+
+    series_by_invoice = {}
+
+    for key, records in grouped.items():
+        records.sort(key=lambda item: item.payment_date)
+
+        dates = []
+        cumulative = []
+        total = ZERO
+
+        for payment in records:
+            total += payment.amount
+            dates.append(payment.payment_date)
+            cumulative.append(total)
+
+        series_by_invoice[key] = _PaymentBalanceSeries(
+            payment_dates=tuple(dates),
+            cumulative_amounts=tuple(cumulative),
+        )
+
+    return _PaymentBalanceIndex(series_by_invoice=series_by_invoice)
 
 
 def _find_invoice_result(
@@ -205,6 +288,7 @@ def _payment_probability(
     as_of: date,
     window_days: int,
     customer_id: str | None,
+    payment_balance_index: _PaymentBalanceIndex | None = None,
 ) -> ProbabilityEstimate | None:
     elapsed = as_of - target_invoice.due_date
     historical_lower_bound = as_of - timedelta(days=HISTORY_DAYS)
@@ -227,36 +311,54 @@ def _payment_probability(
         if historic_invoice.invoice_date > aligned_date:
             continue
 
-        at_aligned = _receivables_at(
-            invoices=invoices,
-            payments=payments,
-            report_date=aligned_date,
-        )
-        aligned_result = _find_invoice_result(
-            at_aligned,
-            customer_id=historic_invoice.customer_id,
-            invoice_number=historic_invoice.invoice_number,
-        )
-        if aligned_result is None or aligned_result.balance <= ZERO:
-            continue
-
         aligned_end = aligned_date + timedelta(days=window_days)
-        at_end = _receivables_at(
-            invoices=invoices,
-            payments=payments,
-            report_date=aligned_end,
-        )
-        end_result = _find_invoice_result(
-            at_end,
-            customer_id=historic_invoice.customer_id,
-            invoice_number=historic_invoice.invoice_number,
-        )
-        if end_result is None:
-            continue
 
-        eligible_outcomes += 1
-        if end_result.balance == ZERO:
-            successes += 1
+        if payment_balance_index is not None:
+            aligned_balance = payment_balance_index.balance_at(
+                historic_invoice, aligned_date
+            )
+            end_balance = payment_balance_index.balance_at(
+                historic_invoice, aligned_end
+            )
+
+            if aligned_balance is None or aligned_balance <= ZERO:
+                continue
+            if end_balance is None:
+                continue
+
+            eligible_outcomes += 1
+            if end_balance == ZERO:
+                successes += 1
+        else:
+            at_aligned = _receivables_at(
+                invoices=invoices,
+                payments=payments,
+                report_date=aligned_date,
+            )
+            aligned_result = _find_invoice_result(
+                at_aligned,
+                customer_id=historic_invoice.customer_id,
+                invoice_number=historic_invoice.invoice_number,
+            )
+            if aligned_result is None or aligned_result.balance <= ZERO:
+                continue
+
+            at_end = _receivables_at(
+                invoices=invoices,
+                payments=payments,
+                report_date=aligned_end,
+            )
+            end_result = _find_invoice_result(
+                at_end,
+                customer_id=historic_invoice.customer_id,
+                invoice_number=historic_invoice.invoice_number,
+            )
+            if end_result is None:
+                continue
+
+            eligible_outcomes += 1
+            if end_result.balance == ZERO:
+                successes += 1
 
     minimum = (
         CUSTOMER_PAYMENT_HISTORY_MINIMUM
@@ -352,6 +454,7 @@ def calculate_forecast(
         payments=payment_list,
         report_date=as_of,
     )
+    payment_balance_index = _build_payment_balance_index(payment_list)
     non_disputed_open_balance = ZERO
     excluded_disputed_amount = ZERO
     target_invoices: list[tuple[InvoiceInput, Decimal]] = []
@@ -392,12 +495,17 @@ def calculate_forecast(
             high=ZERO,
             confidence=None,
             excluded_disputed_amount=excluded_disputed_amount,
+            unforecasted_amount=ZERO,
             unavailable_reason=None,
+            forecasted_invoice_keys=(),
         )
 
     low_total = ZERO
     expected_total = ZERO
     high_total = ZERO
+    unforecasted_amount = ZERO
+    forecasted_invoice_keys: list[tuple[str, str]] = []
+    forecasted_balance = ZERO
     smallest_evidence_count: int | None = None
 
     with localcontext() as context:
@@ -411,6 +519,7 @@ def calculate_forecast(
                 as_of=as_of,
                 window_days=window_days,
                 customer_id=target_invoice.customer_id,
+                payment_balance_index=payment_balance_index,
             )
             if invoice_probability is None:
                 invoice_probability = _payment_probability(
@@ -420,21 +529,16 @@ def calculate_forecast(
                     as_of=as_of,
                     window_days=window_days,
                     customer_id=None,
+                    payment_balance_index=payment_balance_index,
                 )
             if invoice_probability is None:
-                return ForecastResult(
-                    as_of=as_of,
-                    window_days=window_days,
-                    window_start=window_start,
-                    window_end=window_end,
-                    availability="unavailable",
-                    low=None,
-                    expected=None,
-                    high=None,
-                    confidence=None,
-                    excluded_disputed_amount=excluded_disputed_amount,
-                    unavailable_reason="insufficient_history",
-                )
+                unforecasted_amount += balance
+                continue
+
+            forecasted_invoice_keys.append(
+                (target_invoice.customer_id, target_invoice.invoice_number)
+            )
+            forecasted_balance += balance
 
             customer_promise_probability = _promise_keep_probability(
                 promises=promise_list,
@@ -515,16 +619,212 @@ def calculate_forecast(
         high=high_total,
         non_disputed_open_balance=non_disputed_open_balance,
     )
+
+    if unforecasted_amount > ZERO:
+        availability = "unavailable"
+        low_value = expected_value = high_value = None
+        confidence = None
+    else:
+        availability = "available"
+        low_value = low_total
+        expected_value = expected_total
+        high_value = high_total
+
     return ForecastResult(
         as_of=as_of,
         window_days=window_days,
         window_start=window_start,
         window_end=window_end,
-        availability="available",
-        low=low_total,
-        expected=expected_total,
-        high=high_total,
+        availability=availability,
+        low=low_value,
+        expected=expected_value,
+        high=high_value,
         confidence=confidence,
         excluded_disputed_amount=excluded_disputed_amount,
-        unavailable_reason=None,
+        unforecasted_amount=unforecasted_amount,
+        unavailable_reason=(
+            "insufficient_history" if unforecasted_amount > ZERO else None
+        ),
+        forecasted_invoice_keys=tuple(forecasted_invoice_keys),
+    )
+
+
+def _backtest_split_boundary(invoices: Iterable[InvoiceInput]) -> tuple[date, date, date] | None:
+    eligible_dates = [
+        invoice.invoice_date
+        for invoice in invoices
+        if isinstance(invoice.invoice_date, date)
+    ]
+    if not eligible_dates:
+        return None
+    span_start = min(eligible_dates)
+    span_end = max(eligible_dates)
+    span_days = (span_end - span_start).days
+    boundary = span_start + timedelta(days=(span_days * 70) // 100)
+    return span_start, span_end, boundary
+
+
+def _backtest_actual_cash_capped(
+    *,
+    invoices: list[InvoiceInput],
+    payments: list[PaymentInput],
+    origin: date,
+    horizon_end: date,
+    eligible_invoice_keys: set[tuple[str, str]] | None = None,
+) -> Decimal:
+    origin_receivables = _receivables_at(
+        invoices=invoices,
+        payments=payments,
+        report_date=origin,
+    )
+    origin_by_number = {
+        (item.customer_id, item.invoice_number): item
+        for item in origin_receivables.invoice_results
+        if not item.disputed and item.balance > ZERO
+    }
+    actual_by_invoice: dict[tuple[str, str], Decimal] = {}
+    for payment in payments:
+        if payment.payment_date <= origin or payment.payment_date > horizon_end:
+            continue
+        key = (payment.customer_id, payment.invoice_number)
+        if key not in origin_by_number:
+            continue
+        if eligible_invoice_keys is not None and key not in eligible_invoice_keys:
+            continue
+        actual_by_invoice[key] = (
+            actual_by_invoice.get(key, ZERO) + payment.amount
+        )
+
+    actual = ZERO
+    for key, invoice_actual in actual_by_invoice.items():
+        actual += min(invoice_actual, origin_by_number[key].balance)
+    return actual
+
+
+def _backtest_metrics(
+    *,
+    absolute_errors: list[Decimal],
+    actuals: list[Decimal],
+    interval_hits: list[bool],
+) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    with localcontext() as context:
+        context.prec = WILSON_PRECISION
+        if absolute_errors:
+            mae = sum(absolute_errors, ZERO) / Decimal(len(absolute_errors))
+        else:
+            mae = None
+
+        actual_total = sum(actuals, ZERO)
+        if actual_total == ZERO:
+            wape = None
+        else:
+            wape = (
+                sum(
+                    (error for error in absolute_errors),
+                    ZERO,
+                )
+                / actual_total
+            )
+
+        if interval_hits:
+            coverage = Decimal(sum(interval_hits)) / Decimal(len(interval_hits))
+        else:
+            coverage = None
+    return mae, wape, coverage
+
+
+def calculate_backtest(
+    *,
+    invoices: Iterable[InvoiceInput],
+    payments: Iterable[PaymentInput],
+    promises: Iterable[PromiseInput],
+    available_through: date,
+) -> BacktestResult:
+    """Run a pure chronological synthetic-data backtest without database access."""
+    if not isinstance(available_through, date) or isinstance(
+        available_through,
+        datetime,
+    ):
+        raise ForecastValidationError("available_through must be a date")
+
+    invoice_list = list(invoices)
+    payment_list = list(payments)
+    # Promise recording timestamps are unavailable; exclude promises
+    # to prevent future-information leakage in historical backtests.
+
+    split = _backtest_split_boundary(invoice_list)
+    if split is None:
+        return BacktestResult(
+            invoice_span_start=None,
+            invoice_span_end=None,
+            evaluation_boundary=None,
+            horizons=(
+                BacktestHorizonResult(7, None, None, None, ()),
+                BacktestHorizonResult(30, None, None, None, ()),
+            ),
+        )
+    span_start, span_end, evaluation_boundary = split
+
+    horizon_results: list[BacktestHorizonResult] = []
+    for horizon_days in (7, 30):
+        absolute_errors: list[Decimal] = []
+        actuals: list[Decimal] = []
+        interval_hits: list[bool] = []
+        forecast_origins: list[date] = []
+
+        origin = evaluation_boundary
+        while origin <= span_end:
+            horizon_end = origin + timedelta(days=horizon_days)
+            if horizon_end > available_through:
+                break
+
+            forecast = calculate_forecast(
+                invoices=invoice_list,
+                payments=payment_list,
+                promises=(),
+                as_of=origin,
+                window_days=horizon_days,
+            )
+            if (
+                forecast.availability == "available"
+                and forecast.expected is not None
+            ):
+                actual = _backtest_actual_cash_capped(
+                    invoices=invoice_list,
+                    payments=payment_list,
+                    origin=origin,
+                    horizon_end=horizon_end,
+                    eligible_invoice_keys=set(forecast.forecasted_invoice_keys),
+                )
+                if forecast.expected is not None:
+                    absolute_errors.append(abs(forecast.expected - actual))
+                    actuals.append(actual)
+                    if forecast.low is not None and forecast.high is not None:
+                        interval_hits.append(
+                            forecast.low <= actual <= forecast.high
+                        )
+                    forecast_origins.append(origin)
+
+            origin += timedelta(days=30)
+
+        mae, wape, coverage = _backtest_metrics(
+            absolute_errors=absolute_errors,
+            actuals=actuals,
+            interval_hits=interval_hits,
+        )
+        horizon_results.append(
+            BacktestHorizonResult(
+                horizon_days=horizon_days,
+                mae=mae,
+                wape=wape,
+                interval_coverage=coverage,
+                forecast_origins=tuple(forecast_origins),
+            )
+        )
+
+    return BacktestResult(
+        invoice_span_start=span_start,
+        invoice_span_end=span_end,
+        evaluation_boundary=evaluation_boundary,
+        horizons=tuple(horizon_results),
     )
