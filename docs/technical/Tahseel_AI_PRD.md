@@ -776,22 +776,7 @@ Days beyond terms is the primary metric. DSO is the secondary KPI and the unit t
 
 ### Cash Forecast
 
-Inputs:
-
-- outstanding invoices
-- due dates
-- historical payment behavior
-- promises to pay
-
-Outputs:
-
-```text
-Expected Cash — 7 Days
-Expected Cash — 30 Days
-Confidence
-```
-
-The collection probability (the chance a payment arrives in the window, from the customer's history) is used here and only here (D34).
+The forecast uses the deterministic, history-based MVP heuristic specified in section 18 and proposed by D46. Collection probability is used here and only here (D34).
 
 ### Customer History
 
@@ -952,30 +937,37 @@ Note by Ahmed, 12 Oct
 
 ## 18. Cash Forecast
 
-### 7-Day
+T-017 uses the deterministic, history-based method proposed by D46. This is an MVP heuristic, not a trained or calibrated model. Use an explicit `as_of` date and D45 balance/cutoff semantics.
 
-Estimate expected incoming cash from:
+### Payment probability and window
 
-- invoices due soon
-- overdue invoices likely to be collected
-- promises to pay
+For each positive-balance, non-disputed invoice, estimate the probability of full settlement in the window from mature historical invoice outcomes. Use the same customer's invoices with `as_of - 365 days <= due_date < as_of`. Let `elapsed = as_of - target_due_date`; align each historic invoice at `historic_due_date + elapsed`. It is eligible only if it had been issued and still had a positive balance at that aligned date, and the full forecast window had elapsed by `as_of`. The outcome is 1 if it fully settled after that aligned date and on or before `aligned_date + window_days`, otherwise 0. Probability is successes / eligible outcomes.
 
-### 30-Day
+Use the customer estimate with at least 5 outcomes, else the tenant estimate with at least 20. If neither is supported, the forecast is unavailable; there is no invented default probability. Tenant history is always tenant-scoped. The 7- and 30-day windows use calendar days, start the day after `as_of`, and include `as_of + window_days`. Disputed balances are excluded from forecast amounts and returned separately as `excluded_disputed_amount`. Balances are derived from payments on or before `as_of`, not cached `paid_amount`.
 
-Expand across the next 30 days.
+### Promises and no double counting
 
-Always expose uncertainty:
+Promises are allocated to their linked invoice's outstanding balance in promise-date order, capped in total at that balance; they never add cash on top of the invoice. For promises whose `resolved_at` is in the prior 365 days and on or before `as_of`, promise-keeping rate is kept / (kept + broken). Use the customer's rate with at least 5 resolved promises, otherwise the tenant rate with at least 20. If neither is supported, use the invoice payment probability for the promised tranche (no promise uplift). A pending tranche contributes only when its date is after `as_of` and within the window, multiplied by the selected promise-keeping rate. A promise after the window contributes zero in that window; a stale pending promise dated on or before `as_of` is ignored. The unpromised balance contributes balance x invoice payment probability. Per-invoice Expected is the sum of those contributions; portfolio Expected is their sum across invoices.
+
+### Low, Expected, High, and confidence
+
+For each probability `p = successes / n`, calculate a two-sided 90% Wilson interval with `z = 1.645`:
 
 ```text
-Expected: EGP 1.8M
-Confidence: Medium
+denominator = 1 + z^2/n
+center      = (p + z^2/(2n)) / denominator
+half_width  = z * sqrt(p(1-p)/n + z^2/(4n^2)) / denominator
+lower       = max(0, center - half_width)
+upper       = min(1, center + half_width)
 ```
 
-Forecast must never be presented as guaranteed cash.
+Low is the sum of amount-weighted lower bounds, Expected the sum of amount-weighted point estimates, and High the sum of amount-weighted upper bounds. Amounts use `Decimal` and are serialized as strings. The range is indicative, not guaranteed cash or a portfolio-calibrated prediction interval.
 
-Method (Should tier): each open invoice contributes `outstanding x probability of payment in the window`. The probability comes from that customer's history (for example, the share of the customer's past invoices paid within a number of days after the due date). Promises to pay are weighted by the customer's promise-keep rate. The output is a low, expected, and high range plus a confidence label. The label depends on how much history supports the estimate and how wide the range is; the rule is in code and tested.
+Confidence uses the smallest evidence count `n` used by any positive-balance component and `(High - Low) / non_disputed_open_balance`: High requires `n >= 30` and width `<= 0.25`; Medium requires `n >= 10` and width `<= 0.50`; otherwise Low. If positive balance exists but no statistical probability component contributes (for example, all promised amounts fall after the window), use `n = 0` and Low confidence. With no non-disputed open balances, availability is `"available"`, all three amounts are zero, and confidence is null.
 
-A time-split backtest harness reruns the forecast as of past dates on the synthetic data and compares expected with actual cash. It is cut together with forecast sophistication (Decision Log, section E).
+### Backtesting
+
+Use a chronological split on the invoice-date span: the earliest 70% is the initial training period; evaluate on the final 30% using expanding-window forecast origins every 30 days. At each origin, use only data available on or before that date and evaluate 7- and 30-day windows only when their full outcome period is present. Actual cash is the sum of payment records dated after the origin and through the inclusive window end, linked to non-disputed invoices that had a positive balance at the origin, capped at each invoice's origin balance. Per horizon, report MAE (mean absolute error per forecast origin), WAPE (`sum(abs(expected-actual)) / sum(actual)`; null when actual total is zero), and low-to-high interval coverage (fraction of actuals within the returned range). Synthetic results test the pipeline only; they do not prove real-world predictive accuracy.
 
 ---
 
@@ -1497,8 +1489,30 @@ POST /collection/recommendations/{id}/reject    reason
 ### Forecast
 
 ```http
-GET /forecast?window=7|30
+GET /forecast?window=7|30&as_of=YYYY-MM-DD
 ```
+
+`as_of` is optional and defaults to the current date. The endpoint is tenant-scoped and lives under the versioned API router. Response:
+
+```json
+{
+  "as_of": "2026-11-30",
+  "window_days": 7,
+  "window_start": "2026-12-01",
+  "window_end": "2026-12-07",
+  "availability": "available",
+  "low": "1250.00",
+  "expected": "1800.00",
+  "high": "2450.00",
+  "confidence": "medium",
+  "excluded_disputed_amount": "300.00",
+  "unavailable_reason": null
+}
+```
+
+Amounts are decimal strings. If tenant history is insufficient, `availability` is `"unavailable"`, the three forecast amount and confidence fields are null, and `unavailable_reason` is `"insufficient_history"`. If there are no non-disputed open balances, `availability` is `"available"`, the amounts are zero, and confidence is null.
+
+Backtesting uses the earliest 70% of the dataset's invoice-date span as initial training data, then expanding-window origins every 30 days in the final 30%. At each origin the forecast may use only data available on or before that date. Evaluate 7- and 30-day windows only when the full outcome window is present. Actual cash is payment records dated after the origin and through the inclusive window end, linked to non-disputed invoices with a positive balance at the origin and capped at each invoice's origin balance. Report MAE, WAPE (null if actual total is zero), and low-to-high interval coverage separately for each horizon. Synthetic results test the pipeline only; they do not prove real-world predictive accuracy.
 
 ### Tasks
 

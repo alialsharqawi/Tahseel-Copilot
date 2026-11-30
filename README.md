@@ -27,6 +27,7 @@ Tahseel-Copilot/
 ├── README.md, LICENSE, CONTRIBUTING.md, CLAUDE.md, LMS_Requirements.md, TEAM.md, PROJECT_STATUS.md, GLOSSARY.md
 ├── Tahseel_Project_Documentation_v1.pdf       LMS documentation PDF
 ├── docs/
+│   ├── USER_GUIDE.md                            user-facing guide to dashboard figures and prototype limits
 │   ├── foundation/
 │   │   └── Tahseel_AI_Final_Concept.md          scope, tiers, demo flow, architecture, roadmap
 │   ├── governance/
@@ -75,6 +76,7 @@ Tahseel-Copilot/
 | 8 | `docs/technical/Tahseel_AI_PRD.md` | Detailed formulas, data model, API, acceptance criteria, and implementation requirements |
 | 9 | `docs/architecture/Tahseel_AI_Adaptability_Strategy.md` | How one platform serves sectors through configuration and adapters |
 | 10 | `docs/presentation/Tahseel_AI_Final_Pitch.md` | Pitch, slide skeleton, demo script, measured-result placeholders, and likely questions |
+| Anytime | `docs/USER_GUIDE.md` | Understand dashboard figures, unavailable metrics, and prototype limits |
 | Anytime | `GLOSSARY.md`, `TEAM.md` | Shared terms and team roles |
 | New to the team | `docs/team/ONBOARDING.md`, then `CONTRIBUTING.md` | How to get started and how we work |
 
