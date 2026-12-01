@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 import json
+import logging
 import os
 from pathlib import Path
 import re
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5, NAMESPACE_URL
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,15 +22,30 @@ from configuration.service import TenantConfigurationService
 from db.models import (
     AuditLog,
     Customer,
+    Document,
+    DocumentChunk,
     Invoice,
     Payment,
+    PolicyRule,
     PromiseToPay,
     Tenant,
     TenantSettings,
     User,
 )
+from core.config import get_document_storage_dir
 from db.session import get_session_factory
 from db.tenant_access import TenantContext, TenantScopedDataAccess
+from configuration.schemas import PolicyRuleCreate
+from services.document_storage import DocumentStorage
+from services.policy_documents import (
+    chunk_policy_passages,
+    parse_policy_document,
+)
+from services.embeddings import (
+    EMBEDDING_MAX_TOKENS,
+    MultilingualEmbeddingService,
+    get_embedding_service,
+)
 from scripts.generate_synthetic_data import (
     DEFAULT_OUTPUT_PATH,
     DEFAULT_REFERENCE_DATE,
@@ -39,6 +55,8 @@ from scripts.generate_synthetic_data import (
     generate_synthetic_data,
     validate_synthetic_data,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DEMO_TENANT_NAME = "Synthetic Demo Distributor"
 DEFAULT_DEMO_TENANT_INDUSTRY = "B2B Distribution"
@@ -92,6 +110,10 @@ class DemoSeedResult:
     payments_existing: int
     promises_created: int
     promises_existing: int
+    policy_documents_created: int
+    policy_documents_existing: int
+    policy_rules_created: int
+    policy_rules_existing: int
 
 
 def _normalize_email(value: str, env_name: str) -> str:
@@ -255,11 +277,12 @@ def load_or_generate_fixture(
 def _upsert_demo_users(
     session: Session,
     config: DemoConfig,
-) -> tuple[User, int, int]:
+) -> tuple[User, User, int, int]:
     """Insert missing demo users without overwriting existing user records."""
     created = 0
     existing = 0
     owner_user: User | None = None
+    finance_manager_user: User | None = None
 
     for spec in config.users:
         by_id = session.scalar(select(User).where(User.id == spec.user_id))
@@ -276,6 +299,8 @@ def _upsert_demo_users(
             existing += 1
             if spec.role is Role.OWNER:
                 owner_user = by_id
+            elif spec.role is Role.FINANCE_MANAGER:
+                finance_manager_user = by_id
             continue
 
         by_email = session.scalar(
@@ -298,6 +323,8 @@ def _upsert_demo_users(
             existing += 1
             if spec.role is Role.OWNER:
                 owner_user = by_email
+            elif spec.role is Role.FINANCE_MANAGER:
+                finance_manager_user = by_email
             continue
 
         user = User(
@@ -312,12 +339,216 @@ def _upsert_demo_users(
         created += 1
         if spec.role is Role.OWNER:
             owner_user = user
+        elif spec.role is Role.FINANCE_MANAGER:
+            finance_manager_user = user
 
     if owner_user is None:
         raise RuntimeError("Owner user could not be resolved during demo seeding.")
+    if finance_manager_user is None:
+        raise RuntimeError(
+            "Finance Manager user could not be resolved during demo seeding."
+        )
 
     session.flush()
-    return owner_user, created, existing
+    return owner_user, finance_manager_user, created, existing
+
+
+_POLICY_TYPE_MAP = {
+    "credit_policy": "credit_policy",
+    "collection_policy": "collection_policy",
+    "payment_terms": "payment_terms",
+    "payment_procedure": "payment_terms",
+    "account_procedure": "other",
+    "communication_policy": "other",
+    "collection_procedure": "collection_policy",
+    "internal_procedure": "other",
+    "template": "template",
+    "contract": "contract",
+}
+_POLICY_EFFECTIVE_DATE = date(2026, 1, 1)
+
+
+def _policy_document_id(tenant_id: UUID, filename: str) -> UUID:
+    return uuid5(NAMESPACE_URL, f"tahseel-demo:{tenant_id}:{filename}")
+
+
+def _seed_policy_documents(
+    session: Session,
+    *,
+    access: TenantScopedDataAccess,
+    owner_user: User,
+    embeddings: MultilingualEmbeddingService,
+    created_storage_paths: list[str],
+) -> tuple[dict[str, Document], int, int]:
+    """Load the approved synthetic corpus once and return it for rule seeding."""
+    corpus_dir = Path(__file__).resolve().parents[2] / "data" / "policies"
+    created = 0
+    existing = 0
+    by_filename: dict[str, Document] = {}
+    storage = DocumentStorage(get_document_storage_dir())
+
+    for path in sorted(corpus_dir.glob("*.md")):
+        if path.name == "README.md":
+            continue
+        content = path.read_bytes()
+        document_type = "collection_policy"
+        first_line = content.decode("utf-8-sig").splitlines()
+        for line in first_line:
+            if line.startswith("**Type:**"):
+                raw_type = line.split("|", 1)[0].replace("**Type:**", "").strip()
+                document_type = _POLICY_TYPE_MAP.get(raw_type, "other")
+                break
+
+        found = access.list(
+            Document,
+            Document.name == path.name,
+            Document.type == document_type,
+            Document.effective_date == _POLICY_EFFECTIVE_DATE,
+        )
+        if found:
+            by_filename[path.name] = found[0]
+            existing_chunks = access.list(
+                DocumentChunk,
+                DocumentChunk.document_id == found[0].id,
+            )
+            if not existing_chunks:
+                passages = parse_policy_document(path.name, content)
+                chunks = chunk_policy_passages(
+                    passages,
+                    embeddings.passage_token_count,
+                    max_tokens=EMBEDDING_MAX_TOKENS,
+                    overlap_tokens=48,
+                )
+                vectors = embeddings.embed_passages([chunk.text for chunk in chunks])
+                for chunk, embedding in zip(chunks, vectors, strict=True):
+                    access.insert(
+                        DocumentChunk,
+                        {
+                            "document_id": found[0].id,
+                            "policy_type": document_type,
+                            "section": chunk.section,
+                            "page": chunk.page,
+                            "effective_date": _POLICY_EFFECTIVE_DATE,
+                            "text": chunk.text,
+                            "embedding": embedding,
+                        },
+                    )
+            existing += 1
+            continue
+
+        passages = parse_policy_document(path.name, content)
+        chunks = chunk_policy_passages(
+            passages,
+            embeddings.passage_token_count,
+            max_tokens=EMBEDDING_MAX_TOKENS,
+            overlap_tokens=48,
+        )
+        vectors = embeddings.embed_passages([chunk.text for chunk in chunks])
+
+        document_id = _policy_document_id(access.tenant_id, path.name)
+        storage_path = storage.save(
+            access.tenant_id,
+            document_id,
+            path.name,
+            content,
+        )
+        created_storage_paths.append(storage_path)
+        try:
+            document = access.insert(
+                Document,
+                {
+                    "id": document_id,
+                    "name": path.name,
+                    "type": document_type,
+                    "storage_path": storage_path,
+                    "uploaded_by": owner_user.id,
+                    "effective_date": _POLICY_EFFECTIVE_DATE,
+                },
+            )
+            for chunk, embedding in zip(chunks, vectors, strict=True):
+                access.insert(
+                    DocumentChunk,
+                    {
+                        "document_id": document.id,
+                        "policy_type": document_type,
+                        "section": chunk.section,
+                        "page": chunk.page,
+                        "effective_date": _POLICY_EFFECTIVE_DATE,
+                        "text": chunk.text,
+                        "embedding": embedding,
+                    },
+                )
+        except Exception:
+            try:
+                storage.delete(storage_path)
+            except Exception:
+                logger.exception(
+                    "Unable to remove a policy source file after document seeding failed",
+                    extra={"storage_path": storage_path},
+                )
+            raise
+        by_filename[path.name] = document
+        created += 1
+
+    session.flush()
+    return by_filename, created, existing
+
+
+def _seed_policy_rules(
+    *,
+    access: TenantScopedDataAccess,
+    owner_user: User,
+    finance_manager_user: User,
+    documents: Mapping[str, Document],
+) -> tuple[int, int]:
+    """Seed demo-only confirmed rules that reference existing tenant documents."""
+    specs = (
+        (
+            "Demo escalation review at 30 overdue days",
+            "escalation",
+            {"days_overdue": {"gte": 30}},
+            {"requires_manager_review": True},
+            "SD-003-escalation-30-days-ar.md",
+            "§3.1",
+        ),
+        (
+            "Demo strategic account sales coordination",
+            "review_required",
+            {"customer_tier": {"eq": "strategic"}},
+            {"contact_assigned_sales_rep_first": True},
+            "SD-009-strategic-accounts-en.md",
+            "§9.1",
+        ),
+    )
+    created = 0
+    existing = 0
+    for name, rule_type, condition, outcome, filename, section in specs:
+        document = documents.get(filename)
+        if document is None:
+            raise ValueError(f"Required demo policy document missing: {filename}")
+        found = access.list(
+            PolicyRule,
+            PolicyRule.name == name,
+            PolicyRule.source_document_id == document.id,
+        )
+        if found:
+            existing += 1
+            continue
+        service = TenantConfigurationService(access)
+        rule = service.create_policy_rule(
+            owner_user.id,
+            PolicyRuleCreate(
+                name=name,
+                rule_type=rule_type,
+                condition=condition,
+                outcome=outcome,
+                source_document_id=document.id,
+                source_section=section,
+            ),
+        )
+        service.confirm_policy_rule(finance_manager_user.id, rule.id)
+        created += 1
+    return created, existing
 
 
 def seed_demo_data(
@@ -325,6 +556,8 @@ def seed_demo_data(
     *,
     config: DemoConfig,
     fixture: dict[str, Any],
+    embeddings: MultilingualEmbeddingService | None = None,
+    created_policy_storage_paths: list[str] | None = None,
 ) -> DemoSeedResult:
     """Seed one demo tenant, role accounts, default settings, and receivables data."""
     validate_synthetic_data(fixture)
@@ -355,7 +588,12 @@ def seed_demo_data(
         session.flush()
         tenant_created = True
 
-    owner_user, users_created, users_existing = _upsert_demo_users(session, config)
+    (
+        owner_user,
+        finance_manager_user,
+        users_created,
+        users_existing,
+    ) = _upsert_demo_users(session, config)
 
     access = TenantScopedDataAccess(session, TenantContext(config.tenant_id))
     settings_existed = access.get(TenantSettings, config.tenant_id) is not None
@@ -364,6 +602,26 @@ def seed_demo_data(
         owner_user.id,
     )
     settings_seeded = not settings_existed
+
+    policy_embeddings = embeddings or get_embedding_service()
+    storage_paths = (
+        created_policy_storage_paths if created_policy_storage_paths is not None else []
+    )
+    policy_documents, policy_documents_created, policy_documents_existing = (
+        _seed_policy_documents(
+            session,
+            access=access,
+            owner_user=owner_user,
+            embeddings=policy_embeddings,
+            created_storage_paths=storage_paths,
+        )
+    )
+    policy_rules_created, policy_rules_existing = _seed_policy_rules(
+        access=access,
+        owner_user=owner_user,
+        finance_manager_user=finance_manager_user,
+        documents=policy_documents,
+    )
 
     existing_customer_ids = set(
         session.scalars(
@@ -555,7 +813,45 @@ def seed_demo_data(
         payments_existing=payments_existing,
         promises_created=len(new_promises),
         promises_existing=promises_existing,
+        policy_documents_created=policy_documents_created,
+        policy_documents_existing=policy_documents_existing,
+        policy_rules_created=policy_rules_created,
+        policy_rules_existing=policy_rules_existing,
     )
+
+
+def _seed_demo_and_commit(
+    session: Session,
+    *,
+    config: DemoConfig,
+    fixture: dict[str, Any],
+) -> DemoSeedResult:
+    """Commit a complete demo seed and compensate for failed file writes."""
+    created_storage_paths: list[str] = []
+    storage = DocumentStorage(get_document_storage_dir())
+    try:
+        result = seed_demo_data(
+            session,
+            config=config,
+            fixture=fixture,
+            created_policy_storage_paths=created_storage_paths,
+        )
+        session.commit()
+        return result
+    except Exception:
+        try:
+            session.rollback()
+        except Exception:
+            logger.exception("Unable to roll back the failed demo seed transaction.")
+        for storage_path in created_storage_paths:
+            try:
+                storage.delete(storage_path)
+            except Exception:
+                logger.exception(
+                    "Unable to remove a policy source file after demo seeding failed",
+                    extra={"storage_path": storage_path},
+                )
+        raise
 
 
 def _parse_reference_date(value: str) -> date:
@@ -601,14 +897,15 @@ def main() -> None:
     )
 
     with get_session_factory()() as session:
-        result = seed_demo_data(session, config=config, fixture=fixture)
-        session.commit()
+        result = _seed_demo_and_commit(session, config=config, fixture=fixture)
 
     print(
         f"Demo seed complete for tenant {result.tenant_id} ({config.tenant_name}): "
         f"tenant_created={result.tenant_created}, "
         f"users(created={result.users_created}, existing={result.users_existing}), "
         f"settings_seeded={result.settings_seeded}, "
+        f"policy_documents(created={result.policy_documents_created}, existing={result.policy_documents_existing}), "
+        f"policy_rules(created={result.policy_rules_created}, existing={result.policy_rules_existing}), "
         f"customers(created={result.customers_created}, existing={result.customers_existing}), "
         f"invoices(created={result.invoices_created}, existing={result.invoices_existing}), "
         f"payments(created={result.payments_created}, existing={result.payments_existing}), "

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -19,21 +20,30 @@ from auth.security import verify_password
 from db.models import (
     AuditLog,
     Customer,
+    Document,
+    DocumentChunk,
     Invoice,
     Payment,
+    PolicyRule,
     PromiseToPay,
     Tenant,
     TenantSettings,
     User,
 )
 from db.tenant_access import TenantContext, TenantScopedDataAccess
+from services.embeddings import EMBEDDING_DIMENSION
+from services.document_storage import DocumentStorage
 from scripts.generate_synthetic_data import (
     DEFAULT_REFERENCE_DATE,
     DEFAULT_SEED,
     DEFAULT_TENANT_ID,
     generate_synthetic_data,
 )
+import scripts.seed_demo as seed_demo_module
 from scripts.seed_demo import (
+    _policy_document_id,
+    _seed_demo_and_commit,
+    _seed_policy_documents,
     load_or_generate_fixture,
     resolve_demo_config,
     seed_demo_data,
@@ -41,6 +51,76 @@ from scripts.seed_demo import (
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_CONFIG = BACKEND_DIR / "alembic.ini"
+
+
+class FixedSeedEmbeddings:
+    def passage_token_count(self, text: str) -> int:
+        return len(text.split())
+
+    def embed_passages(self, passages: list[str]) -> list[list[float]]:
+        return [[1.0] + [0.0] * (EMBEDDING_DIMENSION - 1) for _ in passages]
+
+
+class SeedTransactionSession:
+    def __init__(self, *, fail_commit: bool = False) -> None:
+        self.fail_commit = fail_commit
+        self.commits = 0
+        self.rollbacks = 0
+
+    def flush(self) -> None:
+        pass
+
+    def commit(self) -> None:
+        self.commits += 1
+        if self.fail_commit:
+            raise RuntimeError("commit failed")
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+class SeedPolicyAccess:
+    def __init__(
+        self,
+        tenant_id,
+        *,
+        existing_document=None,
+    ) -> None:
+        self.tenant_id = tenant_id
+        self.existing_document = existing_document
+        self.document_queries = 0
+
+    def list(self, model, *conditions, **kwargs):
+        if model is Document:
+            self.document_queries += 1
+            if self.document_queries == 1 and self.existing_document is not None:
+                return [self.existing_document]
+        elif (
+            model is DocumentChunk
+            and self.existing_document is not None
+            and self.document_queries == 1
+        ):
+            return [SimpleNamespace()]
+        return []
+
+    def insert(self, model, values):
+        return SimpleNamespace(id=values.get("id", uuid4()))
+
+
+def _insert_policy_corpus_for_test(
+    session,
+    *,
+    tenant_id,
+    created_storage_paths,
+    existing_document=None,
+):
+    return _seed_policy_documents(
+        session,
+        access=SeedPolicyAccess(tenant_id, existing_document=existing_document),
+        owner_user=SimpleNamespace(id=uuid4()),
+        embeddings=FixedSeedEmbeddings(),
+        created_storage_paths=created_storage_paths,
+    )
 
 
 def _demo_env(
@@ -61,6 +141,221 @@ def _demo_env(
         "DEMO_COLLECTOR_3_EMAIL": "collector.3@example.synthetic",
         "DEMO_COLLECTOR_PASSWORD": collector_pw,
     }
+
+
+def test_seed_failure_removes_all_new_policy_files(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    storage_root = tmp_path / "documents"
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(storage_root))
+    tenant_id = uuid4()
+    created_paths: list[str] = []
+
+    def fail_after_seeding_documents(
+        session,
+        *,
+        config,
+        fixture,
+        created_policy_storage_paths,
+    ):
+        _insert_policy_corpus_for_test(
+            session,
+            tenant_id=tenant_id,
+            created_storage_paths=created_policy_storage_paths,
+        )
+        created_paths.extend(created_policy_storage_paths)
+        raise RuntimeError("later seed operation failed")
+
+    monkeypatch.setattr(
+        seed_demo_module,
+        "seed_demo_data",
+        fail_after_seeding_documents,
+    )
+    session = SeedTransactionSession()
+
+    with pytest.raises(RuntimeError, match="later seed operation failed"):
+        _seed_demo_and_commit(session, config=None, fixture={})
+
+    assert len(created_paths) == 20
+    assert session.commits == 0
+    assert session.rollbacks == 1
+    assert list(storage_root.rglob("*.md")) == []
+
+
+def test_commit_failure_removes_all_new_policy_files(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    storage_root = tmp_path / "documents"
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(storage_root))
+    tenant_id = uuid4()
+    created_paths: list[str] = []
+
+    def seed_policy_documents(
+        session,
+        *,
+        config,
+        fixture,
+        created_policy_storage_paths,
+    ):
+        _insert_policy_corpus_for_test(
+            session,
+            tenant_id=tenant_id,
+            created_storage_paths=created_policy_storage_paths,
+        )
+        created_paths.extend(created_policy_storage_paths)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(seed_demo_module, "seed_demo_data", seed_policy_documents)
+    session = SeedTransactionSession(fail_commit=True)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        _seed_demo_and_commit(session, config=None, fixture={})
+
+    assert len(created_paths) == 20
+    assert session.commits == 1
+    assert session.rollbacks == 1
+    assert list(storage_root.rglob("*.md")) == []
+
+
+def test_cleanup_failure_is_logged_without_masking_seed_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    storage_root = tmp_path / "documents"
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(storage_root))
+    tenant_id = uuid4()
+    attempted_deletes: list[str] = []
+
+    def fail_delete(self, storage_path: str) -> None:
+        attempted_deletes.append(storage_path)
+        raise OSError("simulated cleanup failure")
+
+    def fail_after_seeding_documents(
+        session,
+        *,
+        config,
+        fixture,
+        created_policy_storage_paths,
+    ):
+        _insert_policy_corpus_for_test(
+            session,
+            tenant_id=tenant_id,
+            created_storage_paths=created_policy_storage_paths,
+        )
+        raise RuntimeError("original seed failure")
+
+    monkeypatch.setattr(DocumentStorage, "delete", fail_delete)
+    monkeypatch.setattr(
+        seed_demo_module,
+        "seed_demo_data",
+        fail_after_seeding_documents,
+    )
+
+    with pytest.raises(RuntimeError, match="original seed failure"):
+        _seed_demo_and_commit(
+            SeedTransactionSession(),
+            config=None,
+            fixture={},
+        )
+
+    assert len(attempted_deletes) == 20
+    assert any(
+        "Unable to remove a policy source file after demo seeding failed"
+        in record.message
+        for record in caplog.records
+    )
+
+
+def test_seed_failure_preserves_pre_existing_policy_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    storage_root = tmp_path / "documents"
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(storage_root))
+    tenant_id = uuid4()
+    existing_document_id = _policy_document_id(
+        tenant_id,
+        "SD-001-standard-account-terms.md",
+    )
+    storage = DocumentStorage(storage_root)
+    existing_path = storage.save(
+        tenant_id,
+        existing_document_id,
+        "SD-001-standard-account-terms.md",
+        b"existing source",
+    )
+    existing_document = SimpleNamespace(id=existing_document_id)
+    created_paths: list[str] = []
+
+    def fail_after_seeding_documents(
+        session,
+        *,
+        config,
+        fixture,
+        created_policy_storage_paths,
+    ):
+        result = _insert_policy_corpus_for_test(
+            session,
+            tenant_id=tenant_id,
+            created_storage_paths=created_policy_storage_paths,
+            existing_document=existing_document,
+        )
+        assert result[1:] == (19, 1)
+        created_paths.extend(created_policy_storage_paths)
+        raise RuntimeError("later seed operation failed")
+
+    monkeypatch.setattr(
+        seed_demo_module,
+        "seed_demo_data",
+        fail_after_seeding_documents,
+    )
+
+    with pytest.raises(RuntimeError, match="later seed operation failed"):
+        _seed_demo_and_commit(SeedTransactionSession(), config=None, fixture={})
+
+    existing_file = storage_root.joinpath(*existing_path.split("/"))
+    assert existing_file.read_bytes() == b"existing source"
+    assert len(created_paths) == 19
+    assert len(list(storage_root.rglob("*.md"))) == 1
+
+
+def test_successful_seed_commit_preserves_new_policy_files(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    storage_root = tmp_path / "documents"
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(storage_root))
+    tenant_id = uuid4()
+    created_paths: list[str] = []
+
+    def seed_policy_documents(
+        session,
+        *,
+        config,
+        fixture,
+        created_policy_storage_paths,
+    ):
+        result = _insert_policy_corpus_for_test(
+            session,
+            tenant_id=tenant_id,
+            created_storage_paths=created_policy_storage_paths,
+        )
+        created_paths.extend(created_policy_storage_paths)
+        assert result[1:] == (20, 0)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(seed_demo_module, "seed_demo_data", seed_policy_documents)
+    session = SeedTransactionSession()
+
+    _seed_demo_and_commit(session, config=None, fixture={})
+
+    assert len(created_paths) == 20
+    assert session.commits == 1
+    assert session.rollbacks == 0
+    assert len(list(storage_root.rglob("*.md"))) == 20
 
 
 @pytest.fixture
@@ -149,7 +444,10 @@ def test_load_or_generate_fixture_rejects_tenant_mismatch(tmp_path: Path) -> Non
 
 def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     postgres_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(tmp_path))
     tenant_id = uuid4()
     env = _demo_env()
     config = resolve_demo_config(tenant_id=tenant_id, env=env)
@@ -159,7 +457,13 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
         tenant_id=tenant_id,
     )
 
-    first = seed_demo_data(postgres_session, config=config, fixture=fixture)
+    embeddings = FixedSeedEmbeddings()
+    first = seed_demo_data(
+        postgres_session,
+        config=config,
+        fixture=fixture,
+        embeddings=embeddings,
+    )
 
     assert first.tenant_id == tenant_id
     assert first.tenant_created is True
@@ -170,6 +474,10 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     assert first.invoices_created == 1500
     assert first.payments_created == 2500
     assert first.promises_created == 30
+    assert first.policy_documents_created == 20
+    assert first.policy_documents_existing == 0
+    assert first.policy_rules_created == 2
+    assert first.policy_rules_existing == 0
 
     users = list(
         postgres_session.scalars(select(User).where(User.tenant_id == tenant_id)).all()
@@ -185,6 +493,9 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
         Role.COLLECTOR: 3,
     }
     user_by_email = {user.email: user for user in users}
+    owner_user_id = user_by_email["owner@example.synthetic"].id
+    finance_manager_user_id = user_by_email["finance.manager@example.synthetic"].id
+    assert owner_user_id != finance_manager_user_id
     assert verify_password(
         env["DEMO_OWNER_PASSWORD"],
         user_by_email["owner@example.synthetic"].password_hash,
@@ -254,12 +565,56 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     }
     assert {"tenant_settings.seed", "demo.seed"}.issubset(audit_actions)
 
+    documents = list(
+        postgres_session.scalars(
+            select(Document).where(Document.tenant_id == tenant_id)
+        ).all()
+    )
+    chunks = list(
+        postgres_session.scalars(
+            select(DocumentChunk).where(DocumentChunk.tenant_id == tenant_id)
+        ).all()
+    )
+    rules = list(
+        postgres_session.scalars(
+            select(PolicyRule).where(PolicyRule.tenant_id == tenant_id)
+        ).all()
+    )
+    assert len(documents) == 20
+    assert len(chunks) > 0
+    assert len(rules) == 2
+    document_ids = {document.id for document in documents}
+    assert all(
+        document.uploaded_by in {user.id for user in users} for document in documents
+    )
+    assert all(document.uploaded_by == owner_user_id for document in documents)
+    assert all(chunk.document_id in document_ids for chunk in chunks)
+    assert all(rule.source_document_id in document_ids for rule in rules)
+    assert all(rule.confirmed_by == finance_manager_user_id for rule in rules)
+    assert all(rule.confirmed_by != owner_user_id for rule in rules)
+    assert all(rule.active for rule in rules)
+    assert all(
+        postgres_session.scalars(
+            select(DocumentChunk).where(
+                DocumentChunk.document_id == rule.source_document_id,
+                DocumentChunk.section == rule.source_section,
+            )
+        ).first()
+        is not None
+        for rule in rules
+    )
+
     # Confirm repeat execution is non-destructive and preserves manual edits.
     sample_customer = customers[0]
     sample_customer.contact_person = "Preserved Local Edit"
     postgres_session.flush()
 
-    second = seed_demo_data(postgres_session, config=config, fixture=fixture)
+    second = seed_demo_data(
+        postgres_session,
+        config=config,
+        fixture=fixture,
+        embeddings=embeddings,
+    )
 
     assert second.tenant_created is False
     assert second.users_created == 0
@@ -273,6 +628,18 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     assert second.payments_existing == 2500
     assert second.promises_created == 0
     assert second.promises_existing == 30
+    assert second.policy_documents_created == 0
+    assert second.policy_documents_existing == 20
+    assert second.policy_rules_created == 0
+    assert second.policy_rules_existing == 2
+
+    repeated_rules = list(
+        postgres_session.scalars(
+            select(PolicyRule).where(PolicyRule.tenant_id == tenant_id)
+        ).all()
+    )
+    assert all(rule.confirmed_by == finance_manager_user_id for rule in repeated_rules)
+    assert all(rule.confirmed_by != owner_user_id for rule in repeated_rules)
 
     refreshed_customer = postgres_session.get(Customer, sample_customer.id)
     assert refreshed_customer is not None
@@ -293,7 +660,10 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
 
 def test_seed_demo_data_keeps_unrelated_tenants_isolated(
     postgres_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(tmp_path))
     other_tenant = Tenant(name="Other Unrelated Tenant", industry="Wholesale")
     postgres_session.add(other_tenant)
     postgres_session.flush()
@@ -301,7 +671,12 @@ def test_seed_demo_data_keeps_unrelated_tenants_isolated(
     demo_tenant_id = uuid4()
     config = resolve_demo_config(tenant_id=demo_tenant_id, env=_demo_env())
     fixture = generate_synthetic_data(tenant_id=demo_tenant_id)
-    seed_demo_data(postgres_session, config=config, fixture=fixture)
+    seed_demo_data(
+        postgres_session,
+        config=config,
+        fixture=fixture,
+        embeddings=FixedSeedEmbeddings(),
+    )
 
     assert (
         postgres_session.scalars(
@@ -312,6 +687,24 @@ def test_seed_demo_data_keeps_unrelated_tenants_isolated(
     assert (
         postgres_session.scalars(
             select(User).where(User.tenant_id == other_tenant.id)
+        ).all()
+        == []
+    )
+    assert (
+        postgres_session.scalars(
+            select(Document).where(Document.tenant_id == other_tenant.id)
+        ).all()
+        == []
+    )
+    assert (
+        postgres_session.scalars(
+            select(DocumentChunk).where(DocumentChunk.tenant_id == other_tenant.id)
+        ).all()
+        == []
+    )
+    assert (
+        postgres_session.scalars(
+            select(PolicyRule).where(PolicyRule.tenant_id == other_tenant.id)
         ).all()
         == []
     )
