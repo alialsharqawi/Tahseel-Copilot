@@ -75,3 +75,61 @@ def test_memory_tool_rejects_other_customer_before_retrieval(monkeypatch):
                 {"query": "What was agreed?", "customer_id": str(uuid4())}, context
             )
         )
+
+
+def test_memory_tool_rejects_invalid_citation_output(monkeypatch):
+    customer_id = uuid4()
+    note_id = uuid4()
+    context = ToolContext(
+        access=SimpleNamespace(tenant_id=uuid4()),
+        user=SimpleNamespace(id=uuid4(), tenant_id=uuid4()),
+        agent_run_id=uuid4(),
+    )
+    monkeypatch.setattr(
+        memory_tool,
+        "get_accessible_customer",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(
+        memory_tool,
+        "recall_memory",
+        lambda *_args: SimpleNamespace(
+            to_dict=lambda: {
+                "query": "What was agreed?",
+                "customer_id": str(customer_id),
+                "no_relevant_memory_found": False,
+                "memories": [
+                    {
+                        "id": str(note_id),
+                        "customer_id": str(customer_id),
+                        "text": "Synthetic note.",
+                        "note_type": "collector",
+                        "author_id": str(uuid4()),
+                        "source": "ui",
+                        "created_at": "2026-12-01T10:00:00+00:00",
+                        "relevance": 0.9,
+                        "is_recent": True,
+                        "citation": {
+                            "type": "document_chunk",
+                            "note_id": str(note_id),
+                        },
+                    }
+                ],
+            }
+        ),
+    )
+    registry = ToolRegistry()
+    register_memory_tool(registry, object(), allowed_customer_id=customer_id)
+
+    outcome = asyncio.run(
+        registry.dispatch(
+            "recall_memory",
+            {"query": "What was agreed?", "customer_id": str(customer_id)},
+            context,
+            tool_call_id="call-citation",
+        )
+    )
+
+    assert outcome.success is False
+    assert outcome.schema_valid_input is True
+    assert outcome.schema_valid_output is False

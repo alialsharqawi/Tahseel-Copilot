@@ -389,6 +389,11 @@ class MemoryRecallRequest(MemoryStrictSchema):
         return normalized
 
 
+class MemoryCitation(MemoryStrictSchema):
+    type: Literal["customer_note"]
+    note_id: UUID
+
+
 class RetrievedMemoryResponse(MemoryStrictSchema):
     id: UUID
     customer_id: UUID
@@ -399,7 +404,7 @@ class RetrievedMemoryResponse(MemoryStrictSchema):
     created_at: datetime
     relevance: float
     is_recent: bool
-    citation: dict[str, str]
+    citation: MemoryCitation
 
 
 class MemoryRecallResponse(MemoryStrictSchema):

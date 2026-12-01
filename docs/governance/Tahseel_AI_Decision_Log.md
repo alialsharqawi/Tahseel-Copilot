@@ -2,7 +2,7 @@
 
 **Purpose:** A record of every major fork we faced, what we chose, what we did not choose, and why. It can be turned directly into the "Design Decisions" section of the documentation.
 
-**Status:** Last updated 30 November 2026 (consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
+**Status:** Last updated 1 December 2026 (T-046 customer-memory answer grounding clarification; consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
 
 **Final goals every decision serves**
 1. **Highest possible score on the capstone rubric:** System Architecture 20%, UI & Dashboard 15%, RAG & Memory 15%, Code Quality 15%, Presentation 15%, Real-World Value 10%, Team Collaboration 10%.
@@ -148,6 +148,8 @@
 - **Evaluation:** The 20 synthetic policy documents produced 100 section-aware chunks. On the 10-case synthetic Arabic, English, and mixed-language baseline, E5-small achieved Recall@3 10/10. This is a small curated baseline, not a general-quality or production-accuracy claim; Arabic drafts need native-speaker review.
 - **Not chosen:** embeddings API or larger E5/BGE-M3 alternatives unless re-evaluated and their 768/1024-dimensional vectors are justified. Changing the model requires re-embedding stored policy chunks and customer notes.
 - **Schema (clarified 31 Oct 2026):** notes are short, so the embedding is a column on `customer_notes`. `document_chunks` is only for policy and contract documents.
+- **Customer-memory answer grounding (clarified 1 Dec 2026) `[Delegated]`:** the agent answer contains only verbatim notes that meet the retrieval relevance threshold. Free-form model output is not evidence and is not emitted as the answer. Citation metadata is validated against the original note returned by the scoped recall tool; recent low-relevance context is not cited.
+- **Why:** the numeric post-check cannot detect an invented non-numeric agreement. Returning only relevant, human-authored note text keeps the recall answer grounded and citations tied to trusted tool results.
 
 ### D17. Delivery: production-minded `[Ali]`
 - **Chosen:** Build and deploy as close to production as time allows.

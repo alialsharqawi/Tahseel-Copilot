@@ -426,12 +426,27 @@ def test_memory_recall_is_scoped_to_tenant_and_customer(
     tenant_b, actor_b, customer_b, _invoice_b, access_b = _seed_customer_memory(
         database_session
     )
+    customer_a2 = Customer(
+        tenant_id=tenant_a.id,
+        name="T046 second customer",
+        payment_terms="Net 30",
+        tier="regular",
+        status="active",
+    )
+    database_session.add(customer_a2)
+    database_session.flush()
     service_a = CustomerMemoryService(access_a, database_session)
     service_b = CustomerMemoryService(access_b, database_session)
     note_a = service_a.create_note(
         customer_id=customer_a.id,
         actor_id=actor_a.id,
         text="اتفقنا على تحويل الدفعة يوم الجمعة.",
+        note_type="collector",
+    )
+    note_a2 = service_a.create_note(
+        customer_id=customer_a2.id,
+        actor_id=actor_a.id,
+        text="Agreed to pay on Friday.",
         note_type="collector",
     )
     service_b.create_note(
@@ -454,7 +469,83 @@ def test_memory_recall_is_scoped_to_tenant_and_customer(
 
     assert [memory.id for memory in result.memories] == [note_a.id]
     assert result.memories[0].customer_id == customer_a.id
+    assert note_a2.id not in {memory.id for memory in result.memories}
     assert tenant_a.id != tenant_b.id
+
+
+def test_recent_legacy_note_without_embedding_is_context_not_evidence(
+    database_session: Session,
+) -> None:
+    tenant, actor, customer, _invoice, access = _seed_customer_memory(database_session)
+    legacy_note = CustomerNote(
+        tenant_id=tenant.id,
+        customer_id=customer.id,
+        note_type="collector",
+        text="Legacy note without a stored vector.",
+        embedding=None,
+        author_id=actor.id,
+        source="ui",
+    )
+    database_session.add(legacy_note)
+    database_session.flush()
+
+    class QueryEmbedding:
+        def embed_query(self, _query: str) -> list[float]:
+            return [1.0] + [0.0] * 383
+
+    result = recall_memory(
+        "What was agreed?",
+        customer.id,
+        access,
+        QueryEmbedding(),  # type: ignore[arg-type]
+    )
+
+    assert [memory.id for memory in result.memories] == [legacy_note.id]
+    assert result.memories[0].relevance == 0
+    assert result.no_relevant_memory_found is True
+
+
+def test_older_legacy_note_without_embedding_is_not_semantically_retrieved(
+    database_session: Session,
+) -> None:
+    tenant, actor, customer, _invoice, access = _seed_customer_memory(database_session)
+    older_note = CustomerNote(
+        tenant_id=tenant.id,
+        customer_id=customer.id,
+        note_type="collector",
+        text="Old note without an embedding.",
+        embedding=None,
+        author_id=actor.id,
+        source="ui",
+        created_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+    )
+    database_session.add(older_note)
+    database_session.flush()
+    service = CustomerMemoryService(access, database_session)
+    recent_notes = [
+        service.create_note(
+            customer_id=customer.id,
+            actor_id=actor.id,
+            text=f"Synthetic current note {index}.",
+            note_type="collector",
+        )
+        for index in range(3)
+    ]
+
+    class QueryEmbedding:
+        def embed_query(self, _query: str) -> list[float]:
+            return [1.0] + [0.0] * 383
+
+    result = recall_memory(
+        "What was agreed?",
+        customer.id,
+        access,
+        QueryEmbedding(),  # type: ignore[arg-type]
+    )
+
+    returned_ids = {memory.id for memory in result.memories}
+    assert returned_ids == {note.id for note in recent_notes}
+    assert older_note.id not in returned_ids
 
 
 def test_concurrent_promise_creation_is_rejected_by_database_index(

@@ -17,7 +17,11 @@ from db.models import (
     TenantSettings,
 )
 from db.tenant_access import TenantScopedDataAccess
-from services.embeddings import MultilingualEmbeddingService, get_embedding_service
+from services.embeddings import (
+    EmbeddingError,
+    MultilingualEmbeddingService,
+    get_embedding_service,
+)
 
 
 PromiseStatus = Literal["pending", "kept", "broken"]
@@ -84,13 +88,19 @@ class CustomerMemoryService:
         text: str,
         note_type: Literal["collector", "sales_rep", "call_outcome"],
     ) -> CustomerNote:
-        embedding = self.embeddings.embed_passages([text])[0]
+        normalized_text = text.strip()
+        if not normalized_text:
+            raise ValueError("Text must not be empty.")
+        embeddings = self.embeddings.embed_passages([normalized_text])
+        if len(embeddings) != 1:
+            raise EmbeddingError("The embedding service returned an invalid batch.")
+        embedding = embeddings[0]
         record = self.access.insert(
             CustomerNote,
             {
                 "customer_id": customer_id,
                 "note_type": note_type,
-                "text": text,
+                "text": normalized_text,
                 "embedding": embedding,
                 "author_id": actor_id,
                 "source": "ui",

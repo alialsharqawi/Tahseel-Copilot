@@ -25,6 +25,7 @@ fallback + `LLMRequestError` apply; no extra orchestrator retry.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
@@ -33,6 +34,7 @@ from uuid import UUID
 
 from db.models import AgentRun
 from services.llm_client import LLMClient, LLMRequestError, record_agent_run_usage
+from services.memory_retrieval import DEFAULT_MIN_RELEVANCE
 from services.number_check import (
     OUTCOME_UNSUPPORTED,
     PostCheckResult,
@@ -130,6 +132,7 @@ async def run_agent(
     language: str = "English",
     agent_run: AgentRun | None = None,
     required_tool_name: str | None = None,
+    required_tool_customer_id: UUID | None = None,
 ) -> AgentResult:
     """Run one plain tool-calling loop and return a verified final answer."""
     if agent_run is None:
@@ -158,7 +161,6 @@ async def run_agent(
     candidate = ""
     memories_used: list[dict[str, Any]] = []
     memory_search_returned = False
-    no_relevant_memory_found = False
 
     try:
         while True:
@@ -235,11 +237,19 @@ async def run_agent(
                     )
                     agent_run.status = STATUS_FAILED
                     agent_run.output = {
-                        "answer": SAFE_NUMERIC_FALLBACK,
+                        "answer": (
+                            _memory_failure_message(language)
+                            if required_tool_name == "recall_memory"
+                            else SAFE_NUMERIC_FALLBACK
+                        ),
                         "status": STATUS_FAILED,
                     }
                     return AgentResult(
-                        answer=SAFE_NUMERIC_FALLBACK,
+                        answer=(
+                            _memory_failure_message(language)
+                            if required_tool_name == "recall_memory"
+                            else SAFE_NUMERIC_FALLBACK
+                        ),
                         status=STATUS_FAILED,
                         agent_run_id=agent_run.id,
                         post_check=None,
@@ -249,21 +259,14 @@ async def run_agent(
                     name, raw_args, context, tool_call_id=call_id
                 )
                 if outcome.success and outcome.tool_name == "recall_memory":
-                    memory_search_returned = True
                     result = outcome.result
-                    no_relevant_memory_found = bool(
-                        isinstance(result, dict)
-                        and result.get("no_relevant_memory_found") is True
+                    trusted_memories = _trusted_relevant_memories(
+                        result,
+                        expected_customer_id=required_tool_customer_id,
                     )
-                    if isinstance(result, dict) and not no_relevant_memory_found:
-                        memories_used = [
-                            item
-                            for item in result.get("memories", [])
-                            if isinstance(item, dict)
-                            and isinstance(item.get("citation"), dict)
-                            and item["citation"].get("type") == "customer_note"
-                            and item["citation"].get("note_id") == item.get("id")
-                        ]
+                    if trusted_memories is not None:
+                        memory_search_returned = True
+                        memories_used = trusted_memories
                 new_entries: list[ProvenanceEntry] = []
                 if outcome.provenance_eligible:
                     new_entries = provenance_from_result(
@@ -291,32 +294,71 @@ async def run_agent(
                 )
     except LLMRequestError:
         agent_run.status = STATUS_FAILED
-        agent_run.output = {"answer": SAFE_NUMERIC_FALLBACK, "status": STATUS_FAILED}
+        failure_message = (
+            _memory_failure_message(language)
+            if required_tool_name == "recall_memory"
+            else SAFE_NUMERIC_FALLBACK
+        )
+        agent_run.output = {
+            "answer": failure_message,
+            "status": STATUS_FAILED,
+        }
         return AgentResult(
-            answer=SAFE_NUMERIC_FALLBACK,
+            answer=failure_message,
             status=STATUS_FAILED,
             agent_run_id=agent_run.id,
             post_check=None,
             tool_calls=list(agent_run.tools_used or []),
         )
 
-    # ---- numeric post-check (FR-19) before emitting a final answer ----
-    # an empty initial answer is never `completed`
-    if candidate.strip():
-        if memory_search_returned and no_relevant_memory_found:
+    if required_tool_name == "recall_memory":
+        if not memory_search_returned:
+            candidate = _memory_failure_message(language)
+            memories_used = []
+        elif memories_used:
+            candidate = _memory_answer(memories_used, language)
+        else:
             candidate = (
-                "لا توجد ملاحظة ذات صلة تثبت ما تم الاتفاق عليه."
+                "لا توجد ملاحظة عميل ذات صلة تثبت ما تم الاتفاق عليه."
                 if language.lower().startswith("arab")
                 else "No relevant customer note establishes what was agreed."
             )
-        elif required_tool_name and not memory_search_returned:
-            candidate = (
-                "لم أتمكن من التحقق من الملاحظات ذات الصلة."
-                if language.lower().startswith("arab")
-                else "I could not verify the relevant customer notes."
+
+        check = post_check(candidate, provenance)
+        log_post_check(
+            access,
+            user_id=user.id,
+            agent_run=agent_run,
+            action=ACTION_POST_CHECK,
+            check=check,
+        )
+        if check.passed:
+            return _finish(
+                agent_run,
+                candidate,
+                STATUS_COMPLETED if memory_search_returned else STATUS_FAILED,
+                check,
+                memories_used=memories_used,
             )
-        else:
-            candidate = re.sub(r"\[note:[^\]]+\]", "", candidate).strip()
+
+        log_post_check(
+            access,
+            user_id=user.id,
+            agent_run=agent_run,
+            action=ACTION_POST_CHECK_FAILED,
+            check=check,
+        )
+        return _finish(
+            agent_run,
+            _memory_failure_message(language),
+            STATUS_UNVERIFIED_NUMBERS,
+            check,
+        )
+
+    # ---- numeric post-check (FR-19) before emitting a final answer ----
+    # an empty initial answer is never `completed`
+    if candidate.strip():
+        candidate = re.sub(r"\[note:[^\]]+\]", "", candidate).strip()
 
         check = post_check(candidate, provenance)
     else:
@@ -451,6 +493,83 @@ def _finish(
         repair_attempted=repair_attempted,
         memories_used=memory_sources,
     )
+
+
+def _memory_failure_message(language: str) -> str:
+    return (
+        "تعذر التحقق من ملاحظات العميل ذات الصلة."
+        if language.lower().startswith("arab")
+        else "I could not verify the relevant customer notes."
+    )
+
+
+def _memory_answer(memories: list[dict[str, Any]], language: str) -> str:
+    heading = (
+        "ملاحظات العميل ذات الصلة:"
+        if language.lower().startswith("arab")
+        else "Relevant customer notes:"
+    )
+    excerpts = [f"- {memory['text'].strip()}" for memory in memories]
+    return f"{heading}\n" + "\n".join(excerpts)
+
+
+def _trusted_relevant_memories(
+    result: Any,
+    *,
+    expected_customer_id: UUID | None,
+) -> list[dict[str, Any]] | None:
+    if not isinstance(result, dict):
+        return None
+    result_customer_id = result.get("customer_id")
+    if not isinstance(result_customer_id, str):
+        return None
+    try:
+        parsed_customer_id = UUID(result_customer_id)
+    except ValueError:
+        return None
+    if expected_customer_id is not None and parsed_customer_id != expected_customer_id:
+        return None
+
+    raw_memories = result.get("memories")
+    if not isinstance(raw_memories, list):
+        return None
+
+    relevant: list[dict[str, Any]] = []
+    for memory in raw_memories:
+        if not isinstance(memory, dict):
+            continue
+        memory_customer_id = memory.get("customer_id")
+        memory_id = memory.get("id")
+        text = memory.get("text")
+        citation = memory.get("citation")
+        relevance = memory.get("relevance")
+        if (
+            memory_customer_id != result_customer_id
+            or not isinstance(memory_id, str)
+            or not isinstance(text, str)
+            or not text.strip()
+            or not isinstance(citation, dict)
+            or citation.get("type") != "customer_note"
+            or not isinstance(citation.get("note_id"), str)
+            or isinstance(relevance, bool)
+            or not isinstance(relevance, (int, float))
+            or not math.isfinite(relevance)
+            or relevance < DEFAULT_MIN_RELEVANCE
+        ):
+            continue
+        try:
+            parsed_memory_id = UUID(memory_id)
+            parsed_citation_id = UUID(citation["note_id"])
+            parsed_memory_customer_id = UUID(memory_customer_id)
+        except ValueError:
+            continue
+        if (
+            parsed_memory_id != parsed_citation_id
+            or parsed_memory_customer_id != parsed_customer_id
+        ):
+            continue
+        relevant.append(memory)
+    return relevant
 
 
 def _finish_tool_limit(

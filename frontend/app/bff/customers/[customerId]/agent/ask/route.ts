@@ -1,11 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { hasValidCsrfToken } from "../../../../../../lib/csrf";
-import { fetchBackend } from "../../../../../../lib/backend";
+import { hasValidCsrfToken } from "../../../../../lib/csrf";
+import { fetchBackend } from "../../../../../lib/backend";
 
 export const runtime = "nodejs";
 
+const ACCESS_COOKIE = "tahseel_access_token";
+const CSRF_COOKIE = "tahseel_csrf_token";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function clearSession(response: NextResponse): void {
+  const secure = process.env.NODE_ENV === "production";
+
+  response.cookies.set(ACCESS_COOKIE, "", {
+    httpOnly: true,
+    secure,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  response.cookies.set(CSRF_COOKIE, "", {
+    httpOnly: false,
+    secure,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+}
 
 export async function POST(
   request: NextRequest,
@@ -18,10 +39,13 @@ export async function POST(
     );
   }
 
-  const token = request.cookies.get("tahseel_access_token")?.value;
+  const token = request.cookies.get(ACCESS_COOKIE)?.value;
   const { customerId } = await context.params;
   if (!token) {
-    return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
+    return NextResponse.json(
+      { detail: "Authentication required" },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
   }
   if (!uuidPattern.test(customerId)) {
     return NextResponse.json({ detail: "Invalid customer ID" }, { status: 400 });
@@ -58,10 +82,12 @@ export async function POST(
       },
     );
     const content = await upstream.json().catch(() => null);
-    return NextResponse.json(content, {
+    const response = NextResponse.json(content, {
       status: upstream.status,
       headers: { "Cache-Control": "no-store" },
     });
+    if (upstream.status === 401) clearSession(response);
+    return response;
   } catch {
     return NextResponse.json(
       { detail: "Customer memory service unavailable" },

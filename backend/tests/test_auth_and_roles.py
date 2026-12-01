@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -28,6 +29,7 @@ from sqlalchemy.sql.elements import (
 from sqlalchemy.sql.functions import Function
 from sqlalchemy.sql.schema import Column
 
+from api.v1 import customer_memory as customer_memory_api
 from auth.dependencies import enforce_recommendation_approval_role
 from auth.permissions import Permission, Role, has_permission
 from auth.security import (
@@ -2457,6 +2459,101 @@ def test_customer_memory_api_authorization_tenant_scope_and_soft_delete(
         ).status_code
         == 404
     )
+
+
+def test_customer_memory_agent_ask_auth_and_customer_binding(
+    client: TestClient,
+    fake_db: InMemorySession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    calls: list[dict[str, Any]] = []
+
+    class StubLLM:
+        async def __aenter__(self) -> StubLLM:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    async def stub_run_agent(**kwargs: Any) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            answer="Relevant customer notes:\n- Synthetic recorded note.",
+            status="completed",
+            agent_run_id=uuid4(),
+            memories_used=[],
+        )
+
+    monkeypatch.setattr(customer_memory_api, "LLMClient", StubLLM)
+    monkeypatch.setattr(customer_memory_api, "run_agent", stub_run_agent)
+
+    customer_id = data["cust_a1"].id
+    path = f"/api/v1/customers/{customer_id}/agent/ask"
+    payload = {"query": "What did we agree?", "language": "English"}
+    assert client.post(path, json=payload).status_code == 401
+
+    collector_headers = _login_headers(
+        client,
+        "collector.a1@example.synthetic",
+        "CollectorPass123!",
+    )
+    unauthorized_customer = client.post(
+        f"/api/v1/customers/{data['cust_a2'].id}/agent/ask",
+        headers=collector_headers,
+        json=payload,
+    )
+    assert unauthorized_customer.status_code == 403
+    cross_tenant_customer = client.post(
+        f"/api/v1/customers/{data['cust_b1'].id}/agent/ask",
+        headers=collector_headers,
+        json=payload,
+    )
+    assert cross_tenant_customer.status_code == 404
+
+    forged_tenant = client.post(
+        path,
+        headers=collector_headers,
+        json={**payload, "tenant_id": str(data["tenant_b"].id)},
+    )
+    assert forged_tenant.status_code == 422
+    assert calls == []
+
+    response = client.post(path, headers=collector_headers, json=payload)
+    assert response.status_code == 200, response.text
+    manager_headers = _login_headers(
+        client,
+        "manager.a@example.synthetic",
+        "ManagerPass123!",
+    )
+    manager_response = client.post(path, headers=manager_headers, json=payload)
+    assert manager_response.status_code == 200, manager_response.text
+    owner_headers = _login_headers(
+        client,
+        "owner.a@example.synthetic",
+        "OwnerPass123!",
+    )
+    owner_response = client.post(
+        f"/api/v1/customers/{data['cust_a2'].id}/agent/ask",
+        headers=owner_headers,
+        json=payload,
+    )
+    assert owner_response.status_code == 200, owner_response.text
+
+    assert len(calls) == 3
+    assert all(call["required_tool_name"] == "recall_memory" for call in calls)
+    assert [call["required_tool_customer_id"] for call in calls] == [
+        customer_id,
+        customer_id,
+        data["cust_a2"].id,
+    ]
+    assert [call["user"].role for call in calls] == [
+        Role.COLLECTOR,
+        Role.FINANCE_MANAGER,
+        Role.OWNER,
+    ]
+    assert all(call["user"].tenant_id == data["tenant_a"].id for call in calls)
+    assert all(call["registry"].names() == ["recall_memory"] for call in calls)
 
 
 def test_customer_memory_promise_api_status_financial_records_and_delete(

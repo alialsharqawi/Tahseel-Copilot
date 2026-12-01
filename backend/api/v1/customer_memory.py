@@ -188,6 +188,7 @@ async def ask_agent_about_customer_memory(
                 question=payload.query,
                 language=payload.language,
                 required_tool_name="recall_memory",
+                required_tool_customer_id=customer_id,
             )
         db.commit()
     except LLMConfigurationError as exc:

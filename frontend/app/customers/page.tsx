@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 
 import { Shell } from "../components/shell";
@@ -10,12 +16,19 @@ import { useLocale } from "../i18n/locale-provider";
 type Customer = { id: string; name: string };
 type UsedMemory = {
   id: string;
+  customer_id: string;
   text: string;
   note_type: string;
   created_at: string;
-  citation: { type: string; note_id: string };
+  citation: { type: "customer_note"; note_id: string };
 };
 type Answer = { answer: string; memories_used: UsedMemory[] };
+
+class CustomerRequestError extends Error {
+  constructor(readonly status: number) {
+    super("Customer request failed");
+  }
+}
 
 function readCsrfToken(): string | null {
   const entry = document.cookie
@@ -34,25 +47,40 @@ function isCustomer(value: unknown): value is Customer {
   );
 }
 
-function isAnswer(value: unknown): value is Answer {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as Record<string, unknown>).answer === "string" &&
-    Array.isArray((value as Record<string, unknown>).memories_used) &&
-    (value as Record<string, unknown>).memories_used.every((memory) =>
-      typeof memory === "object" &&
-      memory !== null &&
-      typeof (memory as Record<string, unknown>).id === "string" &&
-      typeof (memory as Record<string, unknown>).text === "string" &&
-      typeof (memory as Record<string, unknown>).created_at === "string" &&
-      typeof (memory as Record<string, unknown>).citation === "object",
-    )
-  );
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isAnswer(value: unknown, customerId: string): value is Answer {
+  if (
+    !isRecord(value) ||
+    typeof value.answer !== "string" ||
+    !Array.isArray(value.memories_used)
+  ) {
+    return false;
+  }
+  return value.memories_used.every((memory) => {
+    if (
+      !isRecord(memory) ||
+      typeof memory.id !== "string" ||
+      memory.customer_id !== customerId ||
+      typeof memory.text !== "string" ||
+      typeof memory.note_type !== "string" ||
+      typeof memory.created_at !== "string" ||
+      !Number.isFinite(Date.parse(memory.created_at)) ||
+      !isRecord(memory.citation)
+    ) {
+      return false;
+    }
+    return (
+      memory.citation.type === "customer_note" &&
+      memory.citation.note_id === memory.id
+    );
+  });
 }
 
 export default function CustomersPage() {
-  const { status, user } = useAuth();
+  const { status, user, refreshSession } = useAuth();
   const { locale, t } = useLocale();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState("");
@@ -60,15 +88,22 @@ export default function CustomersPage() {
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [loadingCustomers, setLoadingCustomers] = useState(true);
   const [asking, setAsking] = useState(false);
-  const [error, setError] = useState<"load" | "ask" | null>(null);
+  const [error, setError] = useState<
+    "load" | "ask" | "forbidden" | null
+  >(null);
+  const askRequestId = useRef(0);
+  const activeAskController = useRef<AbortController | null>(null);
 
   const fetchCustomers = useCallback(async () => {
     const response = await fetch("/bff/customers", {
       cache: "no-store",
       credentials: "same-origin",
     });
+    if (!response.ok) {
+      throw new CustomerRequestError(response.status);
+    }
     const data: unknown = await response.json();
-    if (!response.ok || !Array.isArray(data) || !data.every(isCustomer)) {
+    if (!Array.isArray(data) || !data.every(isCustomer)) {
       throw new Error("Invalid customer response");
     }
     return data;
@@ -85,12 +120,21 @@ export default function CustomersPage() {
           ? current
           : (data[0]?.id ?? ""),
       );
-    } catch {
-      setError("load");
+    } catch (requestError) {
+      if (requestError instanceof CustomerRequestError && requestError.status === 401) {
+        await refreshSession();
+      } else {
+        setError(
+          requestError instanceof CustomerRequestError &&
+            requestError.status === 403
+            ? "forbidden"
+            : "load",
+        );
+      }
     } finally {
       setLoadingCustomers(false);
     }
-  }, [fetchCustomers]);
+  }, [fetchCustomers, refreshSession]);
 
   useEffect(() => {
     if (status !== "authenticated") return;
@@ -106,8 +150,17 @@ export default function CustomersPage() {
             ? current
             : (data[0]?.id ?? ""),
         );
-      } catch {
-        if (active) setError("load");
+      } catch (requestError) {
+        if (requestError instanceof CustomerRequestError && requestError.status === 401) {
+          await refreshSession();
+        } else if (active) {
+          setError(
+            requestError instanceof CustomerRequestError &&
+              requestError.status === 403
+              ? "forbidden"
+              : "load",
+          );
+        }
       } finally {
         if (active) setLoadingCustomers(false);
       }
@@ -117,13 +170,24 @@ export default function CustomersPage() {
     return () => {
       active = false;
     };
-  }, [fetchCustomers, status]);
+  }, [fetchCustomers, refreshSession, status]);
+
+  useEffect(() => {
+    return () => {
+      askRequestId.current += 1;
+      activeAskController.current?.abort();
+    };
+  }, []);
 
   async function askAgent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const csrfToken = readCsrfToken();
     if (!selectedCustomer || !csrfToken || asking) return;
 
+    const requestId = ++askRequestId.current;
+    const controller = new AbortController();
+    activeAskController.current?.abort();
+    activeAskController.current = controller;
     setAsking(true);
     setError(null);
     setAnswer(null);
@@ -137,19 +201,36 @@ export default function CustomersPage() {
             "Content-Type": "application/json",
             "X-CSRF-Token": csrfToken,
           },
+          signal: controller.signal,
           body: JSON.stringify({
             query: question,
             language: locale === "ar" ? "Arabic" : "English",
           }),
         },
       );
+      if (requestId !== askRequestId.current) return;
+      if (response.status === 401) {
+        await refreshSession();
+        return;
+      }
+      if (response.status === 403) {
+        setError("forbidden");
+        return;
+      }
       const data: unknown = await response.json();
-      if (!response.ok || !isAnswer(data)) throw new Error("Agent request failed");
+      if (!response.ok || !isAnswer(data, selectedCustomer)) {
+        throw new Error("Agent request failed");
+      }
       setAnswer(data);
     } catch {
-      setError("ask");
+      if (!controller.signal.aborted && requestId === askRequestId.current) {
+        setError("ask");
+      }
     } finally {
-      setAsking(false);
+      if (requestId === askRequestId.current) {
+        activeAskController.current = null;
+        setAsking(false);
+      }
     }
   }
 
@@ -173,6 +254,8 @@ export default function CustomersPage() {
             <p>{t("customers.loadError")}</p>
             <button type="button" onClick={() => void loadCustomers()}>{t("auth.session.retry")}</button>
           </div>
+        ) : customers.length === 0 && error === "forbidden" ? (
+          <p role="alert">{t("customers.accessDenied")}</p>
         ) : customers.length === 0 ? (
           <p>{t("customers.noCustomers")}</p>
         ) : (
@@ -183,6 +266,11 @@ export default function CustomersPage() {
                 <select
                   value={selectedCustomer}
                   onChange={(event) => {
+                    askRequestId.current += 1;
+                    activeAskController.current?.abort();
+                    activeAskController.current = null;
+                    setAsking(false);
+                    setError(null);
                     setSelectedCustomer(event.target.value);
                     setAnswer(null);
                   }}
@@ -213,6 +301,7 @@ export default function CustomersPage() {
 
             {asking && <p role="status" aria-live="polite">{t("customers.asking")}</p>}
             {error === "ask" && <p role="alert">{t("customers.askError")}</p>}
+            {error === "forbidden" && <p role="alert">{t("customers.accessDenied")}</p>}
             {answer && (
               <section className="memory-answer" aria-live="polite">
                 <h2>{t("customers.answer")}</h2>
@@ -224,13 +313,18 @@ export default function CustomersPage() {
                   ) : (
                     <ul>
                       {answer.memories_used.map((memory) => (
-                        <li key={memory.id}>
+                        <li id={`note-${memory.id}`} key={memory.id}>
                           <blockquote dir="auto">{memory.text}</blockquote>
                           <p>
                             <time dateTime={memory.created_at}>
                               {new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(memory.created_at))}
                             </time>
-                            <span className="memory-citation"> · {memory.citation.type}: {memory.citation.note_id}</span>
+                            <span className="memory-citation">
+                              {" · "}
+                              <a href={`#note-${memory.id}`}>
+                                {memory.citation.type}: {memory.citation.note_id}
+                              </a>
+                            </span>
                           </p>
                         </li>
                       ))}
