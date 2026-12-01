@@ -8,7 +8,7 @@
 - PR #119 was checked out locally as `review/pr-119-import`; it remains unapproved and unmerged for Ali's manual review and merge.
 - D52 records the confirmed import rule: reject existing tenant invoice numbers rather than silently updating financial records; PRD §10.1 now matches the API behavior.
 - Review fixes cover native Excel date cells, bounded upload/row reading, accurate valid-row counts, and malformed skip-row JSON returning HTTP 400.
-- Focused import tests passed: **21 passed, 4 PostgreSQL tests skipped** because `TEST_DATABASE_URL` is not configured. Ruff lint/format and `git diff --check` passed. PR CI for the updated head is pending.
+- Focused import tests passed: **21 passed, 4 PostgreSQL tests skipped** because `TEST_DATABASE_URL` is not configured. Ruff lint/format and `git diff --check` passed. PR CI for code commit `0134fa2` passed (backend lint/tests and frontend lint/tests); this status-only follow-up will receive the normal CI run.
 
 ## T-043 agent orchestrator (1 December 2026)
 
