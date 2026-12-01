@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { useLocale } from "../i18n/locale-provider";
@@ -22,25 +23,43 @@ type ShellProps = {
 
 export function Shell({ role, title, children }: ShellProps) {
   const { locale, t } = useLocale();
+  const pathname = usePathname();
   const items = getNavigationForRole(role);
 
   return (
-    <div className="app-shell">
-      <nav className="shell-sidebar" aria-label={t("navigation.primary")}>
+    <div
+      className="app-shell"
+      lang={locale}
+      dir={locale === "ar" ? "rtl" : "ltr"}
+    >
+      <aside className="shell-sidebar">
         <div className="shell-logo">
           {t("brand")}
           <span className="shell-logo-sub">{t("dashboard.logoSubtitle")}</span>
         </div>
-        <nav className="shell-nav">
+        <nav
+          className="shell-nav"
+          aria-label={t("navigation.primary")}
+        >
           <ul>
             {items.map((item) => (
               <li key={item.href}>
-                <Link href={item.href}>{t(item.label)}</Link>
+                <Link
+                  href={item.href}
+                  aria-current={
+                    pathname === item.href ||
+                    pathname?.startsWith(`${item.href}/`)
+                      ? "page"
+                      : undefined
+                  }
+                >
+                  {t(item.label)}
+                </Link>
               </li>
             ))}
           </ul>
         </nav>
-      </nav>
+      </aside>
       <main className="shell-main" lang={locale} dir={locale === "ar" ? "rtl" : "ltr"}>
         <header className="shell-top">
           <h1>{t(title)}</h1>
