@@ -60,6 +60,10 @@ Optional body: what and why, not how. Mention the task: Refs T-013.
 - At least **one approval** from the reviewer is needed. The author does not merge their own pull request without it.
 - **Merge method:** use "Create a merge commit" or "Rebase and merge". **Do not squash.** Squashing hides the individual commits, and those commits are how each person's work shows in the history (Decision Log, D37).
 - Delete the branch after merging.
+- After pulling the merged `main` branch locally, follow the update and cleanup
+  procedures in the [`README.md`](./README.md#6-update-after-a-merge-to-main).
+  Never use `-v`, `docker volume rm`, or `docker system prune --volumes` for routine
+  updates or cleanup.
 - For user-interface changes, add screenshots in **both Arabic and English**.
 
 ## 6. Reviewing
