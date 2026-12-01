@@ -255,7 +255,7 @@ def test_cleanup_failure_is_logged_without_masking_seed_error(
         fail_after_seeding_documents,
     )
 
-    with caplog.at_level(logging.ERROR, logger=seed_demo_module.__name__):
+    with caplog.at_level(logging.ERROR):
         with pytest.raises(RuntimeError, match="original seed failure"):
             _seed_demo_and_commit(
                 SeedTransactionSession(),

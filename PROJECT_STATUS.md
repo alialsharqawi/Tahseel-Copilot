@@ -20,7 +20,7 @@
 - CI pipeline for T-004: backend and frontend lint/test jobs on pull requests to `main`, with required status checks configured
 - Repository skeleton for T-002: `backend/`, `frontend/`, `data/`, `evals/`, and `deploy/` directories; `.env.example`; `.pre-commit-config.yaml`; and expanded `.gitignore` protections
 - Idea, scope, tiers, and non-goals (`docs/foundation/Tahseel_AI_Final_Concept.md`)
-- 49 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D49; D46 is approved)
+- 50 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D50; D46 is approved)
 - Detailed specification: scoring formulas, a 19-table data model, API, and acceptance criteria (`docs/technical/Tahseel_AI_PRD.md`, version 1.3)
 - User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`docs/USER_GUIDE.md`)
 - D43/D44 fix the MVP aging and DSO formulas and defer tenant-level reporting customization; T-013 remains independent of the settings service
@@ -43,7 +43,7 @@
 
 ## Next
 
-1. Close the remaining P1 dependency and integration gaps, starting with T-021 seed task, before treating P1 as fully complete
+1. Close the remaining P1 dependency and integration gaps after T-021 passes review and PostgreSQL verification, before treating P1 as fully complete
 2. Continue P2 in dependency order: T-015 priority, T-030 import, T-043 agent orchestration, and T-044 agent tools. Then complete note recall, conversation memory, drafts, the approval gate, collection tasks, queue/profile screens, and remaining dashboard integration.
 3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
 4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
@@ -188,6 +188,14 @@
 - UI browser verification via Chrome remote debugging could not be completed in this session (quota limit on browser subagent; Chrome remote debugging was not active on the host). The API-layer verification above confirms all data flows correctly.
 - Run command for demo seed: `docker compose exec backend python scripts/seed_demo.py`
 - Changed files: `backend/scripts/seed_demo.py`, `backend/tests/test_seed_demo.py`, `.env.example`, `README.md`, `backend/README.md`, `deploy/README.md`, `compose.yaml`, `PROJECT_STATUS.md`.
+
+## T-021 demo policy-document seeding (1 December 2026)
+
+- PR #117 adds repeatable tenant-scoped seeding for 20 synthetic policy documents, document chunks and embeddings, and two confirmed synthetic demo policy rules.
+- The demo rules reference SD-003 §3.1 for a 30-day escalation sample and SD-009 §9.1 for strategic-account sales coordination. D50 records that these are synthetic demo choices, not real-company policy or a resolution of deliberate corpus conflicts.
+- Repeat-run and filesystem-cleanup unit coverage is present. PostgreSQL integration assertions require `TEST_DATABASE_URL` and remain to be run as acceptance evidence.
+- The latest backend CI run found a cleanup-log assertion failure in `test_cleanup_failure_is_logged_without_masking_seed_error`; the assertion was broadened to capture root-level error logs and must be rerun in CI.
+- Changed files: `backend/scripts/seed_demo.py`, `backend/tests/test_seed_demo.py`, `.env.example`, `backend/README.md`, `docs/governance/Tahseel_AI_Decision_Log.md`, `PROJECT_STATUS.md`.
 
 ## T-014 risk engine (30 November 2026)
 
