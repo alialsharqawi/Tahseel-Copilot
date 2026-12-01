@@ -266,8 +266,12 @@ options. The fixture does not write to the database and is not a seed script.
 `scripts.seed_demo` seeds one demo tenant, Owner, Finance Manager, three Collector
 accounts, default PRD §11–12 `tenant_settings`, and tenant-linked synthetic
 customers, invoices, payments, and promises-to-pay from the canonical synthetic
-fixture/generator. Seeding is manual and is never executed automatically when the API
-starts.
+fixture/generator. It also loads the 20 approved synthetic policy documents from
+`data/policies/`, generates their tenant-scoped document chunks and embeddings,
+and creates one confirmed demo rule for strategic-account sales coordination.
+The corpus's conflicting escalation samples remain evidence for human review and
+do not seed an active threshold rule. Seeding is manual and is never executed
+automatically when the API starts.
 
 Before running the command, set local demo passwords in `.env` (or in your shell
 environment); passwords are never hardcoded or committed and must be at least 8
@@ -293,10 +297,16 @@ Or run locally from `backend/` with `DATABASE_URL` set:
 python -m scripts.seed_demo
 ```
 
-Repeat runs are non-destructive: existing tenant, user, settings, and receivables records
-with matching IDs are preserved without overwriting local edits, and missing records are
-inserted transactionally. Use `--help` to view `--tenant-id`, `--seed`,
-`--reference-date`, and `--fixture` options.
+Repeat runs are non-destructive: existing tenant, user, settings, and receivables
+records with matching IDs are preserved without overwriting local edits. Existing
+policy documents and confirmed rule edits are also preserved; missing chunks and
+database records participate in the database transaction, while source files are
+stored separately and cleanup is attempted on detected seed or commit failures;
+cleanup failures are logged. Abrupt process termination may still require storage
+reconciliation. The synthetic corpus is evaluation data, not authority for a real
+company policy. Embeddings require the configured `EMBEDDING_MODEL` and local model
+dependencies. Use `--help` to view `--tenant-id`, `--seed`, `--reference-date`,
+and `--fixture` options.
 
 PostgreSQL integration tests use `TEST_DATABASE_URL`. It must point to a
 disposable PostgreSQL database with pgvector enabled; the migration integration

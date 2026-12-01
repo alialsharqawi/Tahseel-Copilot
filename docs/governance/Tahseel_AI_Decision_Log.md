@@ -522,3 +522,9 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Not chosen:** Allowing Collectors to recalculate scores, or relying on frontend restrictions.
 - **Why:** Recalculation creates a risk-score record; the approved policy reserves that operation for managers while retaining assigned-customer visibility for Collector reads.
 - **Consequences:** The endpoint role policy is explicit and consistent with the D15/D30 matrix and API documentation.
+
+### D50. T-021 demo policy-rule seeding `[Delegated]`
+- **Chosen:** The demo seed may load the approved synthetic policy corpus and activate one synthetic-only confirmed rule for strategic-account sales coordination from SD-009 §9.1. The rule is confirmed by the synthetic Finance Manager and remains tenant-scoped. The corpus is evaluation data, not authority for real company policy.
+- **Not chosen:** Seeding an active escalation threshold from either SD-002 §2.1 (more than 15 overdue days) or SD-003 §3.1 (30 or more overdue days). These samples deliberately conflict and neither is selected as the demo tenant's authoritative threshold.
+- **Why:** T-021 needs a repeatable demo setup that exercises policy ingestion, chunks, embeddings, structured rule confirmation, and the strategic-account path without inventing a real company's credit policy or silently resolving a known conflict.
+- **Consequences:** The synthetic policy documents remain visibly labeled demo-only and their escalation conflict requires human review. Real tenants require their own source documents and Finance Manager-confirmed rules; the seed establishes no escalation threshold. Repeat runs preserve existing policy documents and rule edits.
