@@ -1,0 +1,319 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from datetime import date
+from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi import HTTPException, UploadFile
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from api.v1.imports import confirm_import, create_import_preview
+from auth.dependencies import AuthenticatedUser
+from auth.permissions import Role
+from db.models import Customer, Invoice, Payment, Tenant, User
+from db.tenant_access import TenantContext, TenantScopedDataAccess
+from services.data_import import encode_preview
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def test_preview_does_not_count_unmapped_only_rows_as_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "invoices.csv",
+                "Client,No,Issued,Due,Amount,Note\n,,,,,Unmapped data\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "No",
+                    "invoice_date": "Issued",
+                    "due_date": "Due",
+                    "invoice_amount": "Amount",
+                }
+            ),
+            None,
+            "",
+            EmptyAccess(),
+        )
+    )
+
+    assert result["row_count"] == 1
+    assert result["valid_rows"] == 0
+
+
+def test_confirm_rejects_non_array_skip_rows_with_bad_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+    token = encode_preview({"tenant_id": str(user.tenant_id)})
+
+    with pytest.raises(HTTPException) as error:
+        confirm_import(token, "1", "[]", user, None, None)
+
+    assert error.value.status_code == 400
+
+
+@pytest.fixture
+def postgres_session(monkeypatch: pytest.MonkeyPatch):
+    database_url = os.getenv("TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("Set TEST_DATABASE_URL to run import PostgreSQL integration tests.")
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    command.upgrade(Config(str(BACKEND_DIR / "alembic.ini")), "head")
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            session = Session(bind=connection, join_transaction_mode="create_savepoint")
+            try:
+                yield session
+            finally:
+                session.close()
+                transaction.rollback()
+    finally:
+        engine.dispose()
+
+
+def seed_owner(
+    session: Session, label: str
+) -> tuple[AuthenticatedUser, TenantScopedDataAccess]:
+    suffix = uuid4().hex
+    tenant = Tenant(name=f"T030 {label} {suffix}", industry="distribution")
+    session.add(tenant)
+    session.flush()
+    user = User(
+        tenant_id=tenant.id,
+        name=f"Synthetic {label}",
+        email=f"t030-{suffix}@example.test",
+        password_hash="synthetic-test-hash",
+        role=Role.OWNER.value,
+    )
+    session.add(user)
+    session.flush()
+    return (
+        AuthenticatedUser(user.id, tenant.id, user.name, user.email, Role.OWNER),
+        TenantScopedDataAccess(session, TenantContext(tenant.id)),
+    )
+
+
+def upload(filename: str, content: str) -> UploadFile:
+    return UploadFile(filename=filename, file=BytesIO(content.encode("utf-8")))
+
+
+def test_postgres_preview_is_read_only_confirm_persists_and_replay_is_blocked(
+    postgres_session: Session,
+) -> None:
+    user, access = seed_owner(postgres_session, "persist")
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "invoices.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount\n"
+                "Synthetic Co,INV-T030-1,2026-11-01,2026-12-15,10000\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "Invoice Number",
+                    "invoice_date": "Invoice Date",
+                    "due_date": "Due Date",
+                    "invoice_amount": "Invoice Amount",
+                }
+            ),
+            upload(
+                "payments.csv",
+                "Invoice Number,Payment Date,Amount\n"
+                "INV-T030-1,2026-11-15,2500\n"
+                "INV-T030-1,2026-11-28,1500\n",
+            ),
+            json.dumps(
+                {
+                    "invoice_number": "Invoice Number",
+                    "payment_date": "Payment Date",
+                    "amount": "Amount",
+                }
+            ),
+            access,
+        )
+    )
+    assert result["summary"]["outstanding_balance"] == "6000"
+    assert access.list(Invoice) == []
+    assert access.list(Payment) == []
+
+    persisted = confirm_import(
+        result["preview_token"], "[]", "[]", user, access, postgres_session
+    )
+    assert persisted["invoices_created"] == 1
+    assert persisted["payments_created"] == 2
+    invoice = postgres_session.scalar(
+        select(Invoice).where(Invoice.invoice_number == "INV-T030-1")
+    )
+    assert invoice is not None
+    assert invoice.paid_amount == Decimal("4000")
+    payments = access.list(Payment, Payment.invoice_id == invoice.id)
+    assert sum((item.amount for item in payments), Decimal("0")) == Decimal("4000")
+    with pytest.raises(HTTPException) as error:
+        confirm_import(
+            result["preview_token"], "[]", "[]", user, access, postgres_session
+        )
+    assert error.value.status_code == 409
+    assert len(access.list(Payment, Payment.invoice_id == invoice.id)) == 2
+
+
+def test_postgres_preview_reports_existing_invoice_without_writing(
+    postgres_session: Session,
+) -> None:
+    user, access = seed_owner(postgres_session, "duplicate")
+    customer = access.insert(
+        Customer,
+        {
+            "name": "Old customer",
+            "payment_terms": "Net 30",
+            "tier": "regular",
+            "status": "active",
+        },
+    )
+    access.insert(
+        Invoice,
+        {
+            "customer_id": customer.id,
+            "invoice_number": "INV-DUP",
+            "invoice_date": date(2026, 11, 1),
+            "due_date": date(2026, 12, 1),
+            "amount": Decimal("10.00"),
+            "paid_amount": Decimal("0.00"),
+            "status": "open",
+        },
+    )
+    before = len(access.list(Invoice))
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "invoices.csv",
+                "Client,No,Issued,Due,Amount\nAcme,INV-DUP,2026-11-01,2026-12-01,15\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "No",
+                    "invoice_date": "Issued",
+                    "due_date": "Due",
+                    "invoice_amount": "Amount",
+                }
+            ),
+            None,
+            "",
+            access,
+        )
+    )
+    assert any(error["field"] == "invoice_number" for error in result["errors"])
+    assert len(access.list(Invoice)) == before
+
+
+def test_postgres_preview_token_is_tenant_bound(
+    postgres_session: Session,
+) -> None:
+    user_a, access_a = seed_owner(postgres_session, "tenant-a")
+    user_b, access_b = seed_owner(postgres_session, "tenant-b")
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "invoices.csv",
+                "Client,No,Issued,Due,Amount\nAcme,INV-ISO,2026-11-01,2026-12-01,15\n",
+            ),
+            date(2026, 12, 1),
+            user_a,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "No",
+                    "invoice_date": "Issued",
+                    "due_date": "Due",
+                    "invoice_amount": "Amount",
+                }
+            ),
+            None,
+            "",
+            access_a,
+        )
+    )
+    with pytest.raises(HTTPException) as error:
+        confirm_import(
+            result["preview_token"], "[]", "[]", user_b, access_b, postgres_session
+        )
+    assert error.value.status_code == 404
+    assert access_b.list(Invoice) == []
+
+
+def test_postgres_failed_confirmation_rolls_back_customer_insert(
+    postgres_session: Session,
+) -> None:
+    user, access = seed_owner(postgres_session, "rollback")
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "invoices.csv",
+                "Client,No,Issued,Due,Amount\nNew Co,INV-ROLLBACK,2026-11-01,2026-12-01,15\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "No",
+                    "invoice_date": "Issued",
+                    "due_date": "Due",
+                    "invoice_amount": "Amount",
+                }
+            ),
+            None,
+            "",
+            access,
+        )
+    )
+
+    class FailingAccess(TenantScopedDataAccess):
+        def insert(self, model, values):
+            if model is Invoice:
+                raise RuntimeError("synthetic persistence failure")
+            return super().insert(model, values)
+
+    failing_access = FailingAccess(postgres_session, TenantContext(user.tenant_id))
+    with pytest.raises(RuntimeError, match="synthetic persistence failure"):
+        confirm_import(
+            result["preview_token"], "[]", "[]", user, failing_access, postgres_session
+        )
+    assert failing_access.list(Customer) == []
+    assert failing_access.list(Invoice) == []

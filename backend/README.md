@@ -2,6 +2,43 @@
 
 FastAPI application for authentication, tenant isolation, receivables, policy rules, agent tools, and audit logging.
 
+## Data import (T-030)
+
+`POST /api/v1/imports/preview` accepts multipart fields `file`, `mapping` (a JSON
+object from standard Tahseel field names to source headers), and `report_date`.
+It also accepts optional `payments_file` and `payments_mapping` fields. The
+payments mapping uses `invoice_number`, `payment_date`, and `amount`; multiple
+rows can refer to the same invoice.
+It accepts `.csv` and `.xlsx`/`.xlsm` files up to 10 MiB and 10,000 data rows.
+CSV decoding tries UTF-8, Windows Arabic (CP1256), Windows Western (CP1252), and
+Latin-1. Required fields are `customer_name`, `invoice_number`, `invoice_date`,
+`due_date`, and `invoice_amount`. Optional fields are `paid_amount`,
+`payment_date`, `sales_rep`, and `payment_terms`. Dates use ISO `YYYY-MM-DD`.
+
+The preview response gives row counts, row/field errors, unmapped-column
+warnings, mapped rows, and counts plus the as-of outstanding balance calculated
+by T-013. Preview does not write customers, invoices, or payments. It returns a
+signed, tenant-bound preview token that expires in 30 minutes. The token contains
+the staged rows, so clients should treat it as sensitive data.
+
+After reviewing and fixing the source file, `POST /api/v1/imports/confirm`
+accepts `preview_token` and optional `skip_rows` (JSON array of source row
+numbers, starting at 2), plus `skip_payment_rows` for the separate payments
+file. Confirmation rejects unskipped invalid rows and
+tenant-local duplicate invoice numbers, then saves the valid rows atomically.
+Import creates or matches customers by case-insensitive name, creates invoices,
+and creates a payment when both paid amount and payment date are supplied.
+Payments remain the source of truth; the preview balance uses T-013 and partial
+payments leave the invoice open. Only Owner and Finance Manager roles may
+preview or confirm imports. Failed persistence rolls back the transaction.
+Existing tenant invoice numbers are flagged during preview and rechecked during
+confirmation; confirming the same preview again therefore returns a conflict.
+
+If `mapping` is omitted, preview proposes a deterministic mapping for common
+header aliases and returns it as `suggested_mapping`; the caller can provide an
+edited mapping on the next preview. The API does not send file contents to an
+LLM.
+
 ## LLM client (T-040)
 
 `services.llm_client.LLMClient` is the shared async OpenRouter chat-completions
