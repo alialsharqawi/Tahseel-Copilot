@@ -297,6 +297,54 @@ permanently delete the database and Caddy state after verifying a backup.
 More deployment details are in `deploy/README.md`. The frontend and backend can also be
 run separately using `frontend/README.md` and `backend/README.md`.
 
+### 6. Update after a merge to `main`
+
+Do not delete containers or volumes just because `main` changed. First update the
+repository and rebuild only when the application files or Docker dependencies changed:
+
+```bash
+git switch main
+git pull --ff-only origin main
+docker compose up -d --build
+docker compose ps
+```
+
+If a pull request contains an Alembic migration, apply it after the backend is running:
+
+```bash
+docker compose exec backend alembic upgrade head
+```
+
+Do not run downgrade or reset commands against a shared database. Check the migration
+PR and back up PostgreSQL first when a migration changes existing data.
+`docker compose up -d --build` recreates only containers whose configuration or image
+changed. It leaves the named database, policy-document, Caddy, and embedding volumes
+attached. A normal rebuild does not require `docker compose down`.
+
+### 7. Disk and build cleanup
+
+Containers use little writable disk; Docker images and build cache usually use the most
+space. Inspect usage before cleanup:
+
+```bash
+docker system df
+docker ps --size
+docker volume ls
+```
+
+For routine cleanup, remove only unused build cache and dangling images:
+
+```bash
+docker builder prune -f
+docker image prune -f
+```
+
+These commands do not remove running containers or named volumes. Do not use
+`docker system prune --volumes`, `docker volume rm`, or `docker compose down -v`
+unless the data-loss impact has been reviewed and the database backup is verified.
+Use `docker compose down` only to stop and remove the Compose containers while keeping
+all named volumes.
+
 ### Database backup and restore
 
 Create a PostgreSQL custom-format backup from the running database. Keep backups

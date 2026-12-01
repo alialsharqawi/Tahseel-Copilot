@@ -1,7 +1,20 @@
 # Project Status
 
-**Last updated:** 1 December 2026
+**Last updated:** 2 December 2026
 **Phase:** P1 setup and data foundation is substantially complete; P2 is under way and the Core vertical slice is not yet complete. The checked-out `origin/main` history includes PR #111 (T-045 Customer Memory API), PR #112 (T-014 risk scoring), and PR #113 (T-017 cash forecasting). T-013 receivables, T-016 tenant settings, T-041 policy ingestion, and T-042 policy retrieval are also complete. D47 and the T-099/T-100 backlog rows merged in PR #104. The Core vertical slice still needs priority, import, agent orchestration/tools, memory recall, drafts, approval, tasks, and key customer/queue screens. **Final defense: Tuesday, 15 December 2026.**
+
+## 2 December 2026 local Docker operations
+
+- The original repository was rebuilt and recreated in Docker Compose, with no
+  `git` or application-code changes.
+- Database migrations were applied with `docker compose exec backend alembic upgrade head`.
+- The original `db`, `backend`, `frontend`, and `proxy` services were healthy on
+  their configured ports.
+- Docker build cache cleanup reclaimed 7.085 GB. It used `docker builder prune -f`
+  and `docker image prune -f`; running containers and named volumes were preserved.
+- Merge-update and disk-cleanup procedures are documented in `README.md`. Members must
+  not use `-v`, `docker volume rm`, or `docker system prune --volumes` for routine
+  updates or cleanup.
 
 ## T-030 import API PR review (1 December 2026)
 
