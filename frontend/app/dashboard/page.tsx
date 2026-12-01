@@ -239,6 +239,32 @@ function formatMoneyCompact(
   return `${currency} ${scaled}${suffix}`;
 }
 
+function MoneyAmount({
+  value,
+  locale,
+  currency,
+}: {
+  value: DecimalString;
+  locale: Locale;
+  currency: string;
+}) {
+  const exactAmount = `${currency} ${value}`;
+
+  return (
+    <span
+      className="dashboard-money"
+      dir="ltr"
+      tabIndex={0}
+      aria-label={exactAmount}
+      data-exact={exactAmount}
+    >
+      <span aria-hidden="true">
+        {formatMoneyCompact(value, locale, currency)}
+      </span>
+    </span>
+  );
+}
+
 function formatPercentage(value: DecimalString | null): string {
   if (value === null || !/^-?\d+(?:\.\d+)?$/.test(value)) {
     return "N/A";
@@ -528,16 +554,12 @@ export default function ExecutiveDashboardPage() {
                   >
                     <article className="dashboard-card kpi">
                       <h2>{t("dashboard.metric.totalReceivables")}</h2>
-                      <p
-                        className="dashboard-value"
-                        dir="ltr"
-                        title={dashboard.kpis.total_receivables}
-                      >
-                        {formatMoneyCompact(
-                          dashboard.kpis.total_receivables,
-                          locale,
-                          t("dashboard.currency"),
-                        )}
+                      <p className="dashboard-value">
+                        <MoneyAmount
+                          value={dashboard.kpis.total_receivables}
+                          locale={locale}
+                          currency={t("dashboard.currency")}
+                        />
                       </p>
                       <p className="dashboard-subtitle">
                         {t("dashboard.metric.subtitleTotalReceivables")}
@@ -545,16 +567,12 @@ export default function ExecutiveDashboardPage() {
                     </article>
                     <article className="dashboard-card kpi">
                       <h2>{t("dashboard.metric.overdueReceivables")}</h2>
-                      <p
-                        className="dashboard-value"
-                        dir="ltr"
-                        title={dashboard.kpis.overdue_receivables}
-                      >
-                        {formatMoneyCompact(
-                          dashboard.kpis.overdue_receivables,
-                          locale,
-                          t("dashboard.currency"),
-                        )}
+                      <p className="dashboard-value">
+                        <MoneyAmount
+                          value={dashboard.kpis.overdue_receivables}
+                          locale={locale}
+                          currency={t("dashboard.currency")}
+                        />
                       </p>
                       <p className="dashboard-subtitle">
                         {t("dashboard.metric.subtitleOverdue").replace(
@@ -565,20 +583,14 @@ export default function ExecutiveDashboardPage() {
                     </article>
                     <article className="dashboard-card kpi">
                       <h2>{t("dashboard.metric.highRiskExposure")}</h2>
-                      <p
-                        className="dashboard-value"
-                        dir="ltr"
-                        title={
-                          dashboard.kpis.high_risk_exposure.value ?? undefined
-                        }
-                      >
+                      <p className="dashboard-value">
                         {dashboard.kpis.high_risk_exposure.availability === "available" &&
                         dashboard.kpis.high_risk_exposure.value !== null
-                          ? formatMoneyCompact(
-                              dashboard.kpis.high_risk_exposure.value,
-                              locale,
-                              t("dashboard.currency"),
-                            )
+                          ? <MoneyAmount
+                              value={dashboard.kpis.high_risk_exposure.value}
+                              locale={locale}
+                              currency={t("dashboard.currency")}
+                            />
                           : t("dashboard.notAvailable")}
                       </p>
                       <p className="dashboard-subtitle">
@@ -634,15 +646,13 @@ export default function ExecutiveDashboardPage() {
 
                             return (
                               <>
-                                <p
-                                  title={
-                                    available && expected !== null
-                                      ? expected
-                                      : undefined
-                                  }
-                                >
+                                <p>
                                   {available && expected !== null
-                                    ? formatMoneyCompact(expected, locale, t("dashboard.currency"))
+                                    ? <MoneyAmount
+                                        value={expected}
+                                        locale={locale}
+                                        currency={t("dashboard.currency")}
+                                      />
                                     : t("dashboard.notAvailable")}
                                 </p>
                                 <p>
@@ -650,7 +660,19 @@ export default function ExecutiveDashboardPage() {
                                   {available &&
                                   window.low !== null &&
                                   window.high !== null
-                                    ? `${formatMoneyCompact(window.low, locale, t("dashboard.currency"))} – ${formatMoneyCompact(window.high, locale, t("dashboard.currency"))}`
+                                    ? <>
+                                        <MoneyAmount
+                                          value={window.low}
+                                          locale={locale}
+                                          currency={t("dashboard.currency")}
+                                        />{" "}
+                                        –{" "}
+                                        <MoneyAmount
+                                          value={window.high}
+                                          locale={locale}
+                                          currency={t("dashboard.currency")}
+                                        />
+                                      </>
                                     : t("dashboard.notAvailable")}
                                 </p>
                                 <p>
@@ -685,14 +707,18 @@ export default function ExecutiveDashboardPage() {
                                 {formatBucketLabel(bucket, t)}
                               </th>
                               <td>
-                                <span dir="ltr" title={bucket.total}>
-                                  {formatMoneyCompact(bucket.total, locale, t("dashboard.currency"))}
-                                </span>
+                                <MoneyAmount
+                                  value={bucket.total}
+                                  locale={locale}
+                                  currency={t("dashboard.currency")}
+                                />
                               </td>
                               <td>
-                                <span dir="ltr" title={bucket.disputed}>
-                                  {formatMoneyCompact(bucket.disputed, locale, t("dashboard.currency"))}
-                                </span>
+                                <MoneyAmount
+                                  value={bucket.disputed}
+                                  locale={locale}
+                                  currency={t("dashboard.currency")}
+                                />
                                 <small className="dashboard-subtotal-note">
                                   {t("dashboard.aging.includedInTotal")}
                                 </small>
@@ -733,22 +759,18 @@ export default function ExecutiveDashboardPage() {
                                   <td>{index + 1}</td>
                                   <th scope="row">{account.customer_name}</th>
                                   <td>
-                                    <span dir="ltr" title={account.overdue_amount}>
-                                      {formatMoneyCompact(
-                                        account.overdue_amount,
-                                        locale,
-                                        t("dashboard.currency"),
-                                      )}
-                                    </span>
+                                    <MoneyAmount
+                                      value={account.overdue_amount}
+                                      locale={locale}
+                                      currency={t("dashboard.currency")}
+                                    />
                                   </td>
                                   <td>
-                                    <span dir="ltr" title={account.disputed_overdue_amount}>
-                                      {formatMoneyCompact(
-                                        account.disputed_overdue_amount,
-                                        locale,
-                                        t("dashboard.currency"),
-                                      )}
-                                    </span>
+                                    <MoneyAmount
+                                      value={account.disputed_overdue_amount}
+                                      locale={locale}
+                                      currency={t("dashboard.currency")}
+                                    />
                                     <small className="dashboard-subtotal-note">
                                       {t("dashboard.aging.includedInTotal")}
                                     </small>

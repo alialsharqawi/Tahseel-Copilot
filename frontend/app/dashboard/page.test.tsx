@@ -248,6 +248,13 @@ describe("ExecutiveDashboardPage", () => {
     renderDashboard();
 
     await screen.findByText("EGP 9007.2T");
+    const exactMoney = screen.getByLabelText("EGP 9007199254740993.05");
+    exactMoney.focus();
+    expect(document.activeElement).toBe(exactMoney);
+    expect(exactMoney.getAttribute("data-exact")).toBe(
+      "EGP 9007199254740993.05",
+    );
+
     expect(screen.getAllByText("EGP 74.85").length).toBeGreaterThan(1);
     expect(screen.getAllByText("EGP 25.25").length).toBeGreaterThan(1);
     expect(screen.getByText("37.5% of receivables")).toBeTruthy();
@@ -340,7 +347,10 @@ describe("ExecutiveDashboardPage", () => {
     expect(screen.getByText("EGP 100.00")).toBeTruthy();
     expect(screen.getByText("EGP 350.00")).toBeTruthy();
     expect(
-      screen.getByText("Range: EGP 80.00 – EGP 120.00"),
+      screen.getByText(
+        (_, element) =>
+          element?.textContent === "Range: EGP 80.00 – EGP 120.00",
+      ),
     ).toBeTruthy();
     expect(
       screen.getByText("Confidence: medium"),

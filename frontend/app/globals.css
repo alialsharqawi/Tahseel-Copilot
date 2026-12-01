@@ -244,6 +244,40 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.dashboard-money {
+  position: relative;
+  white-space: nowrap;
+}
+
+.dashboard-money:focus-visible {
+  border-radius: 0.2rem;
+  outline: 3px solid #34704e;
+  outline-offset: 3px;
+}
+
+.dashboard-money::after {
+  content: attr(data-exact);
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + 0.35rem);
+  inset-inline-start: 0;
+  display: none;
+  padding-block: 0.35rem;
+  padding-inline: 0.5rem;
+  border: 1px solid #b8c9bd;
+  border-radius: 0.35rem;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(23 49 38 / 18%);
+  font-size: 0.875rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.dashboard-money:hover::after,
+.dashboard-money:focus-visible::after {
+  display: block;
+}
+
 .dashboard-section {
   margin-block-start: 1rem;
 }
@@ -388,6 +422,7 @@ button:disabled {
 .shell-main {
   display: flex;
   flex-direction: column;
+  min-inline-size: 0;
   padding: 0;
   margin: 0;
 }
@@ -438,4 +473,51 @@ button:disabled {
   padding-inline-end: 24px;
   overflow: auto;
   min-block-size: 0;
+}
+
+@media (max-width: 40rem) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell-sidebar {
+    padding-block: 0.75rem;
+  }
+
+  .shell-logo {
+    padding-block-end: 0.5rem;
+    border-block-end: 0;
+    margin-block-end: 0.25rem;
+  }
+
+  .shell-nav {
+    min-inline-size: 0;
+    overflow-x: auto;
+  }
+
+  .shell-nav ul {
+    width: max-content;
+    min-inline-size: 100%;
+    flex-direction: row;
+  }
+
+  .shell-nav a {
+    border-inline-start: 0;
+    border-block-end: 3px solid transparent;
+  }
+
+  .shell-nav a[aria-current="page"] {
+    border-inline-start-color: transparent;
+    border-block-end-color: #4fc3f7;
+  }
+
+  .shell-top {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding-inline: 1rem;
+  }
+
+  .shell-content {
+    padding-inline: 1rem;
+  }
 }
