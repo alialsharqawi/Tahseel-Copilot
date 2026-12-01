@@ -25,7 +25,8 @@ fallback + `LLMRequestError` apply; no extra orchestrator retry.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -35,6 +36,7 @@ from services.number_check import (
     OUTCOME_UNSUPPORTED,
     PostCheckResult,
     ProvenanceEntry,
+    ValueMatch,
     post_check,
     provenance_from_result,
 )
@@ -48,6 +50,7 @@ from services.tool_logging import (
 )
 from services.tool_registry import (
     REJECT_INVALID_CALL_ID,
+    REJECT_RUN_TERMINATED,
     REJECT_TOOL_LIMIT,
     ToolContext,
     ToolOutcome,
@@ -171,12 +174,15 @@ async def run_agent(
                     "tool_calls": tool_calls,
                 }
             )
-            for call in tool_calls:
+            for index, call in enumerate(tool_calls):
                 if tool_invocations >= MAX_TOOL_INVOCATIONS:
                     # cap reached: requested invocation NOT executed; rejected
                     # request + termination recorded append-only; no tool retry
                     return _finish_tool_limit(
-                        agent_run, access, user.id, rejected_call=call
+                        agent_run,
+                        access,
+                        user.id,
+                        rejected_calls=tool_calls[index:],
                     )
                 tool_invocations += 1
                 name, raw_args, call_id = _parse_call(call)
@@ -196,6 +202,14 @@ async def run_agent(
                         user_id=user.id,
                         agent_run=agent_run,
                         outcome=outcome,
+                    )
+                    _log_rejected_calls(
+                        access,
+                        user_id=user.id,
+                        agent_run=agent_run,
+                        rejected_calls=tool_calls[index + 1 :],
+                        reason=REJECT_RUN_TERMINATED,
+                        message="Run terminated after a malformed tool call; request not executed.",
                     )
                     agent_run.status = STATUS_FAILED
                     agent_run.output = {
@@ -308,6 +322,10 @@ async def run_agent(
                 checked=recheck.checked,
                 repair_attempted=True,
             )
+        elif recheck.passed:
+            added_claims = _repair_added_claims(check, recheck, provenance)
+            if added_claims:
+                recheck = _mark_repair_additions(recheck, added_claims)
         log_post_check(
             access,
             user_id=user.id,
@@ -369,26 +387,21 @@ def _finish_tool_limit(
     agent_run: AgentRun,
     access: TenantScopedDataAccess,
     user_id: UUID,
-    rejected_call: Any | None = None,
+    rejected_calls: list[Any],
 ) -> AgentResult:
     # requested-after-cap invocation is NOT executed; rejected request +
     # termination recorded append-only; no raw arguments/results persisted
-    name, _raw_args, call_id = _parse_call(rejected_call)
-    tool_name = name if isinstance(name, str) else ""
-    rejected = ToolOutcome(
-        success=False,
-        schema_valid_input=False,
-        schema_valid_output=False,
-        result=None,
-        error=(
+    _log_rejected_calls(
+        access,
+        user_id=user_id,
+        agent_run=agent_run,
+        rejected_calls=rejected_calls,
+        reason=REJECT_TOOL_LIMIT,
+        message=(
             "Tool invocation rejected: maximum of 8 tool invocations per run "
             "reached; this request was not executed."
         ),
-        rejected_reason=REJECT_TOOL_LIMIT,
-        tool_call_id=call_id,
-        tool_name=tool_name,
     )
-    log_tool_call(access, user_id=user_id, agent_run=agent_run, outcome=rejected)
     log_tool_limit_exceeded(
         access,
         user_id=user_id,
@@ -407,6 +420,133 @@ def _finish_tool_limit(
         agent_run_id=agent_run.id,
         post_check=None,
         tool_calls=list(agent_run.tools_used or []),
+    )
+
+
+def _log_rejected_calls(
+    access: TenantScopedDataAccess,
+    *,
+    user_id: UUID,
+    agent_run: AgentRun,
+    rejected_calls: list[Any],
+    reason: str,
+    message: str,
+) -> None:
+    for rejected_call in rejected_calls:
+        name, _raw_args, call_id = _parse_call(rejected_call)
+        tool_name = name if isinstance(name, str) else ""
+        rejected = ToolOutcome(
+            success=False,
+            schema_valid_input=False,
+            schema_valid_output=False,
+            result=None,
+            error=message,
+            rejected_reason=reason,
+            tool_call_id=call_id,
+            tool_name=tool_name,
+        )
+        log_tool_call(access, user_id=user_id, agent_run=agent_run, outcome=rejected)
+
+
+def _repair_added_claims(
+    original: PostCheckResult,
+    repaired: PostCheckResult,
+    provenance: list[ProvenanceEntry],
+) -> list[int]:
+    original_claims = {
+        (
+            value.kind,
+            value.normalized,
+            value.unit,
+            value.value if value.normalized is None else None,
+        )
+        for value in original.checked
+    }
+    added: list[int] = []
+    for index, value in enumerate(repaired.checked):
+        key = (
+            value.kind,
+            value.normalized,
+            value.unit,
+            value.value if value.normalized is None else None,
+        )
+        if key in original_claims or _is_canonical_restatement(
+            value, original.checked, provenance
+        ):
+            continue
+        added.append(index)
+    return added
+
+
+def _is_canonical_restatement(
+    value: ValueMatch,
+    original_values: tuple[ValueMatch, ...],
+    provenance: list[ProvenanceEntry],
+) -> bool:
+    if (
+        value.source_pointer is None
+        or value.kind not in {"number", "percentage"}
+        or value.normalized is None
+    ):
+        return False
+    try:
+        repaired_number = Decimal(value.normalized)
+    except InvalidOperation:
+        return False
+    for original in original_values:
+        if original.reason != "ambiguous_format" or original.kind != value.kind:
+            continue
+        token = original.value.removesuffix("%").lstrip("+-")
+        if token.count(",") != 1 or "." in token:
+            continue
+        integer_part, fraction_part = token.split(",", maxsplit=1)
+        if (
+            not integer_part.isdigit()
+            or not 1 <= len(integer_part) <= 3
+            or not fraction_part.isdigit()
+            or len(fraction_part) != 3
+        ):
+            continue
+        digits = "".join(
+            character
+            for character in original.value
+            if character.isascii() and character.isdecimal()
+        )
+        if not digits:
+            continue
+        try:
+            original_digits = Decimal(digits)
+        except InvalidOperation:
+            continue
+        if original.unit != value.unit:
+            continue
+        if repaired_number != original_digits:
+            continue
+        if any(
+            entry.kind == value.kind
+            and entry.source_pointer == value.source_pointer
+            and Decimal(entry.normalized) == repaired_number
+            for entry in provenance
+        ):
+            return True
+    return False
+
+
+def _mark_repair_additions(
+    check: PostCheckResult, added_claims: list[int]
+) -> PostCheckResult:
+    checked = list(check.checked)
+    for index in added_claims:
+        checked[index] = replace(
+            checked[index],
+            matched=False,
+            source_pointer=None,
+            reason="repair_added_numeric_claim",
+        )
+    return PostCheckResult(
+        outcome=OUTCOME_UNSUPPORTED,
+        checked=tuple(checked),
+        repair_attempted=True,
     )
 
 

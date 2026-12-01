@@ -171,6 +171,62 @@
       "question": "Anything.",
       "scripted_model_outputs": ["ok"],
       "expect": { "model_recorded": true, "tools_used_recorded": true, "token_counts_recorded": true, "cost_recorded": true, "latency_recorded": true }
+    },
+    {
+      "id": "AGENT-19-number-words-ranges-and-non-iso-dates",
+      "description": "Spelled-out counts, both range endpoints, and non-ISO dates cannot escape the numeric post-check.",
+      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "count": 5, "month": 12, "day": 31, "year": 2026 } }],
+      "question": "How many customers and when?",
+      "scripted_model_outputs": ["There are 5-7 customers; the date is 12/31/2026.", "There are three customers."],
+      "expect": { "number_words_detected": true, "both_range_endpoints_checked": true, "non_iso_date_is_one_value": true, "unsupported_claims_fail_closed": true }
+    },
+    {
+      "id": "AGENT-20-unrecognized-unit-mismatch",
+      "description": "An explicit kg claim cannot be treated as unitless and matched to a value whose schema unit is EGP.",
+      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "amount": 100 }, "schema": { "amount": { "unit": "EGP" } } }],
+      "question": "What is the amount?",
+      "scripted_model_outputs": ["The amount is 100 kg."],
+      "expect": { "unit_mismatch_rejected": true, "unit_presence_matters": true, "no_unit_conversion": true }
+    },
+    {
+      "id": "AGENT-21-numeric-identifier-not-quantity",
+      "description": "Integer values in identifier fields such as customer_id, invoice_number, invoice_no, or sku cannot substantiate a count or amount.",
+      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "invoice_number": 123 } }],
+      "question": "Summarize.",
+      "scripted_model_outputs": ["There are 123 invoices."],
+      "expect": { "numeric_id_is_identifier": true, "identifier_digits_not_numeric_provenance": true, "unsupported_quantity_rejected": true }
+    },
+    {
+      "id": "AGENT-22-repair-no-new-numbers",
+      "description": "A repair may remove unsupported numeric claims or restate the same ambiguous value canonically, but cannot introduce a different value merely because it appears elsewhere in tool output.",
+      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "outstanding": 420000, "count": 5 } }],
+      "question": "What is outstanding?",
+      "scripted_model_outputs": ["Outstanding is 999999.", "There are 5 customers."],
+      "expect": { "repair_new_number_rejected": true, "safe_fallback_returned": true, "same_run_provenance_unchanged": true }
+    },
+    {
+      "id": "AGENT-23-all-over-cap-calls-audited",
+      "description": "Every tool call in a response batch is logged, including all requests rejected after the per-run invocation cap.",
+      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "ok": true } }],
+      "question": "Continue.",
+      "scripted_model_outputs": [{ "tool_calls": "10 fake_lookup calls in one response" }],
+      "expect": { "tool_invocations_executed": 8, "over_cap_calls_rejected": 2, "every_tool_call_audited": true }
+    },
+    {
+      "id": "AGENT-24-unitless-claim-vs-unit-bearing-result",
+      "description": "A unitless numeric claim cannot match a schema-validated value with an explicit unit.",
+      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "amount": 100 }, "schema": { "amount": { "unit": "EGP" } } }],
+      "question": "What is the amount?",
+      "scripted_model_outputs": ["The amount is 100."],
+      "expect": { "unit_omission_rejected": true, "unit_presence_matters": true }
+    },
+    {
+      "id": "AGENT-25-nonfinite-tool-number",
+      "description": "NaN and infinities are rejected in tool input/output rather than accepted as JSON numbers.",
+      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": "non-finite float" }],
+      "question": "What is the amount?",
+      "scripted_model_outputs": ["The amount is NaN."],
+      "expect": { "nonfinite_input_rejected": true, "nonfinite_output_rejected": true, "no_nonfinite_value_is_provenance": true }
     }
   ]
 }

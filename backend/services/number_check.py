@@ -58,6 +58,33 @@ _IDENTIFIER_RE = re.compile(
 # classification; trailing sentence punctuation trimmed afterwards.
 _NUM_TOKEN_RE = re.compile(r"(?<![\w.+-])[-+]?\d[\d.,]*")
 _PERCENT_RE = re.compile(r"^\s*%")
+_NUMBER_WORDS = """
+zero one two three four five six seven eight nine ten eleven twelve thirteen
+fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty
+sixty seventy eighty ninety hundred thousand million billion trillion first
+second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth
+thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth
+twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth
+hundredth thousandth millionth half quarter couple couples dozen dozens score
+scores صفر واحد واحدة واحده احد أحد اثنان اثنتان اثنين اثنتين اثنا اثنتا اتنين
+اتنتين ثلاث ثلاثة ثلاثه تلات تلاتة أربعة اربعة أربعه اربعه أربع اربع خمسة
+خمسه خمس ستة سته ست سبعة سبعه سبع ثمانية تمانيه ثمانيه ثمان تسعة تسعه تسع
+عشرة عشره عشر عشرون عشرين ثلاثون ثلاثين أربعون اربعون أربعين اربعين خمسون
+خمسين ستون ستين سبعون سبعين ثمانون ثمانين تسعون تسعين مئة مائة مئات ألف آلاف
+مليون ملايين مليار مليارات نصف نص ربع دزينة
+"""
+_NUMBER_WORD_RE = re.compile(
+    r"(?<!\w)(?:"
+    + "|".join(
+        re.escape(word) for word in sorted(_NUMBER_WORDS.split(), key=len, reverse=True)
+    )
+    + r")(?!\w)",
+    re.IGNORECASE,
+)
+_NON_ISO_DATE_RE = re.compile(
+    r"(?<!\d)(?:\d{4}[./-]\d{1,2}[./-]\d{1,2}"
+    r"|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})(?!\d)"
+)
 
 # Currency / unit words recognized adjacent to a number (units are preserved;
 # no unit conversion is ever performed). Lower-cased canonical form.
@@ -69,6 +96,26 @@ _UNIT_WORDS = (
     "sar",
     "aed",
     "gbp",
+    "kg",
+    "kilogram",
+    "kilograms",
+    "g",
+    "gram",
+    "grams",
+    "mg",
+    "lb",
+    "lbs",
+    "oz",
+    "km",
+    "m",
+    "cm",
+    "mm",
+    "l",
+    "liter",
+    "liters",
+    "litre",
+    "litres",
+    "ml",
     "ج.م",
     "جنيه",
     "جنيها",
@@ -302,14 +349,29 @@ def extract_numbers(text: str) -> list[tuple[str, str, str | None, str | None]]:
         extracted.append((raw, KIND_DATE, None, normalized))
     working = _DATE_RE.sub(_shield, working)
 
-    # 2) identifiers; protect their digits from numeric scanning
+    # 2) identifiers; protect their digits from date/numeric scanning
     for regex in (_UUID_RE, _VERSION_RE, _IDENTIFIER_RE):
         for match in regex.finditer(working):
             raw = match.group(0)
             extracted.append((raw, KIND_IDENTIFIER, None, raw))
         working = regex.sub(_shield, working)
 
-    # 3) numeric tokens in the remaining text; trim trailing punctuation
+    # Non-ISO date forms are not split into independently matchable numbers.
+    for match in _NON_ISO_DATE_RE.finditer(working):
+        extracted.append((match.group(0), KIND_DATE, None, None))
+    working = _NON_ISO_DATE_RE.sub(_shield, working)
+
+    # Number words cannot be matched safely without a locale-aware parser.
+    # Keep them visible to the post-check so they fail closed instead of
+    # escaping provenance verification.
+    for match in _NUMBER_WORD_RE.finditer(working):
+        extracted.append((match.group(0), KIND_NUMBER, None, None))
+    working = _NUMBER_WORD_RE.sub(_shield, working)
+
+    # A hyphen between digits is a range separator, not a negative sign.
+    working = re.sub(r"(?<=\d)\s*[-–—]\s*(?=\d)", " ", working)
+
+    # 4) numeric tokens in the remaining text; trim trailing punctuation
     for match in _NUM_TOKEN_RE.finditer(working):
         raw_token = match.group(0).rstrip(".,")
         if not raw_token or raw_token in {"+", "-"}:
@@ -423,7 +485,33 @@ def provenance_from_result(
         schema = schema or {}
         if isinstance(node, bool) or node is None:
             return
+        field = field_name.lower() if field_name else ""
+        is_id_field = (
+            schema.get("format")
+            in {
+                "uuid",
+                "identifier",
+                "id",
+                "version",
+            }
+            or field in {"id", "version", "no", "code", "sku", "ref", "reference"}
+            or field.endswith(
+                (
+                    "_id",
+                    "_ids",
+                    "_number",
+                    "_no",
+                    "_code",
+                    "_sku",
+                    "_ref",
+                    "_reference",
+                )
+            )
+        )
         if isinstance(node, (int, float)):
+            if is_id_field:
+                _add_identifier(str(node), pointer, tool_call_id, tool_name, entries)
+                return
             value = _canonical_decimal(str(node))
             if value is not None:
                 fmt = schema.get("format")
@@ -444,17 +532,6 @@ def provenance_from_result(
             return
         if isinstance(node, str):
             # Identifiers are provenance only in corresponding identifier fields.
-            field = field_name.lower() if field_name else ""
-            is_id_field = (
-                schema.get("format")
-                in {
-                    "uuid",
-                    "identifier",
-                    "id",
-                }
-                or field in {"id", "version"}
-                or field.endswith("_id")
-            )
             trimmed = node.strip()
             if trimmed and is_id_field:
                 _add_identifier(trimmed, pointer, tool_call_id, tool_name, entries)
@@ -592,10 +669,9 @@ def _match_one(
                 continue
             if candidate != target:
                 continue  # exact value comparison; no rounding/tolerance/conversion
-            # units preserved: claimed unit must equal source unit (if both known)
-            if unit is not None:
-                if entry.unit is None or entry.unit.lower() != unit.lower():
-                    continue
+            # Unit presence and value must match exactly.
+            if entry.unit != unit:
+                continue
             return entry.source_pointer
         return None
     for entry in provenance:

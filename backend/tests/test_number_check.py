@@ -33,7 +33,7 @@ def test_extracts_amounts_counts_percentages_durations() -> None:
 
 
 def test_ignores_only_markdown_list_numbering() -> None:
-    text = "1. first item\n2. second item\nThere are 3 customers."
+    text = "1. item\n2. item\nThere are 3 customers."
     nums = extract_numbers(text)
     assert [n[0] for n in nums if n[1] == KIND_NUMBER] == ["3"]
 
@@ -79,6 +79,28 @@ def test_ambiguous_grouping_not_split_or_guessed() -> None:
     assert token[0] == "1,234" and token[3] is None  # ambiguous, not normalized
 
 
+def test_number_words_and_range_endpoints_cannot_bypass_provenance() -> None:
+    word_result = post_check("There are three customers.", [])
+    assert not word_result.passed
+    assert word_result.checked[0].value == "three"
+
+    provenance = _prov({"count": 5})
+    range_result = post_check("There are 5-7 customers.", provenance)
+    assert not range_result.passed
+    assert [value.value for value in range_result.checked] == ["5", "7"]
+
+    arabic_result = post_check("يوجد ثلاثة عملاء.", [])
+    assert not arabic_result.passed
+
+
+def test_non_iso_date_is_checked_as_one_value_not_split() -> None:
+    provenance = _prov({"month": 12, "day": 31, "year": 2026})
+    result = post_check("Due 12/31/2026.", provenance)
+    assert not result.passed
+    assert len(result.checked) == 1
+    assert result.checked[0].kind == KIND_DATE
+
+
 # ---------- matching ----------
 
 
@@ -100,7 +122,15 @@ def test_units_preserved_no_unit_conversion() -> None:
     )
     assert not post_check("100.00 USD.", prov).passed  # no unit conversion
     assert not post_check("100.00 EGP.", prov).passed  # sibling currency not inferred
+    assert not post_check("100.00 kg.", prov).passed  # unknown unit is not unitless
     assert post_check("100.00.", prov).passed  # unitless claim matches value
+    schema_unit_prov = _prov(
+        {"amount": 100},
+        {"properties": {"amount": {"type": "number", "unit": "EGP"}}},
+    )
+    assert not post_check("100.", schema_unit_prov).passed
+    assert post_check("100 EGP.", schema_unit_prov).passed
+    assert not post_check("100 kg.", schema_unit_prov).passed
 
 
 def test_percentage_preserved_against_percentage_source() -> None:
@@ -178,6 +208,28 @@ def test_identifier_digits_never_substantiate_number() -> None:
     assert not post_check("The customer has outstanding 001.", prov).passed
     numeric_id_prov = _prov({"customer_id": "001"})
     assert not post_check("The customer has outstanding 1.", numeric_id_prov).passed
+
+
+def test_integer_identifier_field_never_substantiates_quantity() -> None:
+    identifier_fields = (
+        "customer_id",
+        "invoice_number",
+        "customer_number",
+        "invoice_no",
+        "sku",
+    )
+    for field in identifier_fields:
+        schema = {
+            "type": "object",
+            "properties": {field: {"type": "integer"}},
+            "required": [field],
+        }
+        provenance = _prov({field: 123}, schema)
+        assert any(
+            entry.kind == KIND_IDENTIFIER and entry.normalized == "123"
+            for entry in provenance
+        )
+        assert not post_check("There are 123 invoices.", provenance).passed
 
 
 def test_user_prompt_conversation_model_knowledge_tool_error_not_provenance() -> None:
@@ -349,6 +401,5 @@ def test_unit_on_amount_property_schema_conflict_and_unitless() -> None:
     assert not post_check("100.00 USD.", prov).passed
     # matching explicit unit accepted
     assert post_check("100.00 EGP.", prov).passed
-    # unitless claim against a unit-bearing source: intended behavior per D48
-    # (no wrong-unit claim; no conversion; value preserved). Not a new policy.
-    assert post_check("100.00.", prov).passed
+    # A claim must preserve the unit declared on its source field.
+    assert not post_check("100.00.", prov).passed

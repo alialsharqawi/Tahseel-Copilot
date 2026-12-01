@@ -370,6 +370,17 @@ def test_cap_counts_multiple_calls_in_one_turn() -> None:
     result = _run(llm, registry, access)
     assert result.status == STATUS_TOOL_LIMIT_EXCEEDED
     assert len(invocations) == 8
+    audit_calls = [
+        values
+        for model, values in access.inserted
+        if model is AuditLog
+        and values["action"] in {"agent.tool_call", "agent.tool_call.rejected"}
+    ]
+    assert len(audit_calls) == 10
+    assert sum(call["action"] == "agent.tool_call" for call in audit_calls) == 8
+    assert (
+        sum(call["action"] == "agent.tool_call.rejected" for call in audit_calls) == 2
+    )
 
 
 def test_eight_invocations_can_be_followed_by_final_tools_none_turn() -> None:
@@ -408,7 +419,17 @@ def test_tool_call_without_id_is_audited_and_not_executed() -> None:
     registry = _fake_registry(invocations)
     malformed_call = _tool_call("fake_lookup", {})
     malformed_call.pop("id")
-    llm = FakeLLM([{"content": None, "tool_calls": [malformed_call]}])
+    llm = FakeLLM(
+        [
+            {
+                "content": None,
+                "tool_calls": [
+                    malformed_call,
+                    _tool_call("fake_lookup", {}, "c2"),
+                ],
+            }
+        ]
+    )
 
     result = _run(llm, registry, access)
 
@@ -416,10 +437,12 @@ def test_tool_call_without_id_is_audited_and_not_executed() -> None:
     assert result.answer == SAFE_NUMERIC_FALLBACK
     assert invocations == []
     audit = [values for model, values in access.inserted if model is AuditLog]
-    assert len(audit) == 1
+    assert len(audit) == 2
     assert audit[0]["action"] == "agent.tool_call.rejected"
     assert audit[0]["after"]["rejected_reason"] == "invalid_tool_call_id"
     assert audit[0]["after"]["tool_call_id"] == ""
+    assert audit[1]["action"] == "agent.tool_call.rejected"
+    assert audit[1]["after"]["rejected_reason"] == "run_terminated"
 
 
 # ---------- numeric post-check + single text-only repair ----------
@@ -437,13 +460,15 @@ def test_numeric_post_check_fail_then_single_text_only_repair_success() -> None:
                 ],
             },
             {"content": "Outstanding is 999999.00."},  # unsupported number
-            {"content": "Outstanding is 420000.00."},  # text-only repair, verified
+            {
+                "content": "I don't have enough data to determine this."
+            },  # removes the unsupported number
         ]
     )
     result = _run(llm, registry, access)
     assert result.status == STATUS_COMPLETED
     assert result.repair_attempted is True
-    assert result.answer == "Outstanding is 420000.00."
+    assert result.answer == "I don't have enough data to determine this."
     repair_call = llm.calls[2]
     assert repair_call["tools"] is None  # no tool calls in repair
     assert repair_call["tool_choice"] == "none"
@@ -451,6 +476,26 @@ def test_numeric_post_check_fail_then_single_text_only_repair_success() -> None:
     actions = [v["action"] for m, v in access.inserted if m is AuditLog]
     assert "agent.post_check" in actions and "agent.post_check.repair" in actions
     assert "420000" not in repr([v for m, v in access.inserted if m is AuditLog])
+
+
+def test_repair_cannot_introduce_a_provenance_number() -> None:
+    access = FakeAccess()
+    llm = FakeLLM(
+        [
+            {
+                "content": None,
+                "tool_calls": [
+                    _tool_call("fake_lookup", {"customer_id": "CUS-001"}, "c1")
+                ],
+            },
+            {"content": "Outstanding is 999999.00."},
+            {"content": "Outstanding is 420000.00."},
+        ]
+    )
+    result = _run(llm, _fake_registry(), access)
+    assert result.status == STATUS_UNVERIFIED_NUMBERS
+    assert result.answer == SAFE_NUMERIC_FALLBACK
+    assert result.repair_attempted is True
 
 
 def test_repair_ambiguous_1_234_restated_canonical() -> None:
@@ -489,6 +534,41 @@ def test_repair_ambiguous_1_234_restated_canonical() -> None:
     result = _run(llm, registry, access, question="How many customers?")
     assert result.status == STATUS_COMPLETED
     assert result.answer == "1234 customers."
+
+
+def test_repair_does_not_guess_mixed_separator_value() -> None:
+    access = FakeAccess()
+
+    async def handler(args, context):  # noqa: ANN001, ANN202
+        return {"count": 123456}
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="fake_lookup",
+            description="synthetic count",
+            input_schema={"type": "object", "properties": {}},
+            output_schema={
+                "type": "object",
+                "properties": {"count": {"type": "integer"}},
+                "required": ["count"],
+            },
+            handler=handler,
+            read_only=True,
+        )
+    )
+    llm = FakeLLM(
+        [
+            {"content": None, "tool_calls": [_tool_call("fake_lookup", {}, "c1")]},
+            {"content": "Count is 1,234.56."},
+            {"content": "Count is 123456."},
+        ]
+    )
+
+    result = _run(llm, registry, access, question="How many customers?")
+
+    assert result.status == STATUS_UNVERIFIED_NUMBERS
+    assert result.answer == SAFE_NUMERIC_FALLBACK
 
 
 def test_fail_closed_after_single_repair_no_second_repair() -> None:

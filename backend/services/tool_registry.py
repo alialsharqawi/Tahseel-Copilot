@@ -11,6 +11,7 @@ domain tool is registered here (T-044); `retrieve_policy` stays in T-042.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -29,6 +30,7 @@ REJECT_INVALID_OUTPUT = "invalid_output"
 REJECT_PERMISSION = "permission_denied"
 REJECT_HANDLER_ERROR = "handler_error"
 REJECT_INVALID_CALL_ID = "invalid_tool_call_id"
+REJECT_RUN_TERMINATED = "run_terminated"
 REJECT_TOOL_LIMIT = "tool_limit_exceeded"
 
 _SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean", "null"}
@@ -44,15 +46,30 @@ def validate_json_schema(schema: dict[str, Any], instance: Any) -> list[str]:
     executes anything. ``format`` values used purely as provenance hints
     (e.g. locale) are not asserted.
     """
+    if _contains_nonfinite_number(instance):
+        return ["$: non-finite number"]
     errors: list[str] = []
     _validate(schema or {}, instance, "$", errors)
     return errors
+
+
+def _contains_nonfinite_number(instance: Any) -> bool:
+    if isinstance(instance, float):
+        return not math.isfinite(instance)
+    if isinstance(instance, dict):
+        return any(_contains_nonfinite_number(value) for value in instance.values())
+    if isinstance(instance, (list, tuple)):
+        return any(_contains_nonfinite_number(value) for value in instance)
+    return False
 
 
 def _validate(
     schema: dict[str, Any], instance: Any, path: str, errors: list[str]
 ) -> None:
     if not isinstance(schema, dict):
+        return
+    if isinstance(instance, float) and not math.isfinite(instance):
+        errors.append(f"{path}: non-finite number")
         return
     expected_type = schema.get("type")
     if isinstance(expected_type, list):
@@ -166,7 +183,11 @@ def _type_matches(expected: str, instance: Any) -> bool:
     if expected == "string":
         return isinstance(instance, str)
     if expected == "number":
-        return isinstance(instance, (int, float)) and not isinstance(instance, bool)
+        return (
+            isinstance(instance, (int, float))
+            and not isinstance(instance, bool)
+            and (not isinstance(instance, float) or math.isfinite(instance))
+        )
     if expected == "integer":
         return isinstance(instance, int) and not isinstance(instance, bool)
     if expected == "boolean":
@@ -306,6 +327,18 @@ class ToolRegistry:
             for k, v in arguments.items()
             if k not in {"tenant_id", "role", "user_id", "agent_run_id", "tenant"}
         }
+        try:
+            json.dumps(sanitized, allow_nan=False)
+        except (TypeError, ValueError):
+            return ToolOutcome(
+                success=False,
+                schema_valid_input=False,
+                schema_valid_output=False,
+                result=None,
+                error="Tool arguments must be JSON-serializable with finite numbers.",
+                rejected_reason=REJECT_INVALID_INPUT,
+                **base,
+            )
         input_errors = validate_json_schema(tool.input_schema, sanitized)
         if input_errors:
             return ToolOutcome(
@@ -346,7 +379,7 @@ class ToolRegistry:
 
         # Output must be JSON-serializable and schema-valid to count as success.
         try:
-            json.dumps(output)
+            json.dumps(output, allow_nan=False)
         except (TypeError, ValueError):
             return ToolOutcome(
                 success=False,
@@ -385,8 +418,15 @@ def _parse_arguments(raw_arguments: Any) -> dict[str, Any] | None:
         return raw_arguments
     if isinstance(raw_arguments, str):
         try:
-            parsed = json.loads(raw_arguments)
-        except json.JSONDecodeError:
+            parsed = json.loads(
+                raw_arguments,
+                parse_constant=_reject_nonfinite_json_constant,
+            )
+        except ValueError:
             return None
         return parsed if isinstance(parsed, dict) else None
     return None
+
+
+def _reject_nonfinite_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON numeric constant: {value}")

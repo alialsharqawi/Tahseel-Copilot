@@ -291,3 +291,60 @@ def test_non_json_serializable_output_rejected() -> None:
     )
     assert not outcome.success
     assert outcome.rejected_reason == REJECT_INVALID_OUTPUT
+
+
+def test_non_finite_numbers_are_rejected_in_schemas_and_tool_io() -> None:
+    for value in (float("nan"), float("inf"), float("-inf")):
+        assert validate_json_schema({"type": "number"}, value)
+        assert validate_json_schema({}, value)
+        assert validate_json_schema({}, {"nested": [value]})
+
+    async def output_handler(args, context):  # noqa: ANN001, ANN202
+        return {"amount": float("nan")}
+
+    output_registry = ToolRegistry()
+    output_registry.register(
+        _fake_tool(
+            handler=output_handler,
+            output_schema={
+                "type": "object",
+                "properties": {"amount": {"type": "number"}},
+                "required": ["amount"],
+            },
+        )
+    )
+    output = asyncio.run(
+        output_registry.dispatch(
+            "fake_lookup", {"q": "x"}, _context(), tool_call_id="out"
+        )
+    )
+    assert not output.success
+    assert output.rejected_reason == REJECT_INVALID_OUTPUT
+
+    invoked = False
+
+    async def input_handler(args, context):  # noqa: ANN001, ANN202
+        nonlocal invoked
+        invoked = True
+        return {"ok": True, "echo": ""}
+
+    input_registry = ToolRegistry()
+    input_registry.register(
+        _fake_tool(
+            handler=input_handler,
+            input_schema={
+                "type": "object",
+                "properties": {"amount": {"type": "number"}},
+                "required": ["amount"],
+            },
+        )
+    )
+    for arguments in ('{"amount":NaN}', {"amount": float("inf")}):
+        outcome = asyncio.run(
+            input_registry.dispatch(
+                "fake_lookup", arguments, _context(), tool_call_id="in"
+            )
+        )
+        assert not outcome.success
+        assert outcome.rejected_reason == REJECT_INVALID_INPUT
+    assert not invoked
