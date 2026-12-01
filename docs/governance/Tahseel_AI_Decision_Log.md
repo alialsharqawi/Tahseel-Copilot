@@ -551,3 +551,10 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Not chosen:** Inventing or mocking invoice and financial data; accepting a manually entered invoice identifier; adding an unapproved invoice endpoint; or expanding T-064 into T-065.
 - **Why:** The user confirmed Option A for Issue #42 in the T-064 continuation conversation. No customer-invoice list API exists, while promise creation requires an existing invoice identifier. Showing unsupported data or accepting an arbitrary identifier would misrepresent the contract.
 - **Consequences:** T-064 remains partial against the invoice and promise-creation acceptance criteria, and the UI must state why those actions are unavailable. FR-14 and AC-009 also require a source for each memory entry. The current promise model and response expose `invoice_id`, `recorded_by`, and `created_at`, but no source field: `invoice_id` identifies the linked invoice and does not establish how the promise was captured. Do not treat it as source provenance or infer a source for historical promises. The source contract and any safe treatment of existing rows require maintainer clarification before backend schema or migration changes.
+## P. Import behavior
+
+### D52. Existing invoice handling during import `[Ali-confirmed]`
+- **Chosen:** T-030 creates new invoices only. If an invoice number already exists in the tenant, preview reports the duplicate and confirmation rejects it; import never overwrites an existing invoice or its payment history. Updating existing financial records requires a separate explicit reconciliation workflow.
+- **Not chosen:** Automatically upserting an existing invoice or applying payment-file rows to invoices that already exist in the tenant.
+- **Why:** A repeated or revised ERP export must not silently change financial records or conflict with payments, which are the source of truth for paid amounts. A visible duplicate conflict is safer until a reviewed reconciliation flow exists.
+- **Consequences:** The PRD and import API documentation describe duplicate rejection. Existing records must be reconciled outside T-030.
