@@ -46,4 +46,19 @@ describe("directional layout styles", () => {
     }
     expect(stylesheetPaths.length).toBeGreaterThan(0);
   });
+
+  it("stacks the shared shell and makes sidebar navigation horizontally scrollable on narrow screens", () => {
+    const narrowScreenStyles =
+      stylesheets.split("@media (max-width: 40rem)").at(-1) ?? "";
+
+    expect(narrowScreenStyles).toMatch(
+      /\.app-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    );
+    expect(narrowScreenStyles).toMatch(
+      /\.shell-nav\s*\{[^}]*overflow-x:\s*auto/,
+    );
+    expect(narrowScreenStyles).toMatch(
+      /\.shell-nav ul\s*\{[^}]*flex-direction:\s*row/,
+    );
+  });
 });
