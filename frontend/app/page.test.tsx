@@ -202,7 +202,7 @@ describe("Home authentication and localization", () => {
     expect(
       screen.getByRole("navigation", { name: "Primary navigation" }),
     ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Users and roles" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Audit log" })).toBeTruthy();
 
     document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));

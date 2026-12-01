@@ -55,7 +55,7 @@
 
 - PR #111 merged T-045. Its backend and frontend CI jobs passed, GitHub approval was recorded, and the PostgreSQL-backed migration and customer-memory tests passed before merge. Issue #32 was not auto-closed because the PR description did not reference it with a closing keyword; it is now closed after this status update.
 - PR #112 merged T-014 and PR #113 merged T-017. T-042 policy retrieval is also complete (Issue #37 closed). The previously reported T-014/T-017/T-042 blockers are resolved; dashboard high-risk exposure still depends on T-015 and its integration.
-- D47 and the T-099/T-100 backlog changes merged in PR #104. Issues #105 (T-099, unassigned) and #106 (T-100, assigned to Ali) remain open; the shell and wireframe-aligned dashboard work is not yet implemented.
+- D47 and the T-099/T-100 backlog changes merged in PR #104. Issues #105 (T-099, unassigned) and #106 (T-100, assigned to Ali) remain open; the shell and wireframe-aligned dashboard work is implemented on branch `feat/T-100-app-shell-wireframes` and ready for Ali's review. Once merged, the five blocked screens (T-061, T-063, T-064, T-065, T-066) can start.
 - The main branch history contains the PR #111, #112, and #113 merge commits. Live issue and pull-request counts are maintained by GitHub and the team dashboard rather than duplicated here.
 
 ### T-045 verification
