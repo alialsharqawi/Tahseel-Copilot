@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from api.v1.schemas import (
     CallResultCreateRequest,
+    CustomerAgentAnswerResponse,
+    CustomerAgentQuestionRequest,
     CustomerNoteCreateRequest,
     CustomerNoteResponse,
     MemoryRecallRequest,
@@ -36,6 +38,10 @@ from services.embeddings import (
     get_embedding_service,
 )
 from services.memory_retrieval import recall_memory
+from services.agent_orchestrator import run_agent
+from services.llm_client import LLMClient, LLMConfigurationError
+from services.memory_tool import register_memory_tool
+from services.tool_registry import ToolRegistry
 
 router = APIRouter(prefix="/customers", tags=["customer-memory"])
 
@@ -155,6 +161,61 @@ def recall_customer_memory(
             detail="Customer memory search is temporarily unavailable.",
         ) from exc
     return MemoryRecallResponse.model_validate(result.to_dict())
+
+
+@router.post(
+    "/{customer_id}/agent/ask",
+    response_model=CustomerAgentAnswerResponse,
+)
+async def ask_agent_about_customer_memory(
+    customer_id: UUID,
+    payload: CustomerAgentQuestionRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    access: TenantScopedDataAccess = Depends(get_tenant_access),
+    db: Session = Depends(get_db),
+    embeddings: MultilingualEmbeddingService = Depends(get_embedding_service),
+) -> CustomerAgentAnswerResponse:
+    get_accessible_customer(access, current_user, customer_id)
+    registry = ToolRegistry()
+    register_memory_tool(
+        registry, embeddings, allowed_customer_id=customer_id
+    )
+    try:
+        async with LLMClient() as llm:
+            result = await run_agent(
+                llm=llm,
+                registry=registry,
+                access=access,
+                user=current_user,
+                question=payload.query,
+                language=payload.language,
+                required_tool_name="recall_memory",
+            )
+        db.commit()
+    except LLMConfigurationError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="The customer memory assistant is not configured.",
+        ) from exc
+    except EmbeddingError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="Customer memory search is temporarily unavailable.",
+        ) from exc
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="The customer memory answer could not be saved.",
+        ) from exc
+    return CustomerAgentAnswerResponse(
+        answer=result.answer,
+        status=result.status,
+        agent_run_id=result.agent_run_id,
+        memories_used=result.memories_used,
+    )
 
 
 @router.get(

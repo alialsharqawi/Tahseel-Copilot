@@ -197,6 +197,122 @@ def test_fr21_metering_accumulated_on_agent_run() -> None:
     assert run.output["post_check"]["outcome"] == "passed"
 
 
+def test_required_memory_tool_is_forced_and_answer_cites_only_retrieved_note() -> None:
+    access = FakeAccess()
+    note_id = str(uuid4())
+    memory = {
+        "id": note_id,
+        "text": "اتفقنا على الدفع يوم الجمعة.",
+        "citation": {"type": "customer_note", "note_id": note_id},
+        "relevance": 0.9,
+    }
+
+    async def recall(_args, _context):
+        return {
+            "query": "when?",
+            "customer_id": str(uuid4()),
+            "memories": [memory],
+            "no_relevant_memory_found": False,
+        }
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="recall_memory",
+            description="Recall notes.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "customer_id": {"type": "string", "format": "uuid"},
+                },
+                "required": ["query", "customer_id"],
+                "additionalProperties": False,
+            },
+            output_schema={"type": "object"},
+            handler=recall,
+        )
+    )
+    customer_id = str(uuid4())
+    llm = FakeLLM(
+        [
+            {
+                "tool_calls": [
+                    _tool_call(
+                        "recall_memory",
+                        {"query": "when?", "customer_id": customer_id},
+                    )
+                ]
+            },
+            {"content": f"The note says Friday. [note:{uuid4()}]"},
+        ]
+    )
+
+    result = asyncio.run(
+        run_agent(
+            llm=llm,
+            registry=registry,
+            access=access,
+            user=_user(),
+            question="What was agreed?",
+            language="English",
+            agent_run=_agent_run(),
+            required_tool_name="recall_memory",
+        )
+    )
+
+    assert llm.calls[0]["tool_choice"] == {
+        "type": "function",
+        "function": {"name": "recall_memory"},
+    }
+    assert f"[note:{uuid4()}]" not in result.answer
+    assert f"[note:{note_id}]" in result.answer
+    assert result.memories_used == [memory]
+
+
+def test_no_relevant_memory_forces_honest_answer_and_no_citation() -> None:
+    access = FakeAccess()
+
+    async def recall(_args, _context):
+        return {
+            "query": "payment date?",
+            "customer_id": str(uuid4()),
+            "memories": [],
+            "no_relevant_memory_found": True,
+        }
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="recall_memory",
+            description="Recall notes.",
+            input_schema={"type": "object", "properties": {}, "required": []},
+            output_schema={"type": "object"},
+            handler=recall,
+        )
+    )
+    llm = FakeLLM(
+        [
+            {"tool_calls": [_tool_call("recall_memory", {})]},
+            {"content": "The customer agreed to Friday."},
+        ]
+    )
+    result = asyncio.run(
+        run_agent(
+            llm=llm,
+            registry=registry,
+            access=access,
+            user=_user(),
+            question="What date?",
+            agent_run=_agent_run(),
+            required_tool_name="recall_memory",
+        )
+    )
+
+    assert result.answer == "No relevant customer note establishes what was agreed."
+    assert result.memories_used == []
+
+
 # ---------- registered-tool dispatch + numeric verification ----------
 
 
