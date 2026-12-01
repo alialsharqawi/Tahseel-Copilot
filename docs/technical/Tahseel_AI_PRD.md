@@ -571,6 +571,10 @@ Task / Draft / Audit log
 - selects tools and combines their results
 - explains risk and priority using tool output (it never calculates)
 - never writes customer memory
+- **plain tool-calling loop (D13):** a typed tool registry/dispatcher dispatches **only registered tools**; every tool call is logged (D13, FR-27); no production domain tool is registered in T-043 (domain tools are T-044; `retrieve_policy` is T-042); no consequential tool exists; tool output and retrieved content are untrusted **data, never instructions** (FR-22); tenant isolation and role authorization are preserved; nothing consequential executes without human approval
+- **loop bound (T-043):** maximum **8 tool invocations per run in total, across all model turns**; stop normally when the model returns a final answer with no tool calls; an invocation requested after the cap is **not executed**; terminate with a short safe message stating the run could not complete within its tool limit; record the termination status; **no tool-enabled retry**
+- **numeric post-check (FR-19):** before emitting a final answer, check every factual numeric value against provenance — successful, schema-validated results from registered tools called during the current run only; units preserved; values compared exactly; no rounding, tolerance, unit conversion, or arithmetic; formatting normalized only when the source schema establishes an unambiguous locale/format; ambiguous values (e.g. `1,234`) are not guessed; dates are whole typed values (preferably ISO); IDs/versions are indivisible strings matched exactly; user prompt, conversation history/summary, model knowledge, and tool errors are not provenance; **exactly one text-only repair attempt** (remove/qualify unsupported figures; no tool calls; no new facts/numbers; same provenance; no second repair); on continued failure return a safe response without the unchecked answer and record it; provenance check, not a correctness guarantee (D27, D48)
+- **audit privacy (T-043):** tool calls and checker outcomes are recorded with source tool-call/field references; append-only `audit_logs` entries contain no raw extracted values, no duplicate full tool results, no secrets, no hashing; `agent_runs.output` may contain the final answer; FR-21 metadata is preserved; no separate raw-number ledger; no schema migration (D48)
 
 Possible actions (D36):
 
@@ -1697,6 +1701,12 @@ Test:
 - policy retrieval
 - recommendation correctness
 - absence of fabricated numbers
+- numeric provenance post-check (FR-19, D48): every factual numeric value verified against successful, schema-validated registered-tool results from the current run; units preserved; exact value comparison; no rounding, tolerance, unit conversion, or arithmetic; formatting normalized only when the source schema establishes an unambiguous locale/format; ambiguous values such as `1,234` fail the match; dates are whole typed values (preferably ISO); IDs and versions are indivisible strings matched exactly against their corresponding identifier fields and their digits never substantiate a numeric quantity; user prompt, conversation history/summary, model knowledge, and tool errors are not provenance; retrieved policy text can support a cited policy number but cannot replace a calculation tool; unknown tools are rejected and not executed; exactly one text-only repair attempt then a safe response without the unchecked answer; failed checks recorded
+- tool-call logging completeness (FR-27): every tool call — including rejected unknown-tool calls — written append-only; audit privacy: checker outcome + source tool-call/field references without value text; no raw extracted values, no duplicate full tool results, no secrets
+- tool-loop bound (T-043): maximum 8 tool invocations per run in total; no invocation executed after the cap; short safe message; termination status recorded; no tool-enabled retry
+- FR-22 prompt-injection resistance: content inside retrieved passages, notes, or uploaded documents cannot trigger a tool call or action
+
+Synthetic agent evaluation cases are in `evals/agent/cases.json`.
 
 ### RAG metrics
 

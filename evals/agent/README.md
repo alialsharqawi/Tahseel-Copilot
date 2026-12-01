@@ -1,0 +1,5 @@
+# Agent evaluation (T-043 semantics)
+
+`cases.json` holds synthetic agent orchestrator cases (FR-19, FR-21, FR-22, FR-27, D13, D48, T-043). The evaluation harness that executes them is T-070. No measured results are recorded here (D27); expectations are contracts, not claims of accuracy. All data is synthetic.
+
+Key semantics covered: normal completion; registered-tool dispatch; unknown-tool rejection; maximum 8 tool invocations per run in total with no invocation after the cap and no tool-enabled retry; numeric provenance post-check with exact value comparison, unit preservation, no rounding/tolerance/unit conversion/arithmetic, formatting normalization only on schema-established unambiguous locale/format, ambiguous `1,234` handling, whole typed ISO dates, indivisible exact IDs/versions; provenance limited to successful schema-validated current-run registered-tool results; non-provenance sources; retrieved-policy-number citation rule; exactly one text-only repair then fail-closed safe response; audit privacy; FR-21 metadata; FR-22 injection resistance.
