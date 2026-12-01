@@ -1,0 +1,37 @@
+---
+title: T-043 Agent Orchestrator state diagram (Decision Log D13 + D48)
+---
+%% Plain tool-calling loop (D13); no LangGraph; OpenAI-style tool schema.
+%% Persisted `agent_runs.status` values are EXACTLY: running, completed, failed,
+%% tool_limit_exceeded, unverified_numbers. No other business states are invented;
+%% loop steps (model turn, tool call, post-check, repair) are transition labels.
+%% Only registered read-only tools are dispatched; every tool call logged
+%% append-only; no production domain tool in T-043 (T-044); nothing consequential.
+%% Mermaid source; rendered PNG/SVG not generated (no Mermaid CLI; no new dependency).
+stateDiagram-v2
+    [*] --> running : create agent_run (status=running); build messages (system + question)
+
+    running --> running : model returns tool_calls AND tool_invocations < 8: validate registered name + input schema; check permission; execute read-only; validate output schema; log agent.tool_call (append-only); append untrusted tool output as data (FR-22); provenance only if successful + schema-validated + current-run; tool_invocations++
+    running --> running : tool call rejected, NOT executed, logged agent.tool_call.rejected append-only (invalid_tool_call_id / unknown_tool / invalid_input / permission_denied / handler_error / invalid_output); error returned to model; retrieved content is data, never instructions
+    running --> running : once tool_invocations >= 8 (MAX_TOOL_INVOCATIONS), no tool-enabled LLM request is issued (turn-9 tools=null)
+
+    running --> tool_limit_exceeded : model requests a tool while tool_invocations >= 8 (max 8 total tool invocations per run across all turns); requested invocation NOT executed; agent.tool_call.rejected (reason=tool_limit_exceeded); agent.tool_limit_exceeded recorded append-only; short safe message "The run could not complete within its tool limit."; no tool-enabled retry; no raw arguments/results persisted
+
+    running --> completed : final answer with no tool calls AND answer non-empty AND numeric post-check (FR-19) passes
+    running --> completed : numeric check failed once, then exactly ONE text-only repair (no tools / tool_choice=none; no new facts or numbers; same current-run provenance; no second repair) AND repaired answer non-empty AND recheck against same provenance passes; agent.post_check.repair recorded
+
+    running --> unverified_numbers : numeric post-check still fails after single repair; OR unsupported/ambiguous value (e.g. 1,234); OR untyped/invalid date; OR ID/version mismatch; OR empty initial answer; OR empty repaired answer; OR repair LLMRequestError; safe response without unchecked answer; agent.post_check.failed recorded; no unchecked answer emitted
+
+    running --> failed : LLMRequestError on main loop (existing LLMClient retries + fallback exhausted); nothing executed; safe fallback; status recorded
+
+    completed --> [*] : agent_run.output final answer + minimal post_check; FR-21 model/tools/token/cost/latency preserved; no raw-value ledger; no value text in append-only audit
+    unverified_numbers --> [*]
+    tool_limit_exceeded --> [*]
+    failed --> [*]
+
+    note right of running
+        Audit privacy (D48): append-only audit_logs record
+        checker outcome + source tool-call/field references only;
+        no raw extracted values; no duplicate full tool results;
+        no secrets; no hashing. agent_runs.output may contain final answer.
+    end note
