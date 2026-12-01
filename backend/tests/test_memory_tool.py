@@ -31,7 +31,9 @@ def test_memory_tool_uses_authorized_customer_and_trusted_tenant_access(monkeypa
         assert actual_customer == customer_id
         assert actual_access is access
         assert embeddings is embedding_service
-        return SimpleNamespace(to_dict=lambda: {"memories": [], "no_relevant_memory_found": True})
+        return SimpleNamespace(
+            to_dict=lambda: {"memories": [], "no_relevant_memory_found": True}
+        )
 
     monkeypatch.setattr(memory_tool, "get_accessible_customer", authorize)
     monkeypatch.setattr(memory_tool, "recall_memory", recall)

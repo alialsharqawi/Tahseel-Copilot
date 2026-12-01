@@ -303,22 +303,22 @@ async def run_agent(
     # ---- numeric post-check (FR-19) before emitting a final answer ----
     # an empty initial answer is never `completed`
     if candidate.strip():
-    if memory_search_returned and no_relevant_memory_found:
-        candidate = (
-            "لا توجد ملاحظة ذات صلة تثبت ما تم الاتفاق عليه."
-            if language.lower().startswith("arab")
-            else "No relevant customer note establishes what was agreed."
-        )
-    elif required_tool_name and not memory_search_returned:
-        candidate = (
-            "لم أتمكن من التحقق من الملاحظات ذات الصلة."
-            if language.lower().startswith("arab")
-            else "I could not verify the relevant customer notes."
-        )
-    else:
-        candidate = re.sub(r"\[note:[^\]]+\]", "", candidate).strip()
+        if memory_search_returned and no_relevant_memory_found:
+            candidate = (
+                "لا توجد ملاحظة ذات صلة تثبت ما تم الاتفاق عليه."
+                if language.lower().startswith("arab")
+                else "No relevant customer note establishes what was agreed."
+            )
+        elif required_tool_name and not memory_search_returned:
+            candidate = (
+                "لم أتمكن من التحقق من الملاحظات ذات الصلة."
+                if language.lower().startswith("arab")
+                else "I could not verify the relevant customer notes."
+            )
+        else:
+            candidate = re.sub(r"\[note:[^\]]+\]", "", candidate).strip()
 
-    check = post_check(candidate, provenance)
+        check = post_check(candidate, provenance)
     else:
         check = PostCheckResult(
             outcome=OUTCOME_UNSUPPORTED, checked=(), repair_attempted=False

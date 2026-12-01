@@ -177,9 +177,7 @@ async def ask_agent_about_customer_memory(
 ) -> CustomerAgentAnswerResponse:
     get_accessible_customer(access, current_user, customer_id)
     registry = ToolRegistry()
-    register_memory_tool(
-        registry, embeddings, allowed_customer_id=customer_id
-    )
+    register_memory_tool(registry, embeddings, allowed_customer_id=customer_id)
     try:
         async with LLMClient() as llm:
             result = await run_agent(

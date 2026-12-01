@@ -62,18 +62,23 @@ export default function CustomersPage() {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<"load" | "ask" | null>(null);
 
+  const fetchCustomers = useCallback(async () => {
+    const response = await fetch("/bff/customers", {
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    const data: unknown = await response.json();
+    if (!response.ok || !Array.isArray(data) || !data.every(isCustomer)) {
+      throw new Error("Invalid customer response");
+    }
+    return data;
+  }, []);
+
   const loadCustomers = useCallback(async () => {
     setLoadingCustomers(true);
     setError(null);
     try {
-      const response = await fetch("/bff/customers", {
-        cache: "no-store",
-        credentials: "same-origin",
-      });
-      const data: unknown = await response.json();
-      if (!response.ok || !Array.isArray(data) || !data.every(isCustomer)) {
-        throw new Error("Invalid customer response");
-      }
+      const data = await fetchCustomers();
       setCustomers(data);
       setSelectedCustomer((current) =>
         data.some((customer) => customer.id === current)
@@ -85,11 +90,34 @@ export default function CustomersPage() {
     } finally {
       setLoadingCustomers(false);
     }
-  }, []);
+  }, [fetchCustomers]);
 
   useEffect(() => {
-    if (status === "authenticated") void loadCustomers();
-  }, [loadCustomers, status]);
+    if (status !== "authenticated") return;
+
+    let active = true;
+    async function loadInitialCustomers() {
+      try {
+        const data = await fetchCustomers();
+        if (!active) return;
+        setCustomers(data);
+        setSelectedCustomer((current) =>
+          data.some((customer) => customer.id === current)
+            ? current
+            : (data[0]?.id ?? ""),
+        );
+      } catch {
+        if (active) setError("load");
+      } finally {
+        if (active) setLoadingCustomers(false);
+      }
+    }
+
+    void loadInitialCustomers();
+    return () => {
+      active = false;
+    };
+  }, [fetchCustomers, status]);
 
   async function askAgent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
