@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Iterator
 from datetime import date
@@ -254,12 +255,13 @@ def test_cleanup_failure_is_logged_without_masking_seed_error(
         fail_after_seeding_documents,
     )
 
-    with pytest.raises(RuntimeError, match="original seed failure"):
-        _seed_demo_and_commit(
-            SeedTransactionSession(),
-            config=None,
-            fixture={},
-        )
+    with caplog.at_level(logging.ERROR, logger=seed_demo_module.__name__):
+        with pytest.raises(RuntimeError, match="original seed failure"):
+            _seed_demo_and_commit(
+                SeedTransactionSession(),
+                config=None,
+                fixture={},
+            )
 
     assert len(attempted_deletes) == 20
     assert any(
