@@ -15,6 +15,7 @@ from db.models import Customer, Invoice, Payment
 from db.session import get_db
 from db.tenant_access import TenantScopedDataAccess
 from services.data_import import (
+    MAX_IMPORT_BYTES,
     ImportFileError,
     decode_preview,
     encode_preview,
@@ -25,6 +26,21 @@ from services.data_import import (
 )
 
 router = APIRouter(prefix="/imports", tags=["imports"])
+
+
+def _parse_skip_rows(value: str, field: str) -> set[int]:
+    try:
+        rows = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"{field} must be a JSON array of source row numbers."
+        ) from exc
+    if not isinstance(rows, list) or any(
+        not isinstance(number, int) or isinstance(number, bool) or number < 2
+        for number in rows
+    ):
+        raise ValueError(f"{field} must contain source row numbers (2 or greater).")
+    return set(rows)
 
 
 @router.post("/preview")
@@ -49,7 +65,9 @@ async def create_import_preview(
             raise ValueError(
                 "Mapping must be a JSON object of target fields to source headers."
             )
-        headers, rows = parse_upload(file.filename or "", await file.read())
+        headers, rows = parse_upload(
+            file.filename or "", await file.read(MAX_IMPORT_BYTES + 1)
+        )
         proposed_mapping = suggest_mapping(headers)
         decoded_mapping = decoded_mapping or proposed_mapping
         result = preview_records(headers, rows, decoded_mapping, report_date)
@@ -58,7 +76,8 @@ async def create_import_preview(
         external_payments: list[dict] = []
         if payments_file is not None:
             payment_headers, payment_rows = parse_upload(
-                payments_file.filename or "", await payments_file.read()
+                payments_file.filename or "",
+                await payments_file.read(MAX_IMPORT_BYTES + 1),
             )
             decoded_payment_mapping = (
                 json.loads(payments_mapping) if payments_mapping.strip() else {}
@@ -123,7 +142,11 @@ async def create_import_preview(
                 result["error_rows"] = len(
                     {error["row"] for error in result["errors"] if error["row"] > 0}
                 )
-        result["valid_rows"] = max(0, result["row_count"] - result["error_rows"])
+        result["valid_rows"] = max(
+            0,
+            len(result["mapped_rows"])
+            - len({error["row"] for error in result["errors"] if error["row"] > 0}),
+        )
         token = encode_preview(
             {
                 "tenant_id": str(current_user.tenant_id),
@@ -161,14 +184,8 @@ def confirm_import(
 ) -> dict:
     try:
         payload = decode_preview(preview_token)
-        skips = set(json.loads(skip_rows))
-        payment_skips = set(json.loads(skip_payment_rows))
-        if not all(
-            isinstance(number, int) and number >= 2 for number in skips | payment_skips
-        ):
-            raise ValueError(
-                "skip_rows must contain source row numbers (2 or greater)."
-            )
+        skips = _parse_skip_rows(skip_rows, "skip_rows")
+        payment_skips = _parse_skip_rows(skip_payment_rows, "skip_payment_rows")
     except (ImportFileError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if payload.get("tenant_id") != str(current_user.tenant_id):

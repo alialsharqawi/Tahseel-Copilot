@@ -347,7 +347,7 @@ payment_terms
 
 Import rules:
 
-- Each row creates or updates the customer and the invoice. When `paid_amount` and `payment_date` are present, the importer also creates a payment row. An optional payments file (`invoice_number`, `payment_date`, `amount`) imports partial payments.
+- Each row creates or matches the customer and creates a new invoice. If an invoice number already exists in the tenant, preview reports the duplicate and confirmation rejects that row; import does not overwrite existing invoices or their payment history (D52). When `paid_amount` and `payment_date` are present, the importer also creates a payment row. An optional payments file (`invoice_number`, `payment_date`, `amount`) imports partial payments for invoices in the same import.
 - `payments` is the source of truth for what has been paid. An invoice's `paid_amount` is a cached total that the engine recomputes from `payments`.
 - `sales_rep` belongs to the customer. If rows of one customer carry different values, the preview shows a warning and the most recent value is kept.
 - The column mapping may be proposed by the LLM from the column headers and a few masked sample rows. The user confirms the mapping before anything is imported.

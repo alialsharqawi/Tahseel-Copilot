@@ -3,6 +3,13 @@
 **Last updated:** 1 December 2026
 **Phase:** P1 setup and data foundation is substantially complete; P2 is under way and the Core vertical slice is not yet complete. The checked-out `origin/main` history includes PR #111 (T-045 Customer Memory API), PR #112 (T-014 risk scoring), and PR #113 (T-017 cash forecasting). T-013 receivables, T-016 tenant settings, T-041 policy ingestion, and T-042 policy retrieval are also complete. D47 and the T-099/T-100 backlog rows merged in PR #104. The Core vertical slice still needs priority, import, agent orchestration/tools, memory recall, drafts, approval, tasks, and key customer/queue screens. **Final defense: Tuesday, 15 December 2026.**
 
+## T-030 import API PR review (1 December 2026)
+
+- PR #119 was checked out locally as `review/pr-119-import`; it remains unapproved and unmerged for Ali's manual review and merge.
+- D52 records the confirmed import rule: reject existing tenant invoice numbers rather than silently updating financial records; PRD §10.1 now matches the API behavior.
+- Review fixes cover native Excel date cells, bounded upload/row reading, accurate valid-row counts, and malformed skip-row JSON returning HTTP 400.
+- Focused import tests passed: **21 passed, 4 PostgreSQL tests skipped** because `TEST_DATABASE_URL` is not configured. Ruff lint/format and `git diff --check` passed. PR CI for the updated head is pending.
+
 ## T-043 agent orchestrator (1 December 2026)
 
 - Implemented T-043 (issue #38) on `feat/T-043-agent-orchestrator`; **no commit/push/merge.**

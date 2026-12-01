@@ -21,8 +21,63 @@ from auth.dependencies import AuthenticatedUser
 from auth.permissions import Role
 from db.models import Customer, Invoice, Payment, Tenant, User
 from db.tenant_access import TenantContext, TenantScopedDataAccess
+from services.data_import import encode_preview
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def test_preview_does_not_count_unmapped_only_rows_as_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "invoices.csv",
+                "Client,No,Issued,Due,Amount,Note\n,,,,,Unmapped data\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "No",
+                    "invoice_date": "Issued",
+                    "due_date": "Due",
+                    "invoice_amount": "Amount",
+                }
+            ),
+            None,
+            "",
+            EmptyAccess(),
+        )
+    )
+
+    assert result["row_count"] == 1
+    assert result["valid_rows"] == 0
+
+
+def test_confirm_rejects_non_array_skip_rows_with_bad_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+    token = encode_preview({"tenant_id": str(user.tenant_id)})
+
+    with pytest.raises(HTTPException) as error:
+        confirm_import(token, "1", "[]", user, None, None)
+
+    assert error.value.status_code == 400
 
 
 @pytest.fixture

@@ -35,6 +35,26 @@ def test_parse_valid_excel() -> None:
     assert rows[0]["Ref"] == "INV-1"
 
 
+def test_parse_excel_native_dates_as_iso_dates() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Client", "Invoice Date", "Due Date"])
+    sheet.append(["Synthetic Co", date(2026, 11, 1), date(2026, 12, 1)])
+    stream = BytesIO()
+    workbook.save(stream)
+
+    headers, rows = parse_upload("receivables.xlsx", stream.getvalue())
+
+    assert headers == ["Client", "Invoice Date", "Due Date"]
+    assert rows == [
+        {
+            "Client": "Synthetic Co",
+            "Invoice Date": "2026-11-01",
+            "Due Date": "2026-12-01",
+        }
+    ]
+
+
 @pytest.mark.parametrize("filename,data", [("rows.pdf", b"abc"), ("empty.csv", b"")])
 def test_reject_unsupported_or_empty_file(filename: str, data: bytes) -> None:
     with pytest.raises(ImportFileError):

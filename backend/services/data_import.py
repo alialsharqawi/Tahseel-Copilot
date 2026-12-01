@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -95,19 +95,28 @@ def parse_upload(
         sample = text[:4096]
         first_line = next((line for line in sample.splitlines() if line.strip()), "")
         delimiter = max((",", ";", "\t", "|"), key=first_line.count)
-        rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
-        rows = [[cell.strip().lstrip("\ufeff") for cell in row] for row in rows]
-        rows = [row for row in rows if any(cell for cell in row)]
-        if not rows:
+        headers = []
+        records = []
+        for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter):
+            row = [cell.strip().lstrip("\ufeff") for cell in row]
+            if not any(row):
+                continue
+            if not headers:
+                headers = row
+                if not any(headers):
+                    raise ImportFileError("The uploaded file has no header row.")
+                continue
+            if len(records) >= MAX_IMPORT_ROWS:
+                raise ImportFileError(
+                    f"The file exceeds the {MAX_IMPORT_ROWS} row limit."
+                )
+            records.append(
+                dict(zip(headers, row + [""] * max(0, len(headers) - len(row))))
+            )
+        if not headers:
             raise ImportFileError("The uploaded file has no header or data rows.")
-        headers = rows[0]
-        if not any(headers):
-            raise ImportFileError("The uploaded file has no header row.")
-        records = [
-            dict(zip(headers, row + [""] * max(0, len(headers) - len(row))))
-            for row in rows[1:]
-        ]
     elif suffix in {"xlsx", "xlsm"}:
+        workbook = None
         try:
             from openpyxl import load_workbook
 
@@ -115,30 +124,47 @@ def parse_upload(
                 io.BytesIO(content), read_only=True, data_only=True
             )
             sheet = workbook.active
-            values = list(sheet.iter_rows(values_only=True))
-            workbook.close()
+            values = iter(sheet.iter_rows(values_only=True))
+            header_values = next(values, None)
+            if header_values is None:
+                raise ImportFileError("The uploaded file has no header or data rows.")
+            headers = [_excel_text(value) for value in header_values]
+            records = []
+            for row in values:
+                if len(records) >= MAX_IMPORT_ROWS:
+                    raise ImportFileError(
+                        f"The file exceeds the {MAX_IMPORT_ROWS} row limit."
+                    )
+                records.append(
+                    dict(
+                        zip(
+                            headers,
+                            [_excel_text(value) for value in row] + [""] * len(headers),
+                        )
+                    )
+                )
+        except ImportFileError:
+            raise
         except Exception as exc:
             raise ImportFileError("The Excel file is invalid or unreadable.") from exc
-        if not values:
-            raise ImportFileError("The uploaded file has no header or data rows.")
-        headers = [
-            str(value).strip() if value is not None else "" for value in values[0]
-        ]
-        records = [
-            dict(
-                zip(
-                    headers,
-                    ["" if value is None else str(value).strip() for value in row]
-                    + [""] * len(headers),
-                )
-            )
-            for row in values[1:]
-        ]
+        finally:
+            if workbook is not None:
+                workbook.close()
     else:
         raise ImportFileError("Unsupported file format. Upload CSV or XLSX.")
     if len(records) > MAX_IMPORT_ROWS:
         raise ImportFileError(f"The file exceeds the {MAX_IMPORT_ROWS} row limit.")
     return headers, records
+
+
+def _excel_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value).strip()
 
 
 def _date(value: str) -> date:
