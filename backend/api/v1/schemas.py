@@ -377,6 +377,38 @@ class CustomerNoteResponse(MemoryStrictSchema):
     deleted_at: datetime | None = None
 
 
+class MemoryRecallRequest(MemoryStrictSchema):
+    query: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("query")
+    @classmethod
+    def normalize_query(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Query must not be empty.")
+        return normalized
+
+
+class RetrievedMemoryResponse(MemoryStrictSchema):
+    id: UUID
+    customer_id: UUID
+    text: str
+    note_type: str
+    author_id: UUID
+    source: str
+    created_at: datetime
+    relevance: float
+    is_recent: bool
+    citation: dict[str, str]
+
+
+class MemoryRecallResponse(MemoryStrictSchema):
+    query: str
+    customer_id: UUID
+    memories: list[RetrievedMemoryResponse]
+    no_relevant_memory_found: bool
+
+
 class PromiseCreateRequest(MemoryStrictSchema):
     invoice_id: UUID
     promised_amount: Decimal = Field(gt=Decimal("0"))

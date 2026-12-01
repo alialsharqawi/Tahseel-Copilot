@@ -56,10 +56,20 @@ from db.models import (
 from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
+from services.embeddings import get_embedding_service
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_CONFIG = BACKEND_DIR / "alembic.ini"
 TEST_SECRET = "synthetic-test-secret-key-at-least-32-bytes-long"
+TEST_VECTOR = [1.0] + [0.0] * 383
+
+
+class TestEmbeddings:
+    def embed_passages(self, passages: list[str]) -> list[list[float]]:
+        return [TEST_VECTOR.copy() for _ in passages]
+
+    def embed_query(self, _query: str) -> list[float]:
+        return TEST_VECTOR.copy()
 
 
 class _ScalarResult:
@@ -235,6 +245,7 @@ def client(env_secret: str, fake_db: InMemorySession) -> Iterator[TestClient]:
         yield fake_db
 
     app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_embedding_service] = TestEmbeddings
     try:
         with TestClient(app) as test_client:
             yield test_client
@@ -2320,6 +2331,10 @@ def test_customer_memory_api_authorization_tenant_scope_and_soft_delete(
     note_id = created.json()["id"]
     assert created.json()["author_id"] == str(data["collector_a1"].id)
     assert created.json()["source"] == "ui"
+    stored_note = next(
+        note for note in fake_db.tables[CustomerNote] if str(note.id) == note_id
+    )
+    assert stored_note.embedding == TEST_VECTOR
     note_audit = next(
         entry for entry in fake_db.tables[AuditLog] if entry.entity_id == note_id
     )

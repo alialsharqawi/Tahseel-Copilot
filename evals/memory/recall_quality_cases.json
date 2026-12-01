@@ -1,0 +1,49 @@
+{
+  "top_k": 3,
+  "notes": [
+    {
+      "id": "agreed_payment_en",
+      "text": "We agreed the customer would transfer EGP 1000 on Friday after receiving the invoice copy."
+    },
+    {
+      "id": "agreed_payment_ar",
+      "text": "اتفقنا أن يحول العميل ١٠٠٠ جنيه يوم الجمعة بعد استلام نسخة الفاتورة."
+    },
+    {
+      "id": "payment_after_statement",
+      "text": "اتفقنا على دفع المبلغ بعد مراجعة كشف الحساب."
+    },
+    {
+      "id": "delivery_callback",
+      "text": "The customer asked us to call next week about the delivery schedule."
+    },
+    {
+      "id": "email_preference",
+      "text": "Customer prefers email contact for invoice reminders."
+    },
+    {
+      "id": "invoice_email_ar",
+      "text": "طلب العميل إرسال نسخة الفاتورة عبر البريد الإلكتروني."
+    }
+  ],
+  "cases": [
+    {
+      "id": "english_agreement_recall",
+      "language": "English",
+      "query": "When did we agree to transfer EGP 1000?",
+      "relevant_note_ids": ["agreed_payment_en"]
+    },
+    {
+      "id": "arabic_agreement_recall",
+      "language": "Arabic",
+      "query": "ماذا اتفقنا على موعد تحويل المبلغ؟",
+      "relevant_note_ids": ["agreed_payment_ar"]
+    },
+    {
+      "id": "mixed_agreement_recall",
+      "language": "Arabic and English",
+      "query": "متى تحويل EGP 1000؟ Friday payment",
+      "relevant_note_ids": ["agreed_payment_en", "agreed_payment_ar"]
+    }
+  ]
+}

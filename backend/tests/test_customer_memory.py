@@ -18,6 +18,8 @@ from services.customer_memory import (
     CustomerMemoryService,
     derive_promise_status,
 )
+from services.embeddings import EmbeddingError
+from db.models import CustomerNote
 
 
 def _payment(payment_date: date, amount: str) -> SimpleNamespace:
@@ -25,6 +27,75 @@ def _payment(payment_date: date, amount: str) -> SimpleNamespace:
         payment_date=payment_date,
         amount=Decimal(amount),
     )
+
+
+def test_note_is_embedded_before_it_is_saved_and_audited() -> None:
+    tenant_id = uuid4()
+    customer_id = uuid4()
+    author_id = uuid4()
+    vector = [1.0] + [0.0] * 383
+    calls: list[list[str]] = []
+    inserted: list[dict[str, object]] = []
+
+    class FakeEmbeddings:
+        def embed_passages(self, passages: list[str]) -> list[list[float]]:
+            calls.append(passages)
+            return [vector]
+
+    class FakeAccess:
+        def __init__(self) -> None:
+            self.tenant_id = tenant_id
+
+        def insert(self, model, values):
+            if model is CustomerNote:
+                inserted.append(dict(values))
+                return CustomerNote(
+                    id=uuid4(),
+                    tenant_id=tenant_id,
+                    customer_id=customer_id,
+                    note_type=values["note_type"],
+                    text=values["text"],
+                    embedding=values["embedding"],
+                    author_id=author_id,
+                    source="ui",
+                    created_at=datetime.now(timezone.utc),
+                )
+            return SimpleNamespace()
+
+    service = CustomerMemoryService(FakeAccess(), object(), FakeEmbeddings())  # type: ignore[arg-type]
+    service.create_note(
+        customer_id=customer_id,
+        actor_id=author_id,
+        text="Agreed to pay on Friday.",
+        note_type="collector",
+    )
+
+    assert calls == [["Agreed to pay on Friday."]]
+    assert inserted[0]["embedding"] == vector
+
+
+def test_note_is_not_saved_when_embedding_generation_fails() -> None:
+    class FailingEmbeddings:
+        def embed_passages(self, _passages: list[str]) -> list[list[float]]:
+            raise EmbeddingError("synthetic embedding failure")
+
+    class FakeAccess:
+        tenant_id = uuid4()
+
+        def insert(self, *_args, **_kwargs):
+            raise AssertionError("memory must not be inserted without an embedding")
+
+    with pytest.raises(EmbeddingError, match="synthetic embedding failure"):
+        CustomerMemoryService(
+            FakeAccess(),
+            object(),
+            FailingEmbeddings(),  # type: ignore[arg-type]
+        ).create_note(
+            customer_id=uuid4(),
+            actor_id=uuid4(),
+            text="Agreed to pay on Friday.",
+            note_type="collector",
+        )
 
 
 def test_promise_pending_before_grace_deadline() -> None:

@@ -60,6 +60,7 @@ class TenantScopedDataAccess:
         *conditions: Any,
         limit: int | None = None,
         for_update: bool = False,
+        order_by: Any | None = None,
     ) -> list[TenantModel]:
         model = self._tenant_model(model)
         if limit is not None and limit < 1:
@@ -71,6 +72,8 @@ class TenantScopedDataAccess:
         )
         if for_update:
             statement = statement.with_for_update()
+        if order_by is not None:
+            statement = statement.order_by(order_by)
         if limit is not None:
             statement = statement.limit(limit)
         return list(self._session.scalars(statement).all())
@@ -157,7 +160,7 @@ class TenantScopedDataAccess:
         self,
         model: type[VectorModel],
         embedding: list[float],
-        *,
+        *extra_conditions: Any,
         limit: int,
     ) -> list[VectorModel]:
         if model not in (CustomerNote, DocumentChunk):
@@ -166,13 +169,14 @@ class TenantScopedDataAccess:
             raise ValueError("limit must be a positive integer.")
 
         distance = model.embedding.cosine_distance(embedding)
-        conditions = [
+        filters = [
             model.tenant_id == self._tenant_id,
             model.embedding.is_not(None),
+            *extra_conditions,
         ]
         if model is CustomerNote:
-            conditions.append(model.deleted_at.is_(None))
-        statement = select(model).where(*conditions).order_by(distance).limit(limit)
+            filters.append(model.deleted_at.is_(None))
+        statement = select(model).where(*filters).order_by(distance).limit(limit)
         return list(self._session.scalars(statement).all())
 
     @staticmethod

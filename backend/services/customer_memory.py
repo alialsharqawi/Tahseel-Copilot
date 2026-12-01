@@ -17,6 +17,7 @@ from db.models import (
     TenantSettings,
 )
 from db.tenant_access import TenantScopedDataAccess
+from services.embeddings import MultilingualEmbeddingService, get_embedding_service
 
 
 PromiseStatus = Literal["pending", "kept", "broken"]
@@ -69,9 +70,11 @@ class CustomerMemoryService:
         self,
         access: TenantScopedDataAccess,
         db: Session,
+        embeddings: MultilingualEmbeddingService | None = None,
     ) -> None:
         self.access = access
         self.db = db
+        self.embeddings = embeddings or get_embedding_service()
 
     def create_note(
         self,
@@ -81,13 +84,14 @@ class CustomerMemoryService:
         text: str,
         note_type: Literal["collector", "sales_rep", "call_outcome"],
     ) -> CustomerNote:
+        embedding = self.embeddings.embed_passages([text])[0]
         record = self.access.insert(
             CustomerNote,
             {
                 "customer_id": customer_id,
                 "note_type": note_type,
                 "text": text,
-                "embedding": None,
+                "embedding": embedding,
                 "author_id": actor_id,
                 "source": "ui",
             },
