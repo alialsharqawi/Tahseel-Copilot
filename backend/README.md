@@ -268,8 +268,10 @@ accounts, default PRD §11–12 `tenant_settings`, and tenant-linked synthetic
 customers, invoices, payments, and promises-to-pay from the canonical synthetic
 fixture/generator. It also loads the 20 approved synthetic policy documents from
 `data/policies/`, generates their tenant-scoped document chunks and embeddings,
-and creates two confirmed demo policy rules that point to existing document
-sections. Seeding is manual and is never executed automatically when the API starts.
+and creates one confirmed demo rule for strategic-account sales coordination.
+The corpus's conflicting escalation samples remain evidence for human review and
+do not seed an active threshold rule. Seeding is manual and is never executed
+automatically when the API starts.
 
 Before running the command, set local demo passwords in `.env` (or in your shell
 environment); passwords are never hardcoded or committed and must be at least 8

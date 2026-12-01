@@ -191,11 +191,11 @@
 
 ## T-021 demo policy-document seeding (1 December 2026)
 
-- PR #117 adds repeatable tenant-scoped seeding for 20 synthetic policy documents, document chunks and embeddings, and two confirmed synthetic demo policy rules.
-- The demo rules reference SD-003 §3.1 for a 30-day escalation sample and SD-009 §9.1 for strategic-account sales coordination. D50 records that these are synthetic demo choices, not real-company policy or a resolution of deliberate corpus conflicts.
-- Repeat-run and filesystem-cleanup unit coverage is present. PostgreSQL integration assertions require `TEST_DATABASE_URL` and remain to be run as acceptance evidence.
-- The latest backend CI run found a cleanup-log assertion failure in `test_cleanup_failure_is_logged_without_masking_seed_error`; the assertion was broadened to capture root-level error logs and must be rerun in CI.
-- Changed files: `backend/scripts/seed_demo.py`, `backend/tests/test_seed_demo.py`, `.env.example`, `backend/README.md`, `docs/governance/Tahseel_AI_Decision_Log.md`, `PROJECT_STATUS.md`.
+- PR #117 adds repeatable tenant-scoped seeding for 20 synthetic policy documents, document chunks and embeddings, and one confirmed synthetic strategic-account demo rule. The conflicting SD-002/SD-003 escalation samples do not seed an active threshold rule (D50).
+- Repeat-run, partial-chunk backfill, and filesystem-cleanup coverage is present. The latest GitHub Actions run on the reviewed head (`79437ac`) configured `TEST_DATABASE_URL`; its backend suite collected 354 tests, with 353 passed, 1 failed, and 19 warnings. The failing test was `test_cleanup_failure_is_logged_without_masking_seed_error`. PostgreSQL integration was therefore exercised in CI, but the backend check was not green.
+- Local validation after the revisions: focused seed/storage/configuration tests, 44 passed and 2 skipped; full backend suite, 344 passed and 16 skipped with 2 Starlette deprecation warnings; Ruff lint and format checks passed. `TEST_DATABASE_URL` is not configured locally, so the PostgreSQL seed integration tests remain unverified for these revisions.
+- These revisions are on the local task branch and have not yet been rerun in GitHub Actions.
+- Changed files: `backend/core/config.py`, `backend/configuration/service.py`, `backend/services/document_storage.py`, `backend/scripts/seed_demo.py`, `backend/tests/test_configuration.py`, `backend/tests/test_document_storage.py`, `backend/tests/test_seed_demo.py`, `.env.example`, `backend/README.md`, `docs/governance/Tahseel_AI_Decision_Log.md`, `PROJECT_STATUS.md`.
 
 ## T-014 risk engine (30 November 2026)
 

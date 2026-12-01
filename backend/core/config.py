@@ -55,7 +55,9 @@ def get_access_token_ttl_minutes() -> int:
 
 def get_document_storage_dir() -> Path:
     """Return the configured persistent directory for original policy documents."""
-    configured = os.getenv("DOCUMENT_STORAGE_DIR", DEFAULT_DOCUMENT_STORAGE_DIR)
+    configured = os.getenv("DOCUMENT_STORAGE_DIR", "").strip()
+    if not configured:
+        configured = DEFAULT_DOCUMENT_STORAGE_DIR
     return Path(configured).expanduser().resolve()
 
 

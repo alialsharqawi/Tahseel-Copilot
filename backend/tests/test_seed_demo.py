@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import logging
 import os
 from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 from api.v1.dashboard import get_executive_dashboard
 from auth.permissions import Role
 from auth.security import verify_password
+from configuration.schemas import PolicyRuleUpdate
+from configuration.service import TenantConfigurationService
 from db.models import (
     AuditLog,
     Customer,
@@ -32,8 +34,9 @@ from db.models import (
     User,
 )
 from db.tenant_access import TenantContext, TenantScopedDataAccess
-from services.embeddings import EMBEDDING_DIMENSION
+from services.embeddings import EMBEDDING_DIMENSION, EMBEDDING_MAX_TOKENS
 from services.document_storage import DocumentStorage
+from services.policy_documents import chunk_policy_passages, parse_policy_document
 from scripts.generate_synthetic_data import (
     DEFAULT_REFERENCE_DATE,
     DEFAULT_SEED,
@@ -86,10 +89,14 @@ class SeedPolicyAccess:
         tenant_id,
         *,
         existing_document=None,
+        existing_chunks=None,
     ) -> None:
         self.tenant_id = tenant_id
         self.existing_document = existing_document
+        self.existing_chunks = existing_chunks or []
         self.document_queries = 0
+        self.inserted: list[tuple[type, dict]] = []
+        self.updated: list[tuple[type, object, dict]] = []
 
     def list(self, model, *conditions, **kwargs):
         if model is Document:
@@ -101,11 +108,16 @@ class SeedPolicyAccess:
             and self.existing_document is not None
             and self.document_queries == 1
         ):
-            return [SimpleNamespace()]
+            return self.existing_chunks
         return []
 
     def insert(self, model, values):
+        self.inserted.append((model, values))
         return SimpleNamespace(id=values.get("id", uuid4()))
+
+    def update(self, model, record_id, values):
+        self.updated.append((model, record_id, values))
+        return True
 
 
 def _insert_policy_corpus_for_test(
@@ -223,7 +235,6 @@ def test_commit_failure_removes_all_new_policy_files(
 def test_cleanup_failure_is_logged_without_masking_seed_error(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     storage_root = tmp_path / "documents"
     monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(storage_root))
@@ -254,20 +265,22 @@ def test_cleanup_failure_is_logged_without_masking_seed_error(
         "seed_demo_data",
         fail_after_seeding_documents,
     )
+    seed_logger = Mock()
+    monkeypatch.setattr(seed_demo_module, "logger", seed_logger)
 
-    with caplog.at_level(logging.ERROR):
-        with pytest.raises(RuntimeError, match="original seed failure"):
-            _seed_demo_and_commit(
-                SeedTransactionSession(),
-                config=None,
-                fixture={},
-            )
+    with pytest.raises(RuntimeError, match="original seed failure"):
+        _seed_demo_and_commit(
+            SeedTransactionSession(),
+            config=None,
+            fixture={},
+        )
 
     assert len(attempted_deletes) == 20
+    assert seed_logger.exception.call_count == 20
     assert any(
         "Unable to remove a policy source file after demo seeding failed"
-        in record.message
-        for record in caplog.records
+        in call.args[0]
+        for call in seed_logger.exception.call_args_list
     )
 
 
@@ -322,6 +335,74 @@ def test_seed_failure_preserves_pre_existing_policy_file(
     assert existing_file.read_bytes() == b"existing source"
     assert len(created_paths) == 19
     assert len(list(storage_root.rglob("*.md"))) == 1
+
+
+def test_existing_policy_document_backfills_only_missing_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("DOCUMENT_STORAGE_DIR", str(tmp_path))
+    tenant_id = uuid4()
+    filename = "SD-001-standard-account-terms.md"
+    corpus_path = Path(__file__).resolve().parents[2] / "data" / "policies" / filename
+    expected_chunks = chunk_policy_passages(
+        parse_policy_document(filename, corpus_path.read_bytes()),
+        FixedSeedEmbeddings().passage_token_count,
+        max_tokens=EMBEDDING_MAX_TOKENS,
+        overlap_tokens=48,
+    )
+    existing_chunk = expected_chunks[0]
+    missing_embedding_chunk = expected_chunks[1]
+    existing_document = SimpleNamespace(id=uuid4())
+    missing_embedding_id = uuid4()
+    access = SeedPolicyAccess(
+        tenant_id,
+        existing_document=existing_document,
+        existing_chunks=[
+            SimpleNamespace(
+                id=uuid4(),
+                section=existing_chunk.section,
+                page=existing_chunk.page,
+                text=existing_chunk.text,
+                embedding=[1.0] + [0.0] * (EMBEDDING_DIMENSION - 1),
+            ),
+            SimpleNamespace(
+                id=missing_embedding_id,
+                section=missing_embedding_chunk.section,
+                page=missing_embedding_chunk.page,
+                text=missing_embedding_chunk.text,
+                embedding=None,
+            ),
+        ],
+    )
+    created_paths: list[str] = []
+
+    documents, created, existing = _seed_policy_documents(
+        SeedTransactionSession(),
+        access=access,
+        owner_user=SimpleNamespace(id=uuid4()),
+        embeddings=FixedSeedEmbeddings(),
+        created_storage_paths=created_paths,
+    )
+
+    inserted_existing_chunks = [
+        values
+        for model, values in access.inserted
+        if model is DocumentChunk and values["document_id"] == existing_document.id
+    ]
+    assert documents[filename].id == existing_document.id
+    assert (created, existing) == (19, 1)
+    assert len(inserted_existing_chunks) == len(expected_chunks) - 2
+    assert len(access.updated) == 1
+    assert access.updated[0][0] is DocumentChunk
+    assert access.updated[0][1] == missing_embedding_id
+    assert len(access.updated[0][2]["embedding"]) == EMBEDDING_DIMENSION
+    assert len(created_paths) == 19
+    assert all(
+        len(values["embedding"]) == EMBEDDING_DIMENSION
+        for _, values in access.inserted
+        if "embedding" in values
+    )
 
 
 def test_successful_seed_commit_preserves_new_policy_files(
@@ -478,7 +559,7 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     assert first.promises_created == 30
     assert first.policy_documents_created == 20
     assert first.policy_documents_existing == 0
-    assert first.policy_rules_created == 2
+    assert first.policy_rules_created == 1
     assert first.policy_rules_existing == 0
 
     users = list(
@@ -584,8 +665,13 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     )
     assert len(documents) == 20
     assert len(chunks) > 0
-    assert len(rules) == 2
     document_ids = {document.id for document in documents}
+    assert {chunk.document_id for chunk in chunks} == document_ids
+    assert all(
+        chunk.embedding is not None and len(chunk.embedding) == EMBEDDING_DIMENSION
+        for chunk in chunks
+    )
+    assert len(rules) == 1
     assert all(
         document.uploaded_by in {user.id for user in users} for document in documents
     )
@@ -609,7 +695,21 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     # Confirm repeat execution is non-destructive and preserves manual edits.
     sample_customer = customers[0]
     sample_customer.contact_person = "Preserved Local Edit"
+    deleted_chunk = chunks[0]
+    deleted_chunk_key = (deleted_chunk.section, deleted_chunk.page, deleted_chunk.text)
+    original_chunk_ids = {chunk.id for chunk in chunks} - {deleted_chunk.id}
+    postgres_session.delete(deleted_chunk)
     postgres_session.flush()
+    manually_edited_rule = TenantConfigurationService(
+        TenantScopedDataAccess(postgres_session, TenantContext(tenant_id))
+    ).update_policy_rule(
+        finance_manager_user_id,
+        rules[0].id,
+        PolicyRuleUpdate(
+            name="Manually edited strategic coordination",
+            outcome={"contact_assigned_sales_rep_first": False},
+        ),
+    )
 
     second = seed_demo_data(
         postgres_session,
@@ -633,15 +733,31 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     assert second.policy_documents_created == 0
     assert second.policy_documents_existing == 20
     assert second.policy_rules_created == 0
-    assert second.policy_rules_existing == 2
+    assert second.policy_rules_existing == 1
 
     repeated_rules = list(
         postgres_session.scalars(
             select(PolicyRule).where(PolicyRule.tenant_id == tenant_id)
         ).all()
     )
-    assert all(rule.confirmed_by == finance_manager_user_id for rule in repeated_rules)
-    assert all(rule.confirmed_by != owner_user_id for rule in repeated_rules)
+    assert len(repeated_rules) == 1
+    assert repeated_rules[0].id == manually_edited_rule.id
+    assert repeated_rules[0].name == "Manually edited strategic coordination"
+    assert repeated_rules[0].outcome == {"contact_assigned_sales_rep_first": False}
+    assert repeated_rules[0].active is False
+    assert repeated_rules[0].confirmed_by is None
+
+    refreshed_chunks = list(
+        postgres_session.scalars(
+            select(DocumentChunk).where(DocumentChunk.tenant_id == tenant_id)
+        ).all()
+    )
+    assert len(refreshed_chunks) == len(chunks)
+    assert original_chunk_ids.issubset({chunk.id for chunk in refreshed_chunks})
+    assert deleted_chunk_key in {
+        (chunk.section, chunk.page, chunk.text) for chunk in refreshed_chunks
+    }
+    assert {chunk.document_id for chunk in refreshed_chunks} == document_ids
 
     refreshed_customer = postgres_session.get(Customer, sample_customer.id)
     assert refreshed_customer is not None

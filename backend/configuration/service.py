@@ -119,22 +119,29 @@ class TenantConfigurationService:
         return self._access.list(PolicyRule)
 
     def create_policy_rule(
-        self, actor_id: UUID, payload: PolicyRuleCreate
+        self,
+        actor_id: UUID,
+        payload: PolicyRuleCreate,
+        *,
+        record_id: UUID | None = None,
     ) -> PolicyRule:
         self._require_source_document(payload.source_document_id)
         self._require_source_section(
             payload.source_document_id,
             payload.source_section,
         )
+        values = {
+            **payload.model_dump(mode="json", exclude={"source_document_id"}),
+            "source_document_id": payload.source_document_id,
+            "active": False,
+            "confirmed_by": None,
+            "confirmed_at": None,
+        }
+        if record_id is not None:
+            values["id"] = record_id
         record = self._access.insert(
             PolicyRule,
-            {
-                **payload.model_dump(mode="json", exclude={"source_document_id"}),
-                "source_document_id": payload.source_document_id,
-                "active": False,
-                "confirmed_by": None,
-                "confirmed_at": None,
-            },
+            values,
         )
         self._audit(
             actor_id,

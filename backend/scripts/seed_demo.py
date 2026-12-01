@@ -372,6 +372,10 @@ def _policy_document_id(tenant_id: UUID, filename: str) -> UUID:
     return uuid5(NAMESPACE_URL, f"tahseel-demo:{tenant_id}:{filename}")
 
 
+def _policy_rule_id(tenant_id: UUID, seed_key: str) -> UUID:
+    return uuid5(NAMESPACE_URL, f"tahseel-demo-rule:{tenant_id}:{seed_key}")
+
+
 def _seed_policy_documents(
     session: Session,
     *,
@@ -399,6 +403,13 @@ def _seed_policy_documents(
                 document_type = _POLICY_TYPE_MAP.get(raw_type, "other")
                 break
 
+        passages = parse_policy_document(path.name, content)
+        chunks = chunk_policy_passages(
+            passages,
+            embeddings.passage_token_count,
+            max_tokens=EMBEDDING_MAX_TOKENS,
+            overlap_tokens=48,
+        )
         found = access.list(
             Document,
             Document.name == path.name,
@@ -411,38 +422,48 @@ def _seed_policy_documents(
                 DocumentChunk,
                 DocumentChunk.document_id == found[0].id,
             )
-            if not existing_chunks:
-                passages = parse_policy_document(path.name, content)
-                chunks = chunk_policy_passages(
-                    passages,
-                    embeddings.passage_token_count,
-                    max_tokens=EMBEDDING_MAX_TOKENS,
-                    overlap_tokens=48,
+            existing_chunks_by_key = {
+                (chunk.section, chunk.page, chunk.text): chunk
+                for chunk in existing_chunks
+            }
+            chunks_to_embed = []
+            for chunk in chunks:
+                existing_chunk = existing_chunks_by_key.get(
+                    (chunk.section, chunk.page, chunk.text)
                 )
-                vectors = embeddings.embed_passages([chunk.text for chunk in chunks])
-                for chunk, embedding in zip(chunks, vectors, strict=True):
-                    access.insert(
+                if existing_chunk is None or existing_chunk.embedding is None:
+                    chunks_to_embed.append((chunk, existing_chunk))
+            if chunks_to_embed:
+                vectors = embeddings.embed_passages(
+                    [chunk.text for chunk, _ in chunks_to_embed]
+                )
+                for (chunk, existing_chunk), embedding in zip(
+                    chunks_to_embed, vectors, strict=True
+                ):
+                    if existing_chunk is None:
+                        access.insert(
+                            DocumentChunk,
+                            {
+                                "document_id": found[0].id,
+                                "policy_type": document_type,
+                                "section": chunk.section,
+                                "page": chunk.page,
+                                "effective_date": _POLICY_EFFECTIVE_DATE,
+                                "text": chunk.text,
+                                "embedding": embedding,
+                            },
+                        )
+                    elif not access.update(
                         DocumentChunk,
-                        {
-                            "document_id": found[0].id,
-                            "policy_type": document_type,
-                            "section": chunk.section,
-                            "page": chunk.page,
-                            "effective_date": _POLICY_EFFECTIVE_DATE,
-                            "text": chunk.text,
-                            "embedding": embedding,
-                        },
-                    )
+                        existing_chunk.id,
+                        {"embedding": embedding},
+                    ):
+                        raise RuntimeError(
+                            "Unable to backfill a policy chunk embedding."
+                        )
             existing += 1
             continue
 
-        passages = parse_policy_document(path.name, content)
-        chunks = chunk_policy_passages(
-            passages,
-            embeddings.passage_token_count,
-            max_tokens=EMBEDDING_MAX_TOKENS,
-            overlap_tokens=48,
-        )
         vectors = embeddings.embed_passages([chunk.text for chunk in chunks])
 
         document_id = _policy_document_id(access.tenant_id, path.name)
@@ -451,8 +472,8 @@ def _seed_policy_documents(
             document_id,
             path.name,
             content,
+            on_created=created_storage_paths.append,
         )
-        created_storage_paths.append(storage_path)
         try:
             document = access.insert(
                 Document,
@@ -504,14 +525,7 @@ def _seed_policy_rules(
     """Seed demo-only confirmed rules that reference existing tenant documents."""
     specs = (
         (
-            "Demo escalation review at 30 overdue days",
-            "escalation",
-            {"days_overdue": {"gte": 30}},
-            {"requires_manager_review": True},
-            "SD-003-escalation-30-days-ar.md",
-            "§3.1",
-        ),
-        (
+            "strategic-account-sales-coordination",
             "Demo strategic account sales coordination",
             "review_required",
             {"customer_tier": {"eq": "strategic"}},
@@ -522,16 +536,20 @@ def _seed_policy_rules(
     )
     created = 0
     existing = 0
-    for name, rule_type, condition, outcome, filename, section in specs:
+    for seed_key, name, rule_type, condition, outcome, filename, section in specs:
         document = documents.get(filename)
         if document is None:
             raise ValueError(f"Required demo policy document missing: {filename}")
-        found = access.list(
-            PolicyRule,
-            PolicyRule.name == name,
-            PolicyRule.source_document_id == document.id,
-        )
-        if found:
+        rule_id = _policy_rule_id(access.tenant_id, seed_key)
+        found = access.get(PolicyRule, rule_id)
+        if found is None:
+            legacy_rules = access.list(
+                PolicyRule,
+                PolicyRule.name == name,
+                PolicyRule.source_document_id == document.id,
+            )
+            found = legacy_rules[0] if legacy_rules else None
+        if found is not None:
             existing += 1
             continue
         service = TenantConfigurationService(access)
@@ -545,6 +563,7 @@ def _seed_policy_rules(
                 source_document_id=document.id,
                 source_section=section,
             ),
+            record_id=rule_id,
         )
         service.confirm_policy_rule(finance_manager_user.id, rule.id)
         created += 1

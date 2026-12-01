@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+import logging
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import UUID
 
 from services.policy_documents import SUPPORTED_POLICY_SUFFIXES
+
+logger = logging.getLogger(__name__)
 
 
 class DocumentStorage:
@@ -18,25 +22,42 @@ class DocumentStorage:
         document_id: UUID,
         filename: str,
         content: bytes,
+        *,
+        on_created: Callable[[str], None] | None = None,
     ) -> str:
         suffix = PurePosixPath(filename.replace("\\", "/")).suffix.lower()
         if suffix not in SUPPORTED_POLICY_SUFFIXES:
             raise ValueError("Unsupported policy document suffix.")
 
         relative_path = PurePosixPath(str(tenant_id), f"{document_id}{suffix}")
-        destination = self._root.joinpath(*relative_path.parts)
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        tenant_directory = self._root / str(tenant_id)
+        resolved_tenant_directory = tenant_directory.resolve()
+        try:
+            resolved_tenant_directory.relative_to(self._root)
+        except ValueError as exc:
+            raise ValueError(
+                "Storage paths must remain beneath the configured root."
+            ) from exc
+        if resolved_tenant_directory != tenant_directory:
+            raise ValueError("Tenant storage directories must not be symlinks.")
+        resolved_tenant_directory.mkdir(parents=True, exist_ok=True)
+        destination = resolved_tenant_directory / f"{document_id}{suffix}"
         created = False
         try:
             with destination.open("xb") as stored_file:
                 created = True
+                if on_created is not None:
+                    on_created(relative_path.as_posix())
                 stored_file.write(content)
-        except OSError as write_error:
+        except OSError:
             if created:
                 try:
                     destination.unlink(missing_ok=True)
-                except OSError as cleanup_error:
-                    raise cleanup_error from write_error
+                except OSError:
+                    logger.exception(
+                        "Unable to remove a partially written policy source file",
+                        extra={"storage_path": relative_path.as_posix()},
+                    )
             raise
         return relative_path.as_posix()
 
