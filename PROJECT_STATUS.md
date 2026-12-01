@@ -192,9 +192,9 @@
 ## T-021 demo policy-document seeding (1 December 2026)
 
 - PR #117 adds repeatable tenant-scoped seeding for 20 synthetic policy documents, document chunks and embeddings, and one confirmed synthetic strategic-account demo rule. The conflicting SD-002/SD-003 escalation samples do not seed an active threshold rule (D50).
-- Repeat-run, partial-chunk backfill, and filesystem-cleanup coverage is present. The latest GitHub Actions run on the reviewed head (`79437ac`) configured `TEST_DATABASE_URL`; its backend suite collected 354 tests, with 353 passed, 1 failed, and 19 warnings. The failing test was `test_cleanup_failure_is_logged_without_masking_seed_error`. PostgreSQL integration was therefore exercised in CI, but the backend check was not green.
-- Local validation after the revisions: focused seed/storage/configuration tests, 44 passed and 2 skipped; full backend suite, 344 passed and 16 skipped with 2 Starlette deprecation warnings; Ruff lint and format checks passed. `TEST_DATABASE_URL` is not configured locally, so the PostgreSQL seed integration tests remain unverified for these revisions.
-- These revisions are on the local task branch and have not yet been rerun in GitHub Actions.
+- Repeat-run, partial-chunk backfill, and filesystem-cleanup coverage is present. The prior GitHub Actions run on `79437ac` failed `test_cleanup_failure_is_logged_without_masking_seed_error`; the corrected head `754efb3` passed both required checks. Backend CI configured `TEST_DATABASE_URL` and reported 360 passed with 19 warnings, exercising the PostgreSQL integration tests; frontend lint and tests also passed.
+- Local validation: focused seed/storage/configuration tests, 44 passed and 2 skipped; full backend suite, 344 passed and 16 skipped with 2 Starlette deprecation warnings; Ruff lint and format checks passed. The PostgreSQL-dependent tests were skipped locally because `TEST_DATABASE_URL` is not configured.
+- The PR is awaiting its required review approval. Its description/checklist should be refreshed to reflect the single seeded strategic-account rule, the updated D50 and PROJECT_STATUS, and the passing CI/PostgreSQL evidence.
 - Changed files: `backend/core/config.py`, `backend/configuration/service.py`, `backend/services/document_storage.py`, `backend/scripts/seed_demo.py`, `backend/tests/test_configuration.py`, `backend/tests/test_document_storage.py`, `backend/tests/test_seed_demo.py`, `.env.example`, `backend/README.md`, `docs/governance/Tahseel_AI_Decision_Log.md`, `PROJECT_STATUS.md`.
 
 ## T-014 risk engine (30 November 2026)
