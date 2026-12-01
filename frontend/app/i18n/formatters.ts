@@ -18,6 +18,14 @@ export function formatDate(value: Date | number, locale: Locale): string {
   }).format(value);
 }
 
+export function formatDateTime(value: Date | number, locale: Locale): string {
+  return new Intl.DateTimeFormat(localeTags[locale], {
+    ...westernDigits,
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(value);
+}
+
 export function formatCurrency(value: number, locale: Locale): string {
   return new Intl.NumberFormat(localeTags[locale], {
     ...westernDigits,

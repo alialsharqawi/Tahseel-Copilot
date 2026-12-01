@@ -330,3 +330,33 @@ These came from a second AI critique (run against a stale `main`) and were re-ve
 - Remaining P1 work should follow issue dependencies: validate T-012 against PostgreSQL in CI, then continue with synthetic receivables data and the overdue/risk engine.
 - TEAM.md now records 21 merged pull requests and current contribution evidence across all five members.
 - SECURITY.md now distinguishes required security controls from controls that are not yet implemented or verified, including RBAC and tenant isolation.
+
+## T-064 customer profile implementation (1 December 2026)
+
+- Added the customer directory and profile within the existing T-100 shell. The UI uses the tenant/assignment-scoped customer and risk APIs, and T-045 notes, call-result, and promise-history endpoints through authenticated, no-store BFF routes.
+- Added human-submitted note and call-result forms with CSRF protection, validation, pending/success/error feedback, and visible author/source/timestamp data. Promise statuses are displayed as returned by the backend; the frontend does not recalculate them.
+- Invoice rows, payment history, customer-level outstanding/overdue totals, purchases, dispute status, and customer-linked policies remain explicitly unavailable because no corresponding customer API contract exists. Following user-confirmed D51 Option A, no promise-creation POST or invoice UUID input was added; the T-064 promise-form acceptance remains blocked until an approved invoice-list contract is available. The AI recommendation panel remains outside this task's scope.
+- D51 records the user's confirmed Option A. Customer status, tier, and preferred-channel values now use the backend enums and have English/Arabic labels. CSRF rejections are distinguished from customer-access permission failures in the BFF response and form feedback.
+- FR-14/AC-009 source provenance remains an open contract gap for promises. `invoice_id` identifies the associated invoice but not how the promise was captured; the current model/response has no source field. No field or migration was added because the source semantics and safe treatment of existing records require maintainer clarification.
+- Validation: `npm test -- --maxWorkers=1` passed (**20 files, 145 tests**) under Node 24.15.0; `npm run lint`, `npx tsc --noEmit`, `npm run build`, and `git diff --check` passed. A default parallel `npm test` run hit a timing race in the unchanged `frontend/app/dashboard/page.test.tsx` pending-response test (`resolveDashboard` was not assigned when called); the full serial suite passes, and that unrelated test was not changed.
+- Files changed:
+  - `frontend/app/bff/customers/proxy.ts`
+  - `frontend/app/bff/customers/route.ts`
+  - `frontend/app/bff/customers/[customerId]/route.ts`
+  - `frontend/app/bff/customers/[customerId]/[resource]/route.ts`
+  - `frontend/app/bff/customers/[customerId]/[resource]/route.test.ts`
+  - `frontend/app/customers/customer-data.ts`
+  - `frontend/app/customers/customer-data.test.ts`
+  - `frontend/app/customers/customer-api.ts`
+  - `frontend/app/customers/customer-page-frame.tsx`
+  - `frontend/app/customers/page.tsx`
+  - `frontend/app/customers/customer-page.test.tsx`
+  - `frontend/app/customers/[customerId]/page.tsx`
+  - `frontend/app/globals.css`
+  - `frontend/app/globals.css.test.ts`
+  - `frontend/app/i18n/dictionaries.ts`
+  - `frontend/app/i18n/formatters.ts`
+  - `frontend/app/i18n/formatters.test.ts`
+  - `docs/governance/Tahseel_AI_Decision_Log.md`
+  - `TEAM.md`
+  - `PROJECT_STATUS.md`
