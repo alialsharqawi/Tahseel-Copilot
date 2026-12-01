@@ -2,7 +2,7 @@
 
 **Purpose:** A record of every major fork we faced, what we chose, what we did not choose, and why. It can be turned directly into the "Design Decisions" section of the documentation.
 
-**Status:** Last updated 30 November 2026 (consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract proposed). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
+**Status:** Last updated 30 November 2026 (consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
 
 **Final goals every decision serves**
 1. **Highest possible score on the capstone rubric:** System Architecture 20%, UI & Dashboard 15%, RAG & Memory 15%, Code Quality 15%, Presentation 15%, Real-World Value 10%, Team Collaboration 10%.
@@ -124,6 +124,8 @@
 |---|:---:|:---:|:---:|
 | Import data, manage policies and documents | yes | yes | no |
 | See all customers | yes | yes | assigned only |
+| Read customer risk score | yes | yes | assigned customers only |
+| Recalculate customer risk score | yes | yes | no |
 | Approve routine message drafts | yes | yes | yes (assigned customers) |
 | Approve recommendations flagged "requires manager review" | yes | yes | no |
 | Assign tasks | yes | yes | no |
@@ -480,7 +482,7 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 
 ## L. Forecast specification
 
-### D46. Cash forecast method and contract `[Proposed]`
+### D46. Cash forecast method and contract `[Approved]`
 - **Chosen:**
   - Keep the T-017 forecast deterministic and history-based; it is a transparent MVP heuristic, not a trained or calibrated model. Use an explicit `as_of` date. The 7- and 30-calendar-day windows start on the next calendar day and end on `as_of + window_days`, inclusive. Historical inputs and invoice balances obey D45 cutoff semantics.
   - For each positive-balance, non-disputed invoice, estimate the chance of full settlement in the forecast window from mature historical invoice outcomes. Use the same customer's invoices with `as_of - 365 days <= due_date < as_of`. For a target invoice, let `elapsed = as_of - target_due_date`; align a historic invoice at `historic_due_date + elapsed`. Include it only if it had been issued and still had a positive balance at that aligned date, and the full forecast window had elapsed by `as_of`. The outcome is 1 if it fully settled after that aligned date and on or before the aligned date plus `window_days`, otherwise 0. The probability is successes divided by eligible outcomes.
@@ -492,8 +494,8 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
   - Backtesting uses a chronological split on the invoice-date span: the earliest 70% is the initial training period; evaluate on the final 30% using expanding-window forecast origins every 30 days. At each origin, use only data available on or before that date and evaluate 7- and 30-day windows only when their full outcome period is present. Actual cash is the sum of payment records dated after the origin and through the inclusive window end, linked to non-disputed invoices that had a positive balance at the origin, capped at each invoice's origin balance. Per horizon, report MAE (mean absolute error per forecast origin), WAPE (`sum(abs(expected-actual)) / sum(actual)`; null when actual total is zero), and low-to-high interval coverage (fraction of actuals within the returned range). Synthetic backtest results demonstrate pipeline behavior only, not real-world predictive accuracy.
   - The tenant-scoped endpoint is `GET /forecast?window=7|30&as_of=YYYY-MM-DD` within the versioned API. `as_of` defaults to the current date. Return `as_of`, `window_days`, inclusive `window_start` and `window_end`, `availability`, `low`, `expected`, `high`, `confidence`, `excluded_disputed_amount`, and `unavailable_reason`. Amounts are decimal strings; when unavailable, the three forecast amounts and confidence are null and `unavailable_reason="insufficient_history"`. With no non-disputed open balances, availability is `"available"`, amounts are zero, and confidence is null.
 - **Not chosen:** An arbitrary global/default payment probability; treating disputed balances as ordinary expected cash; adding promised amounts on top of invoice balances; random train/test splitting; using future payments in a historical forecast; presenting synthetic backtest scores as proof of real-world accuracy.
-- **Why:** The PRD already requires history-based probability, promises weighted by promise-keeping, a range, confidence, and a time-split backtest, but leaves implementation details open. This proposal makes those requirements testable, prevents look-ahead and double counting, and remains honest when tenant history is insufficient.
-- **Status and consequences:** This is a proposed clarification pending project-owner/team confirmation, not an already-approved historical decision. PRD section 18 records this proposal; T-017 implementation should wait for confirmation. Any materially different method or thresholds must amend D46 and the PRD before implementation.
+- **Why:** The PRD already requires history-based probability, promises weighted by promise-keeping, a range, confidence, and a time-split backtest, but leaves implementation details open. This approved clarification makes those requirements testable, prevents look-ahead and double counting, and remains honest when tenant history is insufficient.
+- **Status and consequences:** D46 is approved. PRD section 18 records the approved method. T-017 implements these rules in the pure forecast and backtest engines and in the tenant-scoped forecast API. Any materially different method or thresholds must amend D46 and the PRD before implementation. Synthetic backtest results remain pipeline evidence only and are not real-world accuracy claims.
 
 ## M. Visual reference and navigation
 
@@ -504,10 +506,33 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Consequences:** T-099 adds user management inside Settings for Owners only. T-100 supplies the shared shell and dashboard before the dependent screens are built. Unspecified routes continue to return 404.
 
 ---
+## N. Risk engine clarifications (30 November 2026)
 
-## N. Agent orchestration
+### D48. T-014 risk-scoring owner clarifications `[Owner-confirmed]`
+- **Chosen:**
+  - Count only promises whose status is `broken` and whose stored `resolved_at` is not null. Use the calendar date of that stored value for the inclusive 12-month window; do not replace it with a recomputed date. A broken promise is ineligible before `promise_date + promise_grace_days`. The synthetic generator uses that grace-boundary date as `resolved_at` for broken promises.
+  - Apply `min_history_invoices` only to the 12-month historical-delay factor. Calculate recent behavior from fully settled invoices in the 90-day window even when historical invoice count is below that minimum. If there are no recent payments while overdue invoices exist, award the full recent-behavior weight.
+  - Calculate and round each factor's points with `Decimal` and `ROUND_HALF_UP` before summing the integer score.
+  - Reuse T-013's final settlement date for payment delay: the earliest date cumulative payments reach the invoice amount, after same-day payments are aggregated. Partial payments do not make an invoice eligible.
+- **Not chosen:** Python's default ties-to-even `round()`, applying the historical minimum to recent behavior, counting broken promises before their grace boundary, or deriving settlement from the last payment date.
+- **Why:** The owner confirmed these interpretations on Issue #33 after the PRD left tie handling and the relationship between historical and recent minimum-history eligibility implicit. T-013 already defines settlement semantics, so using its result keeps risk and receivables calculations consistent.
+- **Consequences:** These are confirmed implementation rules, not proposals or assumptions. The PRD §11 and T-014 tests record the rules and boundary cases.
 
-### D48. T-043 agent orchestrator semantics `[Maintainer-approved]`
+### D49. T-014 risk endpoint authorization `[Owner-approved]`
+- **Chosen:** Owner and Finance Manager may read and recalculate risk scores for any customer in their tenant. Collectors may read existing scores only for assigned customers and may not recalculate scores. Enforce recalculation with the existing server-side role dependency; continue using tenant-scoped access and customer visibility checks. Add no new permission.
+- **Not chosen:** Allowing Collectors to recalculate scores, or relying on frontend restrictions.
+- **Why:** Recalculation creates a risk-score record; the approved policy reserves that operation for managers while retaining assigned-customer visibility for Collector reads.
+- **Consequences:** The endpoint role policy is explicit and consistent with the D15/D30 matrix and API documentation.
+
+### D50. T-021 demo policy-rule seeding `[Delegated]`
+- **Chosen:** The demo seed may load the approved synthetic policy corpus and activate one synthetic-only confirmed rule for strategic-account sales coordination from SD-009 §9.1. The rule is confirmed by the synthetic Finance Manager and remains tenant-scoped. The corpus is evaluation data, not authority for real company policy.
+- **Not chosen:** Seeding an active escalation threshold from either SD-002 §2.1 (more than 15 overdue days) or SD-003 §3.1 (30 or more overdue days). These samples deliberately conflict and neither is selected as the demo tenant's authoritative threshold.
+- **Why:** T-021 needs a repeatable demo setup that exercises policy ingestion, chunks, embeddings, structured rule confirmation, and the strategic-account path without inventing a real company's credit policy or silently resolving a known conflict.
+- **Consequences:** The synthetic policy documents remain visibly labeled demo-only and their escalation conflict requires human review. Real tenants require their own source documents and Finance Manager-confirmed rules; the seed establishes no escalation threshold. Repeat runs preserve existing policy documents and rule edits.
+
+## O. Agent orchestration
+
+### D51. T-043 agent orchestrator semantics `[Maintainer-approved]`
 - **Chosen:** T-043 (issue #38) is a **plain tool-calling loop** (D13) with a **typed tool registry/dispatcher**: only registered tools are dispatched, **no production domain tool is registered in T-043** (domain tools are T-044; `retrieve_policy` stays T-042), retrieved text and tool output are **data, never instructions** (FR-22), nothing consequential is executed, the agent never writes customer memory, tenant isolation and role authorization are preserved, and **no recommendation is persisted** (FR-20's `pending` recommendation persistence/approval is T-049). The repository's existing `LLMClient`, `agent_runs`, append-only `audit_logs`, `record_agent_run_usage`, `TenantScopedDataAccess`, and permission checks are reused unchanged. Concretely, maintainer-approved:
   1. **Loop bound:** **maximum 8 tool invocations per run in total, across all model turns.** Stop normally when the model returns a final answer with no tool calls. If another invocation is requested after the cap, it is **not executed**; the rejected request and the termination outcome are recorded append-only; the run terminates with a short safe message stating it could not complete within its tool limit, the termination status is recorded, and **no tool-enabled retry** is made; **no tool-enabled LLM request is issued once the cap is reached** (a final turn is made with tools disabled).
   2. **Numeric post-check (FR-19):** check **every factual numeric value** in the user-facing answer — amounts, counts, percentages, dates, durations, and identifiers; ignore only syntax such as Markdown list numbering; **preserve units and compare values exactly**; **no rounding, tolerance, or unit conversion; no arithmetic.** **Normalize numeric formatting only when the source schema establishes an unambiguous locale/format.** **Ambiguous values such as `1,234` are not guessed** — the match fails and the existing single repair attempt may restate the value in the source's canonical format; otherwise fail closed. **Dates are one whole typed date value, preferably ISO** (e.g. `YYYY-MM-DD`); year/month/day are not extracted as separate numeric quantities. **IDs and versions are indivisible strings matched exactly against their corresponding identifier fields; their digits never substantiate a numeric quantity.** Provenance is **presence in successful, schema-validated results from registered tools called during the current run** — a provenance check, **not a correctness guarantee** (D27); retrieved policy text can support a cited policy number but cannot replace a calculation tool; **user prompt, conversation history/summary, model knowledge, and tool errors are not provenance.** Nothing unchecked is emitted; a failed check is recorded; honest no-data wording follows PRD section 25 (`I don't have enough data to determine this.`).

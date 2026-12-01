@@ -8,6 +8,7 @@ body:
       value: |
         Use this form for a task from `docs/team/BACKLOG.md`. Issues created by `tools/team_tools.py` use the same sections.
         Rules: `CONTRIBUTING.md`. Steps: `docs/team/HOW_TO_WORK_ON_A_TASK.md`. AI: `docs/team/AI_WORKING_GUIDE.md`.
+        For UI work, follow the shared design baseline in `docs/team/HOW_TO_WORK_ON_A_TASK.md`; D14/D47 and the applicable bilingual wireframes take precedence over generic palette advice.
   - type: input
     id: task_id
     attributes:

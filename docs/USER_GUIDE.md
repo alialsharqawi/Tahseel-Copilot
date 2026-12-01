@@ -1,10 +1,10 @@
 # Tahseel User Guide
 
-**Status (30 November 2026):** Guide to the current prototype, not a claim that every planned feature is available. The authenticated executive dashboard and bilingual sign-in flow are implemented. Risk scoring and the cash forecast are not yet implemented in the dashboard. The wireframe-aligned app shell and navigation are approved in D47 and tracked by open T-100 (#106); they are not implemented yet.
+**Status (30 November 2026):** Guide to the current prototype, not a claim that every planned feature is available. The authenticated executive dashboard and bilingual sign-in flow are implemented. Risk scoring is not yet implemented in the dashboard. The T-017 cash forecast engine and tenant-scoped forecast API are implemented; the wireframe-aligned app shell and navigation are approved in D47 and tracked by open T-100 (#106); they are not implemented yet.
 
 This guide explains what the displayed receivables figures mean, how the current dashboard derives them, and what to do when a value is unavailable. The calculations come from tested backend code; the AI does not calculate financial figures.
 
-For the authoritative calculation rules, see [Decision Log D43–D46](./governance/Tahseel_AI_Decision_Log.md) and the [PRD](./technical/Tahseel_AI_PRD.md). D46's detailed forecast rules are still proposed and are not an active product behavior.
+For the authoritative calculation rules, see [Decision Log D43–D46](./governance/Tahseel_AI_Decision_Log.md) and the [PRD](./technical/Tahseel_AI_PRD.md). D46's detailed forecast rules are approved and implemented by T-017. Forecast amounts remain estimates, never guaranteed cash.
 
 ## 1. Who can use the dashboard
 
@@ -53,14 +53,14 @@ The DSO calculation uses invoice data because the current product does not have 
 - **Session verification failed:** Use **Retry** to check the session again. If you are signed out or your session has expired, sign in again through the login screen.
 - **A metric is unavailable:** The service or evidence needed for that metric is not available. Do not treat the missing value as zero.
 - **Risk service not implemented:** High-risk exposure is not currently calculated. No high-risk amount should be inferred from this screen.
-- **Forecast service not implemented:** Expected cash, its range, and confidence are not currently calculated. The forecast area may show an unavailable reason instead of values.
+- **Forecast unavailable evidence:** The service is implemented, but a forecast may return unavailable when tenant history is insufficient. It does not become zero; its unavailable reason explains this state.
 - **No receivables found:** The report returned no invoices for its data scope. This is different from a report with invoices whose balances happen to be zero.
 - **Access denied:** Only Owners and Finance Managers may view the tenant-wide executive dashboard. Collectors cannot access it. The backend enforces this permission; ask an Owner to check your assigned role rather than using another tenant's account.
 - **Dashboard could not be loaded:** The page shows an error and a **Retry** action for failed requests. Check the displayed message, correct invalid report dates if prompted, and retry. If it continues, report the error to the project administrator rather than estimating the missing figures.
 
 ## 5. Risk, priority, and cash forecast: planned behavior
 
-Risk and priority rules below reflect approved design decisions, but their services are not yet available in the current dashboard. The forecast is also not available, and its detailed D46 method is still a proposal pending confirmation. None of these sections describes a live score or forecast.
+Risk and priority rules below reflect approved design decisions, but their services are not yet available in the current dashboard. D46 is approved and the forecast service is implemented, but the overall dashboard shell and navigation are still being aligned. None of these sections describes a live risk score.
 
 ### Risk score
 
@@ -87,7 +87,8 @@ Overdue exposure is the sum of overdue, non-disputed balances. Urgency uses the 
 
 ### Cash forecast
 
-The planned forecast will show 7-day and 30-day Low, Expected, and High amounts plus a confidence label. It is an estimate, never guaranteed cash. **The forecast service is not implemented, and the detailed method in D46 is still proposed pending project-owner/team confirmation.** Do not use or communicate a forecast amount until the service and its final rules are implemented and tested.
+The forecast shows 7-day and 30-day Low, Expected, and High amounts plus a confidence label. It is an estimate, never guaranteed cash. **The D46 forecast engine and tenant-scoped API are implemented and tested; synthetic backtest results are pipeline evidence, not real-world predictive accuracy.**
+The offline synthetic backtest runner uses the fixture reference date as its availability cutoff and prints MAE, WAPE, and interval coverage only for synthetic pipeline evaluation. It currently excludes promise data because reliable historical promise-recording timestamps are unavailable; this no-promise baseline does not validate the full D46 forecast.
 
 ## 6. Important limitations and safe use
 
@@ -102,6 +103,6 @@ The planned forecast will show 7-day and 30-day Low, Expected, and High amounts 
 
 - Receivables, aging, ADBT, and DSO rules: [Decision Log D43–D45](./governance/Tahseel_AI_Decision_Log.md) and [PRD receivables specification](./technical/Tahseel_AI_PRD.md).
 - Risk and priority rules: [PRD sections 11–12](./technical/Tahseel_AI_PRD.md) and [Decision Log D34](./governance/Tahseel_AI_Decision_Log.md).
-- Forecast proposal and implementation status: [Decision Log D46](./governance/Tahseel_AI_Decision_Log.md) and [Project Status](../PROJECT_STATUS.md).
+- Forecast method and implementation status: [Decision Log D46](./governance/Tahseel_AI_Decision_Log.md) and [Project Status](../PROJECT_STATUS.md).
 
 Update this guide when a user-facing feature ships or a calculation decision is approved or amended.

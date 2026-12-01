@@ -3,10 +3,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 
+import { Shell } from "../components/shell";
 import { useAuth } from "../components/auth-provider";
-import { LanguageSwitcher } from "../components/language-switcher";
 import { useLocale } from "../i18n/locale-provider";
-import type { Locale, TranslationKey } from "../i18n/dictionaries";
+import type { TranslationKey } from "../i18n/dictionaries";
+import {
+  formatMoneyCompact,
+  formatPercentage,
+  formatWholeDecimal,
+} from "./formatters";
 
 type DateRange = {
   reportDate: string;
@@ -209,28 +214,29 @@ function isValidDate(value: string): boolean {
   );
 }
 
-function formatMoney(value: DecimalString, locale: Locale): string {
-  return `${locale === "ar" ? "ج.م." : "EGP"} ${value}`;
-}
+function MoneyAmount({
+  value,
+  currency,
+}: {
+  value: DecimalString;
+  currency: string;
+}) {
+  const exactAmount = `${currency} ${value}`;
 
-function formatPercentage(value: DecimalString | null): string {
-  if (value === null || !/^-?\d+(?:\.\d+)?$/.test(value)) {
-    return "N/A";
-  }
-
-  const negative = value.startsWith("-");
-  const unsigned = negative ? value.slice(1) : value;
-  const [whole, fraction = ""] = unsigned.split(".");
-  const digits = `${whole}${fraction}`;
-  const percentDecimalPosition = whole.length + 2;
-  const paddedDigits = digits.padEnd(percentDecimalPosition, "0");
-  const integer = paddedDigits
-    .slice(0, percentDecimalPosition)
-    .replace(/^0+(?=\d)/, "");
-  const decimal = paddedDigits.slice(percentDecimalPosition).replace(/0+$/, "");
-  const amount = decimal ? `${integer}.${decimal}` : integer;
-
-  return `${negative ? "-" : ""}${amount}%`;
+  return (
+    <span
+      className="dashboard-money"
+      dir="ltr"
+      tabIndex={0}
+      aria-label={exactAmount}
+      data-exact={exactAmount}
+      title={exactAmount}
+    >
+      <span aria-hidden="true">
+        {formatMoneyCompact(value, currency)}
+      </span>
+    </span>
+  );
 }
 
 function formatBucketLabel(
@@ -250,7 +256,7 @@ function formatBucketLabel(
 }
 
 export default function ExecutiveDashboardPage() {
-  const { locale, t } = useLocale();
+  const { t } = useLocale();
   const { status: authStatus, user, refreshSession } = useAuth();
   const [initialDates] = useState(defaultDateRange);
   const [draftDates, setDraftDates] = useState<DateRange>(initialDates);
@@ -294,6 +300,8 @@ export default function ExecutiveDashboardPage() {
         );
 
         if (response.status === 401) {
+          setDashboard(null);
+          setLoadState("loading");
           await refreshSession();
           if (!controller.signal.aborted) {
             setLoadError("unauthorized");
@@ -382,341 +390,359 @@ export default function ExecutiveDashboardPage() {
 
   return (
     <>
-      <header className="app-header">
-        <p className="brand">{t("brand")}</p>
-        <LanguageSwitcher />
-      </header>
-      <main
-        className="dashboard-main"
-        lang={locale}
-        dir={locale === "ar" ? "rtl" : "ltr"}
-      >
-        {authStatus === "loading" && (
-          <section className="dashboard-message" role="status" aria-live="polite">
-            {t("auth.session.loading")}
-          </section>
-        )}
+      {authStatus === "loading" && (
+        <section className="dashboard-message" role="status" aria-live="polite">
+          {t("auth.session.loading")}
+        </section>
+      )}
 
-        {authStatus === "error" && (
-          <section className="dashboard-message">
-            <p role="alert">{t("auth.session.error")}</p>
-            <button type="button" onClick={() => void refreshSession()}>
-              {t("auth.session.retry")}
-            </button>
-          </section>
-        )}
+      {authStatus === "error" && (
+        <section className="dashboard-message">
+          <p role="alert">{t("auth.session.error")}</p>
+          <button type="button" onClick={() => void refreshSession()}>
+            {t("auth.session.retry")}
+          </button>
+        </section>
+      )}
 
-        {authStatus === "unauthenticated" && (
-          <section className="dashboard-message">
-            <p>{t("dashboard.authRequired")}</p>
-            <Link href="/">{t("dashboard.signIn")}</Link>
-          </section>
-        )}
+      {authStatus === "unauthenticated" && (
+        <section className="dashboard-message">
+          <p>{t("dashboard.authRequired")}</p>
+          <Link href="/">{t("dashboard.signIn")}</Link>
+        </section>
+      )}
 
-        {authStatus === "authenticated" && !canViewDashboard && (
-          <section className="dashboard-message">
-            <p role="alert">{t("dashboard.noPermission")}</p>
-          </section>
-        )}
+      {authStatus === "authenticated" && (
+        <Shell role={user?.role ?? "collector"} title="dashboard.title">
+          {!canViewDashboard && (
+            <section className="dashboard-message">
+              <p role="alert">{t("dashboard.noPermission")}</p>
+            </section>
+          )}
 
-        {authStatus === "authenticated" && canViewDashboard && (
-          <div className="dashboard-shell">
-            <h1>{t("dashboard.title")}</h1>
-
-            <form className="dashboard-date-form" onSubmit={applyDateRange}>
-              <label>
-                {t("dashboard.filters.reportDate")}
-                <input
-                  type="date"
-                  required
-                  value={draftDates?.reportDate ?? ""}
-                  onChange={(event) =>
-                    setDraftDates((current) =>
-                      current
-                        ? { ...current, reportDate: event.target.value }
-                        : current,
-                    )
-                  }
-                />
-              </label>
-              <label>
-                {t("dashboard.filters.periodStart")}
-                <input
-                  type="date"
-                  required
-                  value={draftDates?.periodStart ?? ""}
-                  onChange={(event) =>
-                    setDraftDates((current) =>
-                      current
-                        ? { ...current, periodStart: event.target.value }
-                        : current,
-                    )
-                  }
-                />
-              </label>
-              <label>
-                {t("dashboard.filters.periodEnd")}
-                <input
-                  type="date"
-                  required
-                  value={draftDates?.periodEnd ?? ""}
-                  onChange={(event) =>
-                    setDraftDates((current) =>
-                      current
-                        ? { ...current, periodEnd: event.target.value }
-                        : current,
-                    )
-                  }
-                />
-              </label>
-              <button type="submit">
-                {t("dashboard.filters.apply")}
-              </button>
-            </form>
-
-            {dateError && (
-              <p className="dashboard-error" role="alert">
-                {t("dashboard.filters.invalid")}
-              </p>
-            )}
-
-            {loadState === "loading" && (
-              <section className="dashboard-message" role="status" aria-live="polite">
-                {t("dashboard.loading")}
-              </section>
-            )}
-
-            {loadState === "error" && (
-              <section className="dashboard-message">
-                <p className="dashboard-error" role="alert">
-                  {t(loadErrorKey[loadError])}
-                </p>
-                <button type="button" onClick={retryDashboard}>
-                  {t("dashboard.retry")}
+          {canViewDashboard && (
+            <>
+              <form className="dashboard-date-form" onSubmit={applyDateRange}>
+                <label>
+                  {t("dashboard.filters.reportDate")}
+                  <input
+                    type="date"
+                    required
+                    value={draftDates?.reportDate ?? ""}
+                    onChange={(event) =>
+                      setDraftDates((current) =>
+                        current
+                          ? { ...current, reportDate: event.target.value }
+                          : current,
+                      )
+                    }
+                  />
+                </label>
+                <label>
+                  {t("dashboard.filters.periodStart")}
+                  <input
+                    type="date"
+                    required
+                    value={draftDates?.periodStart ?? ""}
+                    onChange={(event) =>
+                      setDraftDates((current) =>
+                        current
+                          ? { ...current, periodStart: event.target.value }
+                          : current,
+                      )
+                    }
+                  />
+                </label>
+                <label>
+                  {t("dashboard.filters.periodEnd")}
+                  <input
+                    type="date"
+                    required
+                    value={draftDates?.periodEnd ?? ""}
+                    onChange={(event) =>
+                      setDraftDates((current) =>
+                        current
+                          ? { ...current, periodEnd: event.target.value }
+                          : current,
+                      )
+                    }
+                  />
+                </label>
+                <button type="submit">
+                  {t("dashboard.filters.apply")}
                 </button>
-              </section>
-            )}
+              </form>
 
-            {loadState === "loaded" && dashboard && (
-              <>
-                {dashboard.data_state === "empty" && (
-                  <p className="dashboard-empty" role="status">
-                    {t("dashboard.empty")}
+              {dateError && (
+                <p className="dashboard-error" role="alert">
+                  {t("dashboard.filters.invalid")}
+                </p>
+              )}
+
+              {loadState === "loading" && (
+                <section className="dashboard-message" role="status" aria-live="polite">
+                  {t("dashboard.loading")}
+                </section>
+              )}
+
+              {loadState === "error" && (
+                <section className="dashboard-message">
+                  <p className="dashboard-error" role="alert">
+                    {t(loadErrorKey[loadError])}
                   </p>
-                )}
+                  <button type="button" onClick={retryDashboard}>
+                    {t("dashboard.retry")}
+                  </button>
+                </section>
+              )}
 
-                <section
-                  className="dashboard-metrics"
-                  aria-label={t("dashboard.metrics")}
-                >
-                  <article className="dashboard-card">
-                    <h2>{t("dashboard.metric.totalReceivables")}</h2>
-                    <p className="dashboard-value" dir="ltr">
-                      {formatMoney(dashboard.kpis.total_receivables, locale)}
+              {loadState === "loaded" && dashboard && (
+                <>
+                  {dashboard.data_state === "empty" && (
+                    <p className="dashboard-empty" role="status">
+                      {t("dashboard.empty")}
                     </p>
-                  </article>
-                  <article className="dashboard-card">
-                    <h2>{t("dashboard.metric.overdueReceivables")}</h2>
-                    <p className="dashboard-value" dir="ltr">
-                      {formatMoney(dashboard.kpis.overdue_receivables, locale)}
-                    </p>
-                    <p>
-                      {t("dashboard.metric.overdueRatio")}:{" "}
-                      <bdi dir="ltr">
-                        {formatPercentage(dashboard.kpis.overdue_ratio)}
-                      </bdi>
-                    </p>
-                  </article>
-                  <article className="dashboard-card">
-                    <h2>{t("dashboard.metric.disputedOutstanding")}</h2>
-                    <p className="dashboard-value" dir="ltr">
-                      {formatMoney(dashboard.kpis.disputed_outstanding, locale)}
-                    </p>
-                  </article>
-                  <article className="dashboard-card">
-                    <h2>{t("dashboard.metric.adbt")}</h2>
-                    <p className="dashboard-value" dir="ltr">
-                      {dashboard.kpis.adbt_days === null
-                        ? t("dashboard.notAvailable")
-                        : `${dashboard.kpis.adbt_days} ${t("dashboard.days")}`}
-                    </p>
-                  </article>
-                  <article className="dashboard-card">
-                    <h2>{t("dashboard.metric.dso")}</h2>
-                    <p className="dashboard-value" dir="ltr">
-                      {dashboard.kpis.dso.value === null
-                        ? t(
-                            dashboard.kpis.dso.null_reason === "zero_credit_sales"
-                              ? "dashboard.na"
-                              : "dashboard.notAvailable",
-                          )
-                        : `${dashboard.kpis.dso.value} ${t("dashboard.days")}`}
-                    </p>
-                    {dashboard.kpis.dso.opening_ar_assumed && (
-                      <p className="dashboard-subtotal-note">
-                        {t("dashboard.dso.assumed")}
+                  )}
+
+                  <section
+                    className="dashboard-metrics"
+                    aria-label={t("dashboard.metrics")}
+                  >
+                    <article className="dashboard-card kpi">
+                      <h2>{t("dashboard.metric.totalReceivables")}</h2>
+                      <p className="dashboard-value">
+                        <MoneyAmount
+                          value={dashboard.kpis.total_receivables}
+                          currency={t("dashboard.currency")}
+                        />
                       </p>
-                    )}
-                  </article>
-                  <article className="dashboard-card">
-                    <h2>{t("dashboard.metric.highRiskExposure")}</h2>
-                    <p className="dashboard-value">
-                      {dashboard.kpis.high_risk_exposure.availability === "available" &&
-                      dashboard.kpis.high_risk_exposure.value !== null
-                        ? formatMoney(
-                            dashboard.kpis.high_risk_exposure.value,
-                            locale,
-                          )
-                        : t("dashboard.notAvailable")}
-                    </p>
-                  </article>
-                </section>
+                      <p className="dashboard-subtitle">
+                        {t("dashboard.metric.subtitleTotalReceivables")}
+                      </p>
+                    </article>
+                    <article className="dashboard-card kpi">
+                      <h2>{t("dashboard.metric.overdueReceivables")}</h2>
+                      <p className="dashboard-value">
+                        <MoneyAmount
+                          value={dashboard.kpis.overdue_receivables}
+                          currency={t("dashboard.currency")}
+                        />
+                      </p>
+                      <p className="dashboard-subtitle">
+                        {t("dashboard.metric.subtitleOverdue").replace(
+                          "{ratio}",
+                          formatPercentage(dashboard.kpis.overdue_ratio) ??
+                            t("dashboard.na"),
+                        )}
+                      </p>
+                    </article>
+                    <article className="dashboard-card kpi">
+                      <h2>{t("dashboard.metric.highRiskExposure")}</h2>
+                      <p className="dashboard-value">
+                        {dashboard.kpis.high_risk_exposure.availability === "available" &&
+                        dashboard.kpis.high_risk_exposure.value !== null
+                          ? <MoneyAmount
+                              value={dashboard.kpis.high_risk_exposure.value}
+                              currency={t("dashboard.currency")}
+                            />
+                          : t("dashboard.notAvailable")}
+                      </p>
+                      <p className="dashboard-subtitle">
+                        {t("dashboard.metric.subtitleHighRisk")}
+                      </p>
+                    </article>
+                    <article className="dashboard-card kpi">
+                      <h2>{t("dashboard.metric.adbt")}</h2>
+                      <p
+                        className="dashboard-value"
+                        dir={
+                          dashboard.kpis.adbt_days === null
+                            ? undefined
+                            : "ltr"
+                        }
+                      >
+                        {dashboard.kpis.adbt_days === null
+                          ? t("dashboard.notAvailable")
+                          : `${formatWholeDecimal(dashboard.kpis.adbt_days)} ${t(
+                              "dashboard.days",
+                            )}`}
+                      </p>
+                      <p className="dashboard-subtitle">
+                        {dashboard.kpis.dso.value === null
+                          ? t("dashboard.na")
+                          : t("dashboard.metric.dsoSecondary").replace(
+                              "{dso}",
+                              formatWholeDecimal(dashboard.kpis.dso.value),
+                            )}
+                      </p>
+                      {dashboard.kpis.dso.opening_ar_assumed && (
+                        <p className="dashboard-subtotal-note">
+                          {t("dashboard.dso.assumed")}
+                        </p>
+                      )}
+                    </article>
+                  </section>
 
-                <section className="dashboard-card dashboard-section">
-                  <h2>{t("dashboard.expectedCash.title")}</h2>
-                  <div className="dashboard-forecast">
-                    {[7, 30].map((days) => (
-                      <article key={days}>
-                        <h3>
-                          {days === 7
-                            ? t("dashboard.expectedCash.sevenDays")
-                            : t("dashboard.expectedCash.thirtyDays")}
-                        </h3>
-                        {(() => {
-                          const window =
-                            days === 7
-                              ? dashboard.expected_cash.next_7_days
-                              : dashboard.expected_cash.next_30_days;
-                          const expected = window.expected;
-                          const available =
-                            dashboard.expected_cash.availability === "available" &&
-                            expected !== null;
+                  <div className="dashboard-panels dashboard-section">
+                    <section className="dashboard-card">
+                      <h2>{t("dashboard.expectedCash.title")}</h2>
+                      <div className="dashboard-forecast">
+                        {[7, 30].map((days) => (
+                          <article key={days}>
+                            <h3>
+                              {days === 7
+                                ? t("dashboard.expectedCash.sevenDays")
+                                : t("dashboard.expectedCash.thirtyDays")}
+                            </h3>
+                            {(() => {
+                              const window =
+                                days === 7
+                                  ? dashboard.expected_cash.next_7_days
+                                  : dashboard.expected_cash.next_30_days;
+                              const expected = window.expected;
+                              const available =
+                                dashboard.expected_cash.availability === "available" &&
+                                expected !== null;
 
-                          return (
-                            <>
-                              <p>
-                                {available && expected !== null
-                                  ? formatMoney(expected, locale)
-                                  : t("dashboard.notAvailable")}
-                              </p>
-                              <p>
-                                {t("dashboard.expectedCash.range")}:{" "}
-                                {available &&
-                                window.low !== null &&
-                                window.high !== null
-                                  ? `${formatMoney(window.low, locale)} – ${formatMoney(window.high, locale)}`
-                                  : t("dashboard.notAvailable")}
-                              </p>
-                              <p>
-                                {t("dashboard.expectedCash.confidence")}:{" "}
-                                {available && window.confidence !== null
-                                  ? window.confidence
-                                  : t("dashboard.notAvailable")}
-                              </p>
-                            </>
-                          );
-                        })()}
-                      </article>
-                    ))}
-                  </div>
-                </section>
-
-                <section className="dashboard-card dashboard-section">
-                  <h2>{t("dashboard.aging.title")}</h2>
-                  <div className="dashboard-table-scroll">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th scope="col">{t("dashboard.aging.bucket")}</th>
-                          <th scope="col">{t("dashboard.aging.total")}</th>
-                          <th scope="col">{t("dashboard.aging.disputed")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {dashboard.aging.buckets.map((bucket) => (
-                          <tr key={bucket.key}>
-                            <th scope="row">
-                              {formatBucketLabel(bucket, t)}
-                            </th>
-                            <td>
-                              <span dir="ltr">
-                                {formatMoney(bucket.total, locale)}
-                              </span>
-                            </td>
-                            <td>
-                              <span dir="ltr">
-                                {formatMoney(bucket.disputed, locale)}
-                              </span>
-                              <small className="dashboard-subtotal-note">
-                                {t("dashboard.aging.includedInTotal")}
-                              </small>
-                            </td>
-                          </tr>
+                              return (
+                                <>
+                                  <p>
+                                    {available && expected !== null
+                                      ? <MoneyAmount
+                                          value={expected}
+                                          currency={t("dashboard.currency")}
+                                        />
+                                      : t("dashboard.notAvailable")}
+                                  </p>
+                                  <p>
+                                    {t("dashboard.expectedCash.range")}:{" "}
+                                    {available &&
+                                    window.low !== null &&
+                                    window.high !== null
+                                      ? <>
+                                          <MoneyAmount
+                                            value={window.low}
+                                            currency={t("dashboard.currency")}
+                                          />{" "}
+                                          –{" "}
+                                          <MoneyAmount
+                                            value={window.high}
+                                            currency={t("dashboard.currency")}
+                                          />
+                                        </>
+                                      : t("dashboard.notAvailable")}
+                                  </p>
+                                  <p>
+                                    {t("dashboard.expectedCash.confidence")}:{" "}
+                                    {available && window.confidence !== null
+                                      ? window.confidence
+                                      : t("dashboard.notAvailable")}
+                                  </p>
+                                </>
+                              );
+                            })()}
+                          </article>
                         ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
+                      </div>
+                    </section>
 
-                <section className="dashboard-card dashboard-section">
-                  <h2>{t("dashboard.topAccounts.title")}</h2>
-                  {dashboard.top_accounts.items.length === 0 ? (
-                    <p>{t("dashboard.topAccounts.empty")}</p>
-                  ) : (
-                    <div className="dashboard-table-scroll">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th scope="col">{t("dashboard.topAccounts.rank")}</th>
-                            <th scope="col">
-                              {t("dashboard.topAccounts.customer")}
-                            </th>
-                            <th scope="col">
-                              {t("dashboard.topAccounts.overdue")}
-                            </th>
-                            <th scope="col">
-                              {t("dashboard.topAccounts.disputed")}
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {dashboard.top_accounts.items
-                            .slice(0, 5)
-                            .map((account, index) => (
-                              <tr key={account.customer_id}>
-                                <td>{index + 1}</td>
-                                <th scope="row">{account.customer_name}</th>
+                    <section className="dashboard-card">
+                      <h2>{t("dashboard.aging.title")}</h2>
+                      <div className="dashboard-table-scroll">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th scope="col">{t("dashboard.aging.bucket")}</th>
+                              <th scope="col">{t("dashboard.aging.total")}</th>
+                              <th scope="col">{t("dashboard.aging.disputed")}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dashboard.aging.buckets.map((bucket) => (
+                              <tr key={bucket.key}>
+                                <th scope="row">
+                                  {formatBucketLabel(bucket, t)}
+                                </th>
                                 <td>
-                                  <span dir="ltr">
-                                    {formatMoney(
-                                      account.overdue_amount,
-                                      locale,
-                                    )}
-                                  </span>
+                                  <MoneyAmount
+                                    value={bucket.total}
+                                    currency={t("dashboard.currency")}
+                                  />
                                 </td>
                                 <td>
-                                  <span dir="ltr">
-                                    {formatMoney(
-                                      account.disputed_overdue_amount,
-                                      locale,
-                                    )}
-                                  </span>
+                                  <MoneyAmount
+                                    value={bucket.disputed}
+                                    currency={t("dashboard.currency")}
+                                  />
                                   <small className="dashboard-subtotal-note">
                                     {t("dashboard.aging.includedInTotal")}
                                   </small>
                                 </td>
                               </tr>
                             ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </section>
-              </>
-            )}
-          </div>
-        )}
-      </main>
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  </div>
+
+                  <section className="dashboard-card dashboard-section">
+                    <h2>{t("dashboard.topAccounts.title")}</h2>
+                    {dashboard.top_accounts.items.length === 0 ? (
+                      <p>{t("dashboard.topAccounts.empty")}</p>
+                    ) : (
+                      <div className="dashboard-table-scroll">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th scope="col">{t("dashboard.topAccounts.rank")}</th>
+                              <th scope="col">
+                                {t("dashboard.topAccounts.customer")}
+                              </th>
+                              <th scope="col">
+                                {t("dashboard.topAccounts.overdue")}
+                              </th>
+                              <th scope="col">
+                                {t("dashboard.topAccounts.disputed")}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dashboard.top_accounts.items
+                              .slice(0, 5)
+                              .map((account, index) => (
+                                <tr key={account.customer_id}>
+                                  <td>{index + 1}</td>
+                                  <th scope="row">{account.customer_name}</th>
+                                  <td>
+                                    <MoneyAmount
+                                      value={account.overdue_amount}
+                                      currency={t("dashboard.currency")}
+                                    />
+                                  </td>
+                                  <td>
+                                    <MoneyAmount
+                                      value={account.disputed_overdue_amount}
+                                      currency={t("dashboard.currency")}
+                                    />
+                                    <small className="dashboard-subtotal-note">
+                                      {t("dashboard.aging.includedInTotal")}
+                                    </small>
+                                  </td>
+                                </tr>
+                              ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
+            </>
+          )}
+        </Shell>
+      )}
     </>
   );
 }
+

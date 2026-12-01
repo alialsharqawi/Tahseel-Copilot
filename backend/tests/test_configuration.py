@@ -58,7 +58,8 @@ class TenantAccessStub:
     def insert(self, model: type[object], values: dict[str, object]) -> object:
         record_values = {**values, "tenant_id": self.tenant_id}
         record = model(**record_values)
-        record.id = uuid4()
+        record_id = record_values.get("id")
+        record.id = record_id if isinstance(record_id, UUID) else uuid4()
         if isinstance(record, TenantSettings):
             record.id = record.tenant_id
         self.records.setdefault(model, {})[record.id] = record
@@ -265,12 +266,15 @@ def test_policy_rule_create_accepts_an_existing_source_section() -> None:
     access.records.setdefault(Document, {})[document.id] = document
     chunk = _chunk(tenant_id, document.id, "§2.1")
     access.records.setdefault(DocumentChunk, {})[chunk.id] = chunk
+    expected_rule_id = uuid4()
 
     created = TenantConfigurationService(access).create_policy_rule(
         actor_id,
         _policy_payload(document.id),
+        record_id=expected_rule_id,
     )
 
+    assert created.id == expected_rule_id
     assert created.source_document_id == document.id
     assert created.source_section == "§2.1"
     assert created.active is False

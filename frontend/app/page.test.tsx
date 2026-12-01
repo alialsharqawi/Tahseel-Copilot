@@ -128,6 +128,31 @@ describe("Home authentication and localization", () => {
     });
   });
 
+  it("uses the bilingual sign-in composition without changing the form controls", async () => {
+    mockUnauthenticatedSession();
+    renderHome();
+
+    await screen.findByRole("heading", { name: "Sign in to Tahseel" });
+
+    const panel = screen.getByRole("heading", { name: "Sign in to Tahseel" })
+      .closest("section");
+    expect(panel?.classList.contains("auth-login-panel")).toBe(true);
+    expect(panel?.querySelector(".auth-intro")).toBeTruthy();
+    expect(panel?.querySelector(".auth-form-panel form")).toBeTruthy();
+    expect(screen.getByLabelText("Email address")).toBeTruthy();
+    expect(screen.getByLabelText("Password")).toBeTruthy();
+    expect(screen.getByLabelText("Tenant ID (if needed)")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch language to Arabic" }));
+
+    expect(panel?.classList.contains("auth-login-panel")).toBe(true);
+    expect(screen.getByRole("main").getAttribute("dir")).toBe("rtl");
+    expect(
+      screen.getByRole("heading", { name: "تسجيل الدخول إلى تحصيل" }),
+    ).toBeTruthy();
+    expect(screen.getByLabelText("البريد الإلكتروني")).toBeTruthy();
+  });
+
   it("restores and persists the saved language preference", async () => {
     mockUnauthenticatedSession();
     window.localStorage.setItem("tahseel-locale", "ar");
@@ -202,7 +227,7 @@ describe("Home authentication and localization", () => {
     expect(
       screen.getByRole("navigation", { name: "Primary navigation" }),
     ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Users and roles" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Audit log" })).toBeTruthy();
 
     document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -235,7 +260,16 @@ describe("Home authentication and localization", () => {
     fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "correct-horse-battery-staple" },
     });
+    fireEvent.change(screen.getByLabelText("Tenant ID (if needed)"), {
+      target: { value: " tenant-456 " },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      email: "test@example.com",
+      password: "correct-horse-battery-staple",
+      tenant_id: "tenant-456",
+    });
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(

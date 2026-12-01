@@ -23,6 +23,8 @@ from db.models import (
     Document,
     DocumentChunk,
     Invoice,
+    PromiseToPay,
+    RiskScore,
     Tenant,
     User,
 )
@@ -113,6 +115,39 @@ def test_tenant_scoped_crud_and_tenant_id_assignment(database_session: Session) 
     assert access_b.get(Customer, customer_b.id) is customer_b
 
 
+def test_risk_scores_are_inserted_and_read_with_tenant_scope(
+    database_session: Session,
+) -> None:
+    access_a, access_b, tenant_a_id, tenant_b_id = _tenant_access(database_session)
+    customer_a = access_a.insert(Customer, _customer_values("Synthetic risk A"))
+    customer_b = access_b.insert(Customer, _customer_values("Synthetic risk B"))
+    score_a = access_a.insert(
+        RiskScore,
+        {
+            "tenant_id": tenant_b_id,
+            "customer_id": customer_a.id,
+            "score": 40,
+            "level": "MEDIUM",
+            "factors": {},
+        },
+    )
+    score_b = access_b.insert(
+        RiskScore,
+        {
+            "customer_id": customer_b.id,
+            "score": 70,
+            "level": "HIGH",
+            "factors": {},
+        },
+    )
+
+    assert score_a.tenant_id == tenant_a_id
+    assert score_b.tenant_id == tenant_b_id
+    assert access_a.get(RiskScore, score_b.id) is None
+    assert access_a.list(RiskScore) == [score_a]
+    assert access_b.list(RiskScore) == [score_b]
+
+
 def test_access_layer_requires_explicit_trusted_context() -> None:
     with pytest.raises(TypeError, match="TenantContext"):
         TenantScopedDataAccess(None, None)  # type: ignore[arg-type]
@@ -132,7 +167,7 @@ def test_access_layer_protects_tenant_fields() -> None:
         access_a.update(AuditLog, uuid4(), {"action": "Changed"})
     with pytest.raises(ValueError, match="append-only"):
         access_a.delete(AuditLog, uuid4())
-    with pytest.raises(TypeError, match="only for customer notes"):
+    with pytest.raises(TypeError, match="customer notes and promises"):
         access_a.soft_delete(Customer, uuid4())
 
 
@@ -158,6 +193,25 @@ def test_soft_delete_builds_scoped_idempotent_utc_update() -> None:
 
     session.execute.return_value.rowcount = 0
     assert access.soft_delete(CustomerNote, record_id) is False
+
+
+def test_promise_soft_delete_is_scoped_and_excludes_deleted_records() -> None:
+    session = Mock()
+    session.execute.return_value.rowcount = 1
+    tenant_id = uuid4()
+    record_id = uuid4()
+    access = TenantScopedDataAccess(session, TenantContext(tenant_id))
+
+    assert access.soft_delete(PromiseToPay, record_id) is True
+    statement = session.execute.call_args.args[0]
+    compiled = statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled).lower()
+    where_clause = sql.split("where", maxsplit=1)[1]
+    assert "promises_to_pay.tenant_id" in where_clause
+    assert "promises_to_pay.id" in where_clause
+    assert "promises_to_pay.deleted_at is null" in where_clause
+    timestamp = compiled.params["deleted_at"]
+    assert timestamp.tzinfo is not None
 
 
 def test_composite_foreign_key_blocks_cross_tenant_relationships(

@@ -140,6 +140,13 @@ const emptyDashboardData = {
 };
 
 const fetchMock = vi.fn<typeof fetch>();
+const { mockUsePathname } = vi.hoisted(() => ({
+  mockUsePathname: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: mockUsePathname,
+}));
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -188,6 +195,7 @@ function mockDashboardResponse(
 beforeEach(() => {
   window.localStorage.clear();
   fetchMock.mockReset();
+  mockUsePathname.mockReturnValue("/dashboard");
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -213,18 +221,55 @@ describe("ExecutiveDashboardPage", () => {
 
     expect(await screen.findByText("Loading dashboard...")).toBeTruthy();
     resolveDashboard(jsonResponse(dashboardData));
-    expect(await screen.findByText("EGP 9007199254740993.05")).toBeTruthy();
+    expect(await screen.findByText("EGP 9007.2T")).toBeTruthy();
+  });
+
+  it("renders the shared shell with the manager sidebar and role chip", async () => {
+    mockDashboardResponse();
+    renderDashboard();
+
+    await screen.findByText("EGP 9007.2T");
+
+    const sidebar = screen.getByRole("navigation", {
+      name: "Primary navigation",
+    });
+    expect(within(sidebar).getByRole("link", { name: "Executive dashboard" })).toBeTruthy();
+    expect(within(sidebar).getByRole("link", { name: "Collection queue" })).toBeTruthy();
+    expect(within(sidebar).getByRole("link", { name: "Customers" })).toBeTruthy();
+    expect(within(sidebar).getByRole("link", { name: "Disputed invoices" })).toBeTruthy();
+    expect(within(sidebar).getByRole("link", { name: "Import receivables" })).toBeTruthy();
+    expect(within(sidebar).getByRole("link", { name: "Policies and rules" })).toBeTruthy();
+    expect(within(sidebar).getByRole("link", { name: "Settings" })).toBeTruthy();
+    expect(within(sidebar).getByRole("link", { name: "Audit log" })).toBeTruthy();
+    expect(
+      within(sidebar).getAllByRole("link").some((link) => link.textContent === "Tasks"),
+    ).toBe(false);
+
+    expect(
+      screen.getByRole("heading", { name: "Executive dashboard" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Role: Owner")).toBeTruthy();
   });
 
   it("renders live decimal strings, disputed subtotals, and unavailable metrics", async () => {
     mockDashboardResponse();
     renderDashboard();
 
-    expect(await screen.findByText("EGP 9007199254740993.05")).toBeTruthy();
+    await screen.findByText("EGP 9007.2T");
+    const exactMoney = screen.getByLabelText("EGP 9007199254740993.05");
+    exactMoney.focus();
+    expect(document.activeElement).toBe(exactMoney);
+    expect(exactMoney.getAttribute("data-exact")).toBe(
+      "EGP 9007199254740993.05",
+    );
+    expect(exactMoney.getAttribute("title")).toBe(
+      "EGP 9007199254740993.05",
+    );
+
     expect(screen.getAllByText("EGP 74.85").length).toBeGreaterThan(1);
     expect(screen.getAllByText("EGP 25.25").length).toBeGreaterThan(1);
-    expect(screen.getByText("37.5%")).toBeTruthy();
-    expect(screen.getByText("-2.5 days")).toBeTruthy();
+    expect(screen.getByText("37.5% of receivables")).toBeTruthy();
+    expect(screen.getByText("-2 days")).toBeTruthy();
 
     const overdueBucket = screen.getByRole("row", {
       name: /1–30 days overdue/,
@@ -242,17 +287,19 @@ describe("ExecutiveDashboardPage", () => {
     const metrics = within(
       screen.getByRole("region", { name: "Receivables metrics" }),
     );
-    expect(metrics.getAllByRole("article")).toHaveLength(6);
+    expect(metrics.getAllByRole("article")).toHaveLength(4);
     for (const name of [
       "Total receivables",
       "Overdue receivables",
-      "Disputed outstanding",
-      "Average days beyond terms (ADBT)",
-      "Days sales outstanding (DSO)",
       "High-risk exposure",
+      "Average days beyond terms (ADBT)",
     ]) {
       expect(metrics.getByRole("heading", { name })).toBeTruthy();
     }
+    // DSO appears as a secondary subtitle inside the ADBT card, not as its own KPI.
+    expect(
+      withinArticleForHeading("Average days beyond terms (ADBT)"),
+    ).toBeTruthy();
     expect(
       withinArticleForHeading("High-risk exposure").getByText("Unavailable"),
     ).toBeTruthy();
@@ -311,7 +358,10 @@ describe("ExecutiveDashboardPage", () => {
     expect(screen.getByText("EGP 100.00")).toBeTruthy();
     expect(screen.getByText("EGP 350.00")).toBeTruthy();
     expect(
-      screen.getByText("Range: EGP 80.00 – EGP 120.00"),
+      screen.getByText(
+        (_, element) =>
+          element?.textContent === "Range: EGP 80.00 – EGP 120.00",
+      ),
     ).toBeTruthy();
     expect(
       screen.getByText("Confidence: medium"),
@@ -330,6 +380,22 @@ describe("ExecutiveDashboardPage", () => {
     expect(screen.getAllByText("EGP 0.00").length).toBeGreaterThan(0);
   });
 
+  it("uses localized unavailable text for empty Arabic dashboard values", async () => {
+    mockDashboardResponse(emptyDashboardData);
+    window.localStorage.setItem("tahseel-locale", "ar");
+    renderDashboard();
+
+    expect(
+      await screen.findByText("لم يتم العثور على مستحقات خلال فترة التقرير هذه."),
+    ).toBeTruthy();
+    expect(screen.getByText("لا ينطبق من المستحقات")).toBeTruthy();
+    expect(
+      withinArticleForHeading("متوسط أيام التأخر عن شروط السداد")
+        .getByText("غير متاح")
+        .hasAttribute("dir"),
+    ).toBe(false);
+  });
+
   it("shows a translated service error and retries the BFF request", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ user: authenticatedUser }))
@@ -346,8 +412,94 @@ describe("ExecutiveDashboardPage", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
-      await screen.findByText("EGP 9007199254740993.05"),
+      await screen.findByText("EGP 9007.2T"),
     ).toBeTruthy();
+  });
+
+  it.each([
+    [403, "Your account is not permitted to view this dashboard."],
+    [400, "The reporting dates are invalid. Review them and try again."],
+    [503, "The dashboard service is unavailable. Please try again."],
+    [500, "Unable to load the dashboard. Please try again."],
+  ])("announces a retryable dashboard error for HTTP %s", async (status, message) => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url.startsWith("/bff/dashboard/executive?")) {
+        return Promise.resolve(jsonResponse({ detail: "Request failed" }, status));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderDashboard();
+
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("clears previously loaded data before showing an error for a new date range", async () => {
+    let dashboardRequests = 0;
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url.startsWith("/bff/dashboard/executive?")) {
+        dashboardRequests += 1;
+        return Promise.resolve(
+          dashboardRequests === 1
+            ? jsonResponse(dashboardData)
+            : jsonResponse({ detail: "Request failed" }, 500),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderDashboard();
+    const exactAmount = "EGP 9007199254740993.05";
+    expect(await screen.findByLabelText(exactAmount)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Report date"), {
+      target: { value: "2026-11-30" },
+    });
+    fireEvent.change(screen.getByLabelText("Period start"), {
+      target: { value: "2026-11-01" },
+    });
+    fireEvent.change(screen.getByLabelText("Period end"), {
+      target: { value: "2026-11-30" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply dates" }));
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByLabelText(exactAmount)).toBeNull();
+  });
+
+  it("returns to the sign-in state after an unauthorized dashboard response", async () => {
+    let sessionRequests = 0;
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        sessionRequests += 1;
+        return Promise.resolve(
+          sessionRequests === 1
+            ? jsonResponse({ user: authenticatedUser })
+            : jsonResponse({ detail: "Unauthorized" }, 401),
+        );
+      }
+      if (url.startsWith("/bff/dashboard/executive?")) {
+        return Promise.resolve(jsonResponse({ detail: "Unauthorized" }, 401));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderDashboard();
+
+    expect(
+      await screen.findByText("Sign in to view the executive dashboard."),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("EGP 9007199254740993.05")).toBeNull();
   });
 
   it("preserves Arabic translations and RTL direction", async () => {
@@ -405,5 +557,24 @@ describe("ExecutiveDashboardPage", () => {
         String(input).startsWith("/bff/dashboard/executive?"),
       ),
     ).toBe(false);
+  });
+
+  it("shows the collector sidebar with only Collection Queue, Customers, Disputed invoices", async () => {
+    mockDashboardResponse(dashboardData, "COLLECTOR");
+    renderDashboard();
+
+    await screen.findByText("You do not have permission to view this dashboard.");
+
+    const sidebar = screen.getByRole("navigation", {
+      name: "Primary navigation",
+    });
+    const links = within(sidebar).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "Collection queue",
+      "Customers",
+      "Disputed invoices",
+    ]);
+    expect(links.some((link) => link.textContent === "Executive dashboard")).toBe(false);
+    expect(links.some((link) => link.textContent === "Tasks")).toBe(false);
   });
 });

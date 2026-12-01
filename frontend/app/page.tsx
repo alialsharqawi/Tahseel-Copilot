@@ -18,6 +18,7 @@ export default function Home() {
   const { status, user, login, logout, refreshSession } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [tenantId, setTenantId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [loginError, setLoginError] = useState(false);
@@ -29,7 +30,7 @@ export default function Home() {
     setIsSubmitting(true);
 
     try {
-      await login({ email, password });
+      await login({ email, password, tenant_id: tenantId.trim() || undefined });
     } catch {
       setLoginError(true);
     } finally {
@@ -56,7 +57,11 @@ export default function Home() {
         <p className="brand">{t("brand")}</p>
         <LanguageSwitcher />
       </header>
-      <main lang={locale} dir={locale === "ar" ? "rtl" : "ltr"}>
+      <main
+        className="auth-main"
+        lang={locale}
+        dir={locale === "ar" ? "rtl" : "ltr"}
+      >
         {status === "loading" && (
           <section className="auth-panel" role="status" aria-live="polite">
             <p>{t("auth.session.loading")}</p>
@@ -73,39 +78,52 @@ export default function Home() {
         )}
 
         {status === "unauthenticated" && (
-          <section className="auth-panel">
-            <h1>{t("auth.login.title")}</h1>
-            <p>{t("auth.login.description")}</p>
-            <form
-              className="auth-form"
-              onSubmit={handleLogin}
-              aria-busy={isSubmitting}
-            >
-              <label htmlFor="login-email">{t("auth.login.email")}</label>
-              <input
-                autoComplete="email"
-                id="login-email"
-                name="email"
-                onChange={(event) => setEmail(event.target.value)}
-                required
-                type="email"
-                value={email}
-              />
-              <label htmlFor="login-password">{t("auth.login.password")}</label>
-              <input
-                autoComplete="current-password"
-                id="login-password"
-                name="password"
-                onChange={(event) => setPassword(event.target.value)}
-                required
-                type="password"
-                value={password}
-              />
-              {loginError && <p role="alert">{t("auth.login.error")}</p>}
-              <button type="submit" disabled={isSubmitting}>
-                {t(isSubmitting ? "auth.login.submitting" : "auth.login.submit")}
-              </button>
-            </form>
+          <section className="auth-panel auth-login-panel">
+            <div className="auth-intro">
+              <h1>{t("auth.login.title")}</h1>
+              <p>{t("auth.login.description")}</p>
+            </div>
+            <div className="auth-form-panel">
+              <form
+                className="auth-form"
+                onSubmit={handleLogin}
+                aria-busy={isSubmitting}
+              >
+                <label htmlFor="login-email">{t("auth.login.email")}</label>
+                <input
+                  autoComplete="email"
+                  id="login-email"
+                  name="email"
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                  type="email"
+                  value={email}
+                />
+                <label htmlFor="login-password">{t("auth.login.password")}</label>
+                <input
+                  autoComplete="current-password"
+                  id="login-password"
+                  name="password"
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                  type="password"
+                  value={password}
+                />
+                <label htmlFor="login-tenant-id">{t("auth.login.tenantId")}</label>
+                <input
+                  autoComplete="off"
+                  id="login-tenant-id"
+                  name="tenant_id"
+                  onChange={(event) => setTenantId(event.target.value)}
+                  type="text"
+                  value={tenantId}
+                />
+                {loginError && <p role="alert">{t("auth.login.error")}</p>}
+                <button type="submit" disabled={isSubmitting}>
+                  {t(isSubmitting ? "auth.login.submitting" : "auth.login.submit")}
+                </button>
+              </form>
+            </div>
           </section>
         )}
 

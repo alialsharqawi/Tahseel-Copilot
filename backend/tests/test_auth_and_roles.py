@@ -43,7 +43,16 @@ from core.config import (
     get_auth_secret_key,
     get_database_url,
 )
-from db.models import AuditLog, Customer, Invoice, Payment, Tenant, User
+from db.models import (
+    AuditLog,
+    Customer,
+    CustomerNote,
+    Invoice,
+    Payment,
+    PromiseToPay,
+    Tenant,
+    User,
+)
 from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
@@ -76,6 +85,8 @@ class InMemorySession:
             Customer: [],
             AuditLog: [],
         }
+        self.commits = 0
+        self.rollbacks = 0
 
     def add(self, record: Any) -> None:
         if isinstance(record, User):
@@ -102,10 +113,10 @@ class InMemorySession:
         return None
 
     def commit(self) -> None:
-        return None
+        self.commits += 1
 
     def rollback(self) -> None:
-        return None
+        self.rollbacks += 1
 
     def refresh(self, _record: Any) -> None:
         return None
@@ -1540,6 +1551,40 @@ def _add_dashboard_payment(
     )
 
 
+def _add_forecast_promise(
+    fake_db: InMemorySession,
+    *,
+    tenant_id: UUID,
+    customer_id: UUID,
+    invoice_id: UUID,
+    recorded_by: UUID,
+    promised_amount: Decimal,
+    promise_date: date,
+    status: str = "pending",
+    resolved_at: datetime | None = None,
+    created_at: datetime | None = None,
+) -> PromiseToPay:
+    if created_at is None:
+        created_at = datetime.combine(
+            promise_date,
+            datetime.min.time(),
+            tzinfo=timezone.utc,
+        )
+    promise = PromiseToPay(
+        tenant_id=tenant_id,
+        customer_id=customer_id,
+        invoice_id=invoice_id,
+        promised_amount=promised_amount,
+        promise_date=promise_date,
+        status=status,
+        recorded_by=recorded_by,
+        resolved_at=resolved_at,
+        created_at=created_at,
+    )
+    fake_db.add(promise)
+    return promise
+
+
 def _dashboard_params(
     *,
     report_date: str = "2026-03-31",
@@ -1647,23 +1692,26 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
             "disputed_overdue_amount": "74.85",
         }
     ]
-    assert body["expected_cash"]["availability"] == "unavailable"
+    assert body["expected_cash"]["availability"] == "available"
+    assert body["expected_cash"]["reason"] is None
     assert body["expected_cash"]["next_7_days"] == {
-        "low": None,
-        "expected": None,
-        "high": None,
+        "availability": "available",
+        "low": "0",
+        "expected": "0",
+        "high": "0",
         "confidence": None,
     }
     assert body["expected_cash"]["next_30_days"] == {
-        "low": None,
-        "expected": None,
-        "high": None,
+        "availability": "available",
+        "low": "0",
+        "expected": "0",
+        "high": "0",
         "confidence": None,
     }
     assert body["kpis"]["high_risk_exposure"] == {
         "availability": "unavailable",
         "value": None,
-        "reason": "risk_service_not_implemented",
+        "reason": "risk_dashboard_aggregation_not_implemented",
     }
     assert "B-SECRET-001" not in response.text
     assert "Customer B" not in response.text
@@ -1700,6 +1748,84 @@ def test_executive_dashboard_ignores_payment_for_future_invoice(
 
     assert response.status_code == 200, response.text
     assert response.json()["kpis"]["total_receivables"] == "0"
+
+
+def test_executive_dashboard_ignores_promise_for_future_invoice(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    future_invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-FUTURE-PROMISE",
+        invoice_date=date(2026, 4, 1),
+        due_date=date(2026, 4, 30),
+        amount=Decimal("100.00"),
+    )
+    _add_forecast_promise(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_id=future_invoice.id,
+        recorded_by=data["owner_a"].id,
+        promised_amount=Decimal("100.00"),
+        promise_date=date(2026, 4, 5),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["kpis"]["total_receivables"] == "0"
+
+
+@pytest.mark.parametrize("kind", ["missing", "mismatch"])
+def test_executive_dashboard_rejects_invalid_promise_reference(
+    kind: str,
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-PROMISE-INVOICE",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("100.00"),
+    )
+    if kind == "missing":
+        invoice_id = uuid4()
+        customer_id = data["cust_a1"].id
+    else:
+        invoice_id = invoice.id
+        customer_id = data["cust_a2"].id
+    _add_forecast_promise(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=customer_id,
+        invoice_id=invoice_id,
+        recorded_by=data["owner_a"].id,
+        promised_amount=Decimal("50.00"),
+        promise_date=date(2026, 3, 5),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 500
+    assert "promise" in response.text.lower()
 
 
 def test_executive_dashboard_rejects_payment_for_nonexistent_invoice(
@@ -1854,3 +1980,599 @@ def test_executive_dashboard_openapi_contract(client: TestClient) -> None:
     parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
     assert set(parameters) == {"report_date", "period_start", "period_end"}
     assert all(parameter["required"] for parameter in parameters.values())
+
+
+def test_forecast_requires_auth_and_manager_permission(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    _seed_two_tenants(fake_db)
+    path = "/api/v1/forecast"
+
+    assert client.get(path, params={"window": "7"}).status_code == 401
+
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+    manager_headers = _login_headers(
+        client,
+        "manager.a@example.synthetic",
+        "ManagerPass123!",
+    )
+    collector_headers = _login_headers(
+        client,
+        "collector.a1@example.synthetic",
+        "CollectorPass123!",
+    )
+
+    assert (
+        client.get(
+            path,
+            params={"window": "7", "as_of": "2026-03-31"},
+            headers=owner_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            path,
+            params={"window": "30", "as_of": "2026-03-31"},
+            headers=manager_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            path,
+            params={"window": "7", "as_of": "2026-03-31"},
+            headers=collector_headers,
+        ).status_code
+        == 403
+    )
+
+
+def test_forecast_empty_and_disputed_responses(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    empty = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+    assert empty.status_code == 200
+    assert empty.json() == {
+        "as_of": "2026-03-31",
+        "window_days": 7,
+        "window_start": "2026-04-01",
+        "window_end": "2026-04-07",
+        "availability": "available",
+        "low": "0",
+        "expected": "0",
+        "high": "0",
+        "confidence": None,
+        "excluded_disputed_amount": "0",
+        "unavailable_reason": None,
+    }
+
+    disputed = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_number="A-DISPUTED-FORECAST",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("40.00"),
+        status="disputed",
+    )
+    assert disputed.status == "disputed"
+
+    disputed_response = client.get(
+        "/api/v1/forecast",
+        params={"window": "30", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+    assert disputed_response.status_code == 200
+    body = disputed_response.json()
+    assert body["availability"] == "available"
+    assert body["low"] == "0"
+    assert body["expected"] == "0"
+    assert body["high"] == "0"
+    assert body["confidence"] is None
+    assert body["excluded_disputed_amount"] == "40.00"
+
+
+def test_forecast_rejects_invalid_window_and_as_of(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    _seed_two_tenants(fake_db)
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    for window in ("7.0", "30.0", "14", "true", ""):
+        response = client.get(
+            "/api/v1/forecast",
+            params={"window": window, "as_of": "2026-03-31"},
+            headers=owner_headers,
+        )
+        assert response.status_code == 422
+
+    assert (
+        client.get(
+            "/api/v1/forecast",
+            params={"window": "7", "as_of": "not-a-date"},
+            headers=owner_headers,
+        ).status_code
+        == 422
+    )
+
+
+def test_forecast_is_tenant_scoped(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+    tenant_b_invoice = _add_dashboard_invoice(
+        fake_db,
+        tenant_id=data["tenant_b"].id,
+        customer_id=data["cust_b1"].id,
+        invoice_number="B-FORECAST-SECRET",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 3, 1),
+        amount=Decimal("9999.99"),
+    )
+    assert tenant_b_invoice.invoice_number == "B-FORECAST-SECRET"
+
+    response = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200
+    assert "B-FORECAST-SECRET" not in response.text
+
+
+def test_forecast_ignores_future_payment_before_integrity_check(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    fake_db.add(
+        Payment(
+            tenant_id=data["tenant_a"].id,
+            customer_id=data["cust_a1"].id,
+            invoice_id=uuid4(),
+            payment_date=date(2026, 4, 1),
+            amount=Decimal("50.00"),
+            method="cash",
+        )
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200
+
+
+def test_forecast_ignores_future_created_promise_before_integrity_check(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    _add_forecast_promise(
+        fake_db,
+        tenant_id=data["tenant_a"].id,
+        customer_id=data["cust_a1"].id,
+        invoice_id=uuid4(),
+        recorded_by=data["owner_a"].id,
+        promised_amount=Decimal("50.00"),
+        promise_date=date(2026, 3, 25),
+        created_at=datetime(2026, 4, 1, tzinfo=timezone.utc),
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    response = client.get(
+        "/api/v1/forecast",
+        params={"window": "7", "as_of": "2026-03-31"},
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200, response.text
+
+    dashboard_response = client.get(
+        "/api/v1/dashboard/executive",
+        params=_dashboard_params(),
+        headers=owner_headers,
+    )
+
+    assert dashboard_response.status_code == 200, dashboard_response.text
+
+
+def test_forecast_openapi_contract(client: TestClient) -> None:
+    operation = client.get("/openapi.json").json()["paths"]["/api/v1/forecast"]["get"]
+
+    assert operation["security"] == [{"HTTPBearer": []}]
+    assert set(operation["responses"]) == {"200", "401", "403", "422", "500"}
+    parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
+    assert set(parameters) == {"window", "as_of"}
+    assert all(
+        parameter["required"]
+        for parameter in parameters.values()
+        if parameter["name"] == "window"
+    )
+
+
+def test_customer_memory_api_authorization_tenant_scope_and_soft_delete(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    assigned = data["cust_a1"]
+    unassigned = data["cust_a2"]
+    tenant_b_customer = data["cust_b1"]
+
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+    manager_headers = _login_headers(
+        client, "manager.a@example.synthetic", "ManagerPass123!"
+    )
+    collector_headers = _login_headers(
+        client, "collector.a1@example.synthetic", "CollectorPass123!"
+    )
+
+    invoice = Invoice(
+        id=uuid4(),
+        tenant_id=data["tenant_a"].id,
+        customer_id=assigned.id,
+        invoice_number="AUTH-MEM-001",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2026, 12, 1),
+        amount=Decimal("1000.00"),
+        paid_amount=Decimal("0.00"),
+        status="open",
+        dispute_reason=None,
+        disputed_by=None,
+        disputed_at=None,
+    )
+    fake_db.add(invoice)
+
+    for path in (
+        f"/api/v1/customers/{assigned.id}/notes",
+        f"/api/v1/customers/{assigned.id}/call-results",
+        f"/api/v1/customers/{assigned.id}/promises",
+    ):
+        response = client.get(path)
+        assert response.status_code == 401
+
+    unauthenticated_mutations = (
+        (
+            f"/api/v1/customers/{assigned.id}/notes",
+            {"text": "Unauthorized"},
+        ),
+        (
+            f"/api/v1/customers/{assigned.id}/call-results",
+            {"text": "Unauthorized"},
+        ),
+        (
+            f"/api/v1/customers/{assigned.id}/promises",
+            {
+                "invoice_id": str(invoice.id),
+                "promised_amount": "100.00",
+                "promise_date": "2026-12-01",
+            },
+        ),
+    )
+    for path, payload in unauthenticated_mutations:
+        assert client.post(path, json=payload).status_code == 401
+
+    for path in (
+        f"/api/v1/customers/{assigned.id}/notes/{uuid4()}",
+        f"/api/v1/customers/{assigned.id}/call-results/{uuid4()}",
+        f"/api/v1/customers/{assigned.id}/promises/{uuid4()}",
+    ):
+        assert client.delete(path).status_code == 401
+
+    assert (
+        client.get(
+            f"/api/v1/customers/{uuid4()}/notes", headers=owner_headers
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/notes/{uuid4()}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
+
+    for invalid_amount in (
+        "0",
+        "-0.01",
+        "1000000000000.00",
+        "1.001",
+        "NaN",
+        "Infinity",
+    ):
+        invalid = client.post(
+            f"/api/v1/customers/{assigned.id}/promises",
+            headers=collector_headers,
+            json={
+                "invoice_id": str(invoice.id),
+                "promised_amount": invalid_amount,
+                "promise_date": "2026-12-01",
+            },
+        )
+        assert invalid.status_code == 422, invalid.text
+
+    created = client.post(
+        f"/api/v1/customers/{assigned.id}/notes",
+        headers=collector_headers,
+        json={"text": "Collector synthetic note"},
+    )
+    assert created.status_code == 200, created.text
+    note_id = created.json()["id"]
+    assert created.json()["author_id"] == str(data["collector_a1"].id)
+    assert created.json()["source"] == "ui"
+    note_audit = next(
+        entry for entry in fake_db.tables[AuditLog] if entry.entity_id == note_id
+    )
+    assert note_audit.after["created_at"]
+    assert note_audit.after["deleted_at"] is None
+    assert "text" not in note_audit.after
+
+    assert (
+        client.post(
+            f"/api/v1/customers/{unassigned.id}/notes",
+            headers=collector_headers,
+            json={"text": "Forbidden"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.get(
+            f"/api/v1/customers/{tenant_b_customer.id}/notes",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
+
+    call_result = client.post(
+        f"/api/v1/customers/{assigned.id}/call-results",
+        headers=owner_headers,
+        json={"text": "Customer answered; callback requested."},
+    )
+    assert call_result.status_code == 200
+    call_result_id = call_result.json()["id"]
+    call_audit = next(
+        entry for entry in fake_db.tables[AuditLog] if entry.entity_id == call_result_id
+    )
+    assert call_audit.after["note_type"] == "call_outcome"
+    assert call_audit.after["created_at"]
+    assert (
+        client.get(
+            f"/api/v1/customers/{assigned.id}/call-results",
+            headers=owner_headers,
+        ).json()[0]["id"]
+        == call_result_id
+    )
+
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/notes/{note_id}",
+            headers=collector_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/notes/{call_result_id}",
+            headers=manager_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/call-results/{call_result_id}",
+            headers=collector_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/call-results/{uuid4()}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/call-results/{call_result_id}",
+            headers=manager_headers,
+        ).status_code
+        == 204
+    )
+    assert (
+        client.get(
+            f"/api/v1/customers/{assigned.id}/call-results",
+            headers=owner_headers,
+        ).json()
+        == []
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/call-results/{call_result_id}",
+            headers=manager_headers,
+        ).status_code
+        == 404
+    )
+
+    deleted = client.delete(
+        f"/api/v1/customers/{assigned.id}/notes/{note_id}",
+        headers=manager_headers,
+    )
+    assert deleted.status_code == 204
+    assert (
+        client.get(
+            f"/api/v1/customers/{assigned.id}/notes",
+            headers=owner_headers,
+        ).json()
+        == []
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/notes/{note_id}",
+            headers=manager_headers,
+        ).status_code
+        == 404
+    )
+
+    other_tenant_entry = fake_db.tables[CustomerNote][0]
+    other_tenant_entry.tenant_id = data["tenant_b"].id
+    assert (
+        client.delete(
+            f"/api/v1/customers/{assigned.id}/notes/{other_tenant_entry.id}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
+
+
+def test_customer_memory_promise_api_status_financial_records_and_delete(
+    client: TestClient,
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    customer = data["cust_a1"]
+    collector_headers = _login_headers(
+        client, "collector.a1@example.synthetic", "CollectorPass123!"
+    )
+    owner_headers = _login_headers(client, "owner.a@example.synthetic", "OwnerPass123!")
+
+    invoice = Invoice(
+        id=uuid4(),
+        tenant_id=data["tenant_a"].id,
+        customer_id=customer.id,
+        invoice_number="MEM-001",
+        invoice_date=date(2026, 11, 1),
+        due_date=date(2026, 12, 1),
+        amount=Decimal("1000.00"),
+        paid_amount=Decimal("0.00"),
+        status="open",
+        dispute_reason=None,
+        disputed_by=None,
+        disputed_at=None,
+    )
+    fake_db.add(invoice)
+    fake_db.add(
+        Payment(
+            id=uuid4(),
+            tenant_id=data["tenant_a"].id,
+            customer_id=customer.id,
+            invoice_id=invoice.id,
+            amount=Decimal("100.00"),
+            payment_date=date(2026, 12, 2),
+            method="bank_transfer",
+        )
+    )
+
+    created = client.post(
+        f"/api/v1/customers/{customer.id}/promises",
+        headers=collector_headers,
+        json={
+            "invoice_id": str(invoice.id),
+            "promised_amount": "100.00",
+            "promise_date": "2026-12-01",
+        },
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["status"] == "kept"
+    promise_id = created.json()["id"]
+    promise_audit = next(
+        entry for entry in fake_db.tables[AuditLog] if entry.entity_id == promise_id
+    )
+    assert promise_audit.after["tenant_id"] == str(data["tenant_a"].id)
+    assert promise_audit.after["created_at"]
+    assert promise_audit.after["resolved_at"]
+    assert promise_audit.after["deleted_at"] is None
+    assert promise_audit.after["status"] == "kept"
+
+    duplicate = client.post(
+        f"/api/v1/customers/{customer.id}/promises",
+        headers=collector_headers,
+        json={
+            "invoice_id": str(invoice.id),
+            "promised_amount": "200.00",
+            "promise_date": "2026-12-03",
+        },
+    )
+    assert duplicate.status_code == 409
+
+    commits_before_read = fake_db.commits
+    listed = client.get(
+        f"/api/v1/customers/{customer.id}/promises",
+        headers=owner_headers,
+    )
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["status"] == "kept"
+    assert fake_db.commits == commits_before_read
+
+    assert (
+        client.delete(
+            f"/api/v1/customers/{customer.id}/promises/{promise_id}",
+            headers=collector_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{customer.id}/promises/{uuid4()}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
+    deleted = client.delete(
+        f"/api/v1/customers/{customer.id}/promises/{promise_id}",
+        headers=owner_headers,
+    )
+    assert deleted.status_code == 204
+    assert (
+        client.get(
+            f"/api/v1/customers/{customer.id}/promises",
+            headers=owner_headers,
+        ).json()
+        == []
+    )
+    assert (
+        client.delete(
+            f"/api/v1/customers/{customer.id}/promises/{promise_id}",
+            headers=owner_headers,
+        ).status_code
+        == 404
+    )
+
+    promise_row = next(
+        row for row in fake_db.tables[PromiseToPay] if row.id == UUID(promise_id)
+    )
+    assert promise_row.deleted_at is not None
+    assert fake_db.tables[Invoice][0].id == invoice.id
+    assert len(fake_db.tables[Payment]) == 1
+    assert fake_db.tables[Payment][0].amount == Decimal("100.00")
+    delete_audit = next(
+        entry
+        for entry in reversed(fake_db.tables[AuditLog])
+        if entry.entity_id == promise_id
+        and entry.action == "customer_memory.promise.delete"
+    )
+    assert delete_audit.before["created_at"]
+    assert delete_audit.before["resolved_at"]
+    assert delete_audit.before["status"] == "kept"
+    assert delete_audit.before["invoice_id"] == str(invoice.id)
+    assert delete_audit.before["deleted_at"] is None
+    assert delete_audit.after["deleted_at"]

@@ -25,14 +25,16 @@ Do not log the prompt, completion, or API key.
 
 ## Run locally
 
-Use Python 3.11 or newer. From this directory, create and activate a virtual environment,
-then install the runtime dependencies:
+Use Python 3.11. From this directory, create and activate a virtual environment,
+then install the hash-locked runtime dependencies:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-pip install --no-cache-dir -r requirements.txt
+pip install --no-cache-dir \
+  --index-url https://pypi.org/simple \
+  --extra-index-url https://download.pytorch.org/whl/cpu \
+  --require-hashes -r requirements.lock
 uvicorn main:app --reload
 ```
 
@@ -176,12 +178,73 @@ tenant policy sources: the current synthetic policy corpus contains deliberate
 conflicts and is not authority for default tenant rules. No default rule values are
 seeded from those fixtures.
 
+## Customer memory
+
+Authenticated human users can record and retrieve customer notes, call results, and
+payment promises. These endpoints require tenant authentication and the existing
+Collector assigned-customer rules:
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/v1/customers/{customer_id}/notes` | Create a customer note |
+| `GET /api/v1/customers/{customer_id}/notes` | List active customer notes |
+| `POST /api/v1/customers/{customer_id}/call-results` | Record a call result as free-text customer memory |
+| `GET /api/v1/customers/{customer_id}/call-results` | List active call-result notes |
+| `POST /api/v1/customers/{customer_id}/promises` | Create a payment promise |
+| `GET /api/v1/customers/{customer_id}/promises` | List active promises with status derived from current payments |
+
+Finance Managers and Owners can soft-delete entries:
+
+| Method and path | Purpose |
+|---|---|
+| `DELETE /api/v1/customers/{customer_id}/notes/{entry_id}` | Soft-delete a note |
+| `DELETE /api/v1/customers/{customer_id}/call-results/{entry_id}` | Soft-delete a call result |
+| `DELETE /api/v1/customers/{customer_id}/promises/{entry_id}` | Soft-delete a promise |
+
+All writes set author, tenant, timestamp, and source from authenticated server
+state. The promise status is derived from the tenant's `promise_grace_days` setting
+(default `2`), qualifying invoice payments, and the inclusive promise deadline.
+The API does not accept a client-supplied promise status.
+
+Call-result fields intentionally remain free text because no structured call-outcome
+enum is currently approved. The proposed enum names are not implemented as official
+business rules. Multiple active promises for one invoice and payment reversals are
+unsupported: creation of a second active promise for an invoice is rejected, and
+promise retrieval fails safely instead of inventing payment allocation or precedence.
+Returned-payment handling remains outside the API and requires human verification
+under the existing policy corpus.
+
+Repeated deletion is not an audited second mutation: it returns `404` because the
+active-record lookup excludes a previously deleted entry.
+
+Promise retrieval calculates `status` and `resolved_at` from current payment
+records without writing to the database. The stored values are initialized when a
+promise is recorded; the response reflects later payment changes at read time. It
+does not invent allocation or reversal behavior.
+## Risk scoring
+
+The customer risk endpoints are tenant-scoped and follow these server-enforced role
+rules:
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/v1/customers/{customer_id}/risk` | Owner and Finance Manager: any customer in their tenant; Collector: assigned customers only |
+| `POST /api/v1/customers/{customer_id}/risk/recalculate?report_date=YYYY-MM-DD` | Owner and Finance Manager only; Collector receives 403 |
+
+Risk inputs use the authenticated tenant's invoices, payments, promises, and validated
+settings. Payment delay uses T-013 final settlement dates. Each factor is rounded
+independently with Decimal `ROUND_HALF_UP` before the score is summed. The score uses
+payment behavior only; debt amount does not affect it.
+
 ## Tests
 
 Install the development dependencies and run the backend tests:
 
 ```bash
-pip install -r requirements-dev.txt
+pip install --no-cache-dir \
+  --index-url https://pypi.org/simple \
+  --extra-index-url https://download.pytorch.org/whl/cpu \
+  --require-hashes -r requirements-dev.lock
 python -m pytest
 ```
 
@@ -203,8 +266,12 @@ options. The fixture does not write to the database and is not a seed script.
 `scripts.seed_demo` seeds one demo tenant, Owner, Finance Manager, three Collector
 accounts, default PRD §11–12 `tenant_settings`, and tenant-linked synthetic
 customers, invoices, payments, and promises-to-pay from the canonical synthetic
-fixture/generator. Seeding is manual and is never executed automatically when the API
-starts.
+fixture/generator. It also loads the 20 approved synthetic policy documents from
+`data/policies/`, generates their tenant-scoped document chunks and embeddings,
+and creates one confirmed demo rule for strategic-account sales coordination.
+The corpus's conflicting escalation samples remain evidence for human review and
+do not seed an active threshold rule. Seeding is manual and is never executed
+automatically when the API starts.
 
 Before running the command, set local demo passwords in `.env` (or in your shell
 environment); passwords are never hardcoded or committed and must be at least 8
@@ -230,10 +297,16 @@ Or run locally from `backend/` with `DATABASE_URL` set:
 python -m scripts.seed_demo
 ```
 
-Repeat runs are non-destructive: existing tenant, user, settings, and receivables records
-with matching IDs are preserved without overwriting local edits, and missing records are
-inserted transactionally. Use `--help` to view `--tenant-id`, `--seed`,
-`--reference-date`, and `--fixture` options.
+Repeat runs are non-destructive: existing tenant, user, settings, and receivables
+records with matching IDs are preserved without overwriting local edits. Existing
+policy documents and confirmed rule edits are also preserved; missing chunks and
+database records participate in the database transaction, while source files are
+stored separately and cleanup is attempted on detected seed or commit failures;
+cleanup failures are logged. Abrupt process termination may still require storage
+reconciliation. The synthetic corpus is evaluation data, not authority for a real
+company policy. Embeddings require the configured `EMBEDDING_MODEL` and local model
+dependencies. Use `--help` to view `--tenant-id`, `--seed`, `--reference-date`,
+and `--fixture` options.
 
 PostgreSQL integration tests use `TEST_DATABASE_URL`. It must point to a
 disposable PostgreSQL database with pgvector enabled; the migration integration
