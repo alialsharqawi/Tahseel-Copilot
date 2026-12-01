@@ -35,6 +35,12 @@ You get a GitHub issue. Read it all: the goal, the **acceptance criteria**, the 
 
 Before coding, write a short plan in a comment on the issue: the steps, the files you will touch, and how you will test it. Three to seven lines is enough. If the plan has more than seven steps, the task is probably too big; ask to split it.
 
+For UI work:
+- Read D14 and D47 in the Decision Log and the applicable English and Arabic wireframes before designing.
+- Follow the `frontend-design` skill: state a compact palette/type/layout plan and critique it against the anti-template guidance before coding.
+- Reuse the shared shell and styles. Ask the maintainer to resolve conflicts with an approved wireframe or shared UI before choosing a new direction.
+- Verify both languages, RTL, responsive widths, keyboard access, and accessible states.
+
 ### 3. Create a branch
 
 ```bash

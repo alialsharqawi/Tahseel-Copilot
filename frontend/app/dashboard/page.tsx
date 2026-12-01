@@ -6,7 +6,12 @@ import Link from "next/link";
 import { Shell } from "../components/shell";
 import { useAuth } from "../components/auth-provider";
 import { useLocale } from "../i18n/locale-provider";
-import type { Locale, TranslationKey } from "../i18n/dictionaries";
+import type { TranslationKey } from "../i18n/dictionaries";
+import {
+  formatMoneyCompact,
+  formatPercentage,
+  formatWholeDecimal,
+} from "./formatters";
 
 type DateRange = {
   reportDate: string;
@@ -209,43 +214,11 @@ function isValidDate(value: string): boolean {
   );
 }
 
-/** Compact money for display; the exact decimal string is kept on hover/focus. */
-function formatMoneyCompact(
-  value: DecimalString,
-  locale: Locale,
-  currency: string,
-): string {
-  const num = Number(value);
-  const abs = Math.abs(num);
-  let scaled: string;
-  let suffix = "";
-
-  if (abs >= 1e12) {
-    scaled = (num / 1e12).toFixed(1);
-    suffix = "T";
-  } else if (abs >= 1e9) {
-    scaled = (num / 1e9).toFixed(1);
-    suffix = "B";
-  } else if (abs >= 1e6) {
-    scaled = (num / 1e6).toFixed(1);
-    suffix = "M";
-  } else if (abs >= 1e3) {
-    scaled = (num / 1e3).toFixed(1);
-    suffix = "K";
-  } else {
-    scaled = num.toFixed(2);
-  }
-
-  return `${currency} ${scaled}${suffix}`;
-}
-
 function MoneyAmount({
   value,
-  locale,
   currency,
 }: {
   value: DecimalString;
-  locale: Locale;
   currency: string;
 }) {
   const exactAmount = `${currency} ${value}`;
@@ -257,32 +230,13 @@ function MoneyAmount({
       tabIndex={0}
       aria-label={exactAmount}
       data-exact={exactAmount}
+      title={exactAmount}
     >
       <span aria-hidden="true">
-        {formatMoneyCompact(value, locale, currency)}
+        {formatMoneyCompact(value, currency)}
       </span>
     </span>
   );
-}
-
-function formatPercentage(value: DecimalString | null): string {
-  if (value === null || !/^-?\d+(?:\.\d+)?$/.test(value)) {
-    return "N/A";
-  }
-
-  const negative = value.startsWith("-");
-  const unsigned = negative ? value.slice(1) : value;
-  const [whole, fraction = ""] = unsigned.split(".");
-  const digits = `${whole}${fraction}`;
-  const percentDecimalPosition = whole.length + 2;
-  const paddedDigits = digits.padEnd(percentDecimalPosition, "0");
-  const integer = paddedDigits
-    .slice(0, percentDecimalPosition)
-    .replace(/^0+(?=\d)/, "");
-  const decimal = paddedDigits.slice(percentDecimalPosition).replace(/0+$/, "");
-  const amount = decimal ? `${integer}.${decimal}` : integer;
-
-  return `${negative ? "-" : ""}${amount}%`;
 }
 
 function formatBucketLabel(
@@ -302,7 +256,7 @@ function formatBucketLabel(
 }
 
 export default function ExecutiveDashboardPage() {
-  const { locale, t } = useLocale();
+  const { t } = useLocale();
   const { status: authStatus, user, refreshSession } = useAuth();
   const [initialDates] = useState(defaultDateRange);
   const [draftDates, setDraftDates] = useState<DateRange>(initialDates);
@@ -346,6 +300,8 @@ export default function ExecutiveDashboardPage() {
         );
 
         if (response.status === 401) {
+          setDashboard(null);
+          setLoadState("loading");
           await refreshSession();
           if (!controller.signal.aborted) {
             setLoadError("unauthorized");
@@ -557,7 +513,6 @@ export default function ExecutiveDashboardPage() {
                       <p className="dashboard-value">
                         <MoneyAmount
                           value={dashboard.kpis.total_receivables}
-                          locale={locale}
                           currency={t("dashboard.currency")}
                         />
                       </p>
@@ -570,14 +525,14 @@ export default function ExecutiveDashboardPage() {
                       <p className="dashboard-value">
                         <MoneyAmount
                           value={dashboard.kpis.overdue_receivables}
-                          locale={locale}
                           currency={t("dashboard.currency")}
                         />
                       </p>
                       <p className="dashboard-subtitle">
                         {t("dashboard.metric.subtitleOverdue").replace(
                           "{ratio}",
-                          formatPercentage(dashboard.kpis.overdue_ratio),
+                          formatPercentage(dashboard.kpis.overdue_ratio) ??
+                            t("dashboard.na"),
                         )}
                       </p>
                     </article>
@@ -588,7 +543,6 @@ export default function ExecutiveDashboardPage() {
                         dashboard.kpis.high_risk_exposure.value !== null
                           ? <MoneyAmount
                               value={dashboard.kpis.high_risk_exposure.value}
-                              locale={locale}
                               currency={t("dashboard.currency")}
                             />
                           : t("dashboard.notAvailable")}
@@ -599,10 +553,17 @@ export default function ExecutiveDashboardPage() {
                     </article>
                     <article className="dashboard-card kpi">
                       <h2>{t("dashboard.metric.adbt")}</h2>
-                      <p className="dashboard-value" dir="ltr">
+                      <p
+                        className="dashboard-value"
+                        dir={
+                          dashboard.kpis.adbt_days === null
+                            ? undefined
+                            : "ltr"
+                        }
+                      >
                         {dashboard.kpis.adbt_days === null
                           ? t("dashboard.notAvailable")
-                          : `${Math.trunc(Number(dashboard.kpis.adbt_days))} ${t(
+                          : `${formatWholeDecimal(dashboard.kpis.adbt_days)} ${t(
                               "dashboard.days",
                             )}`}
                       </p>
@@ -611,9 +572,7 @@ export default function ExecutiveDashboardPage() {
                           ? t("dashboard.na")
                           : t("dashboard.metric.dsoSecondary").replace(
                               "{dso}",
-                              Math.trunc(
-                                Number(dashboard.kpis.dso.value),
-                              ).toString(),
+                              formatWholeDecimal(dashboard.kpis.dso.value),
                             )}
                       </p>
                       {dashboard.kpis.dso.opening_ar_assumed && (
@@ -624,111 +583,108 @@ export default function ExecutiveDashboardPage() {
                     </article>
                   </section>
 
-                  <section className="dashboard-card dashboard-section">
-                    <h2>{t("dashboard.expectedCash.title")}</h2>
-                    <div className="dashboard-forecast">
-                      {[7, 30].map((days) => (
-                        <article key={days}>
-                          <h3>
-                            {days === 7
-                              ? t("dashboard.expectedCash.sevenDays")
-                              : t("dashboard.expectedCash.thirtyDays")}
-                          </h3>
-                          {(() => {
-                            const window =
-                              days === 7
-                                ? dashboard.expected_cash.next_7_days
-                                : dashboard.expected_cash.next_30_days;
-                            const expected = window.expected;
-                            const available =
-                              dashboard.expected_cash.availability === "available" &&
-                              expected !== null;
+                  <div className="dashboard-panels dashboard-section">
+                    <section className="dashboard-card">
+                      <h2>{t("dashboard.expectedCash.title")}</h2>
+                      <div className="dashboard-forecast">
+                        {[7, 30].map((days) => (
+                          <article key={days}>
+                            <h3>
+                              {days === 7
+                                ? t("dashboard.expectedCash.sevenDays")
+                                : t("dashboard.expectedCash.thirtyDays")}
+                            </h3>
+                            {(() => {
+                              const window =
+                                days === 7
+                                  ? dashboard.expected_cash.next_7_days
+                                  : dashboard.expected_cash.next_30_days;
+                              const expected = window.expected;
+                              const available =
+                                dashboard.expected_cash.availability === "available" &&
+                                expected !== null;
 
-                            return (
-                              <>
-                                <p>
-                                  {available && expected !== null
-                                    ? <MoneyAmount
-                                        value={expected}
-                                        locale={locale}
-                                        currency={t("dashboard.currency")}
-                                      />
-                                    : t("dashboard.notAvailable")}
-                                </p>
-                                <p>
-                                  {t("dashboard.expectedCash.range")}:{" "}
-                                  {available &&
-                                  window.low !== null &&
-                                  window.high !== null
-                                    ? <>
-                                        <MoneyAmount
-                                          value={window.low}
-                                          locale={locale}
-                                          currency={t("dashboard.currency")}
-                                        />{" "}
-                                        –{" "}
-                                        <MoneyAmount
-                                          value={window.high}
-                                          locale={locale}
+                              return (
+                                <>
+                                  <p>
+                                    {available && expected !== null
+                                      ? <MoneyAmount
+                                          value={expected}
                                           currency={t("dashboard.currency")}
                                         />
-                                      </>
-                                    : t("dashboard.notAvailable")}
-                                </p>
-                                <p>
-                                  {t("dashboard.expectedCash.confidence")}:{" "}
-                                  {available && window.confidence !== null
-                                    ? window.confidence
-                                    : t("dashboard.notAvailable")}
-                                </p>
-                              </>
-                            );
-                          })()}
-                        </article>
-                      ))}
-                    </div>
-                  </section>
+                                      : t("dashboard.notAvailable")}
+                                  </p>
+                                  <p>
+                                    {t("dashboard.expectedCash.range")}:{" "}
+                                    {available &&
+                                    window.low !== null &&
+                                    window.high !== null
+                                      ? <>
+                                          <MoneyAmount
+                                            value={window.low}
+                                            currency={t("dashboard.currency")}
+                                          />{" "}
+                                          –{" "}
+                                          <MoneyAmount
+                                            value={window.high}
+                                            currency={t("dashboard.currency")}
+                                          />
+                                        </>
+                                      : t("dashboard.notAvailable")}
+                                  </p>
+                                  <p>
+                                    {t("dashboard.expectedCash.confidence")}:{" "}
+                                    {available && window.confidence !== null
+                                      ? window.confidence
+                                      : t("dashboard.notAvailable")}
+                                  </p>
+                                </>
+                              );
+                            })()}
+                          </article>
+                        ))}
+                      </div>
+                    </section>
 
-                  <section className="dashboard-card dashboard-section">
-                    <h2>{t("dashboard.aging.title")}</h2>
-                    <div className="dashboard-table-scroll">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th scope="col">{t("dashboard.aging.bucket")}</th>
-                            <th scope="col">{t("dashboard.aging.total")}</th>
-                            <th scope="col">{t("dashboard.aging.disputed")}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {dashboard.aging.buckets.map((bucket) => (
-                            <tr key={bucket.key}>
-                              <th scope="row">
-                                {formatBucketLabel(bucket, t)}
-                              </th>
-                              <td>
-                                <MoneyAmount
-                                  value={bucket.total}
-                                  locale={locale}
-                                  currency={t("dashboard.currency")}
-                                />
-                              </td>
-                              <td>
-                                <MoneyAmount
-                                  value={bucket.disputed}
-                                  locale={locale}
-                                  currency={t("dashboard.currency")}
-                                />
-                                <small className="dashboard-subtotal-note">
-                                  {t("dashboard.aging.includedInTotal")}
-                                </small>
-                              </td>
+                    <section className="dashboard-card">
+                      <h2>{t("dashboard.aging.title")}</h2>
+                      <div className="dashboard-table-scroll">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th scope="col">{t("dashboard.aging.bucket")}</th>
+                              <th scope="col">{t("dashboard.aging.total")}</th>
+                              <th scope="col">{t("dashboard.aging.disputed")}</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
+                          </thead>
+                          <tbody>
+                            {dashboard.aging.buckets.map((bucket) => (
+                              <tr key={bucket.key}>
+                                <th scope="row">
+                                  {formatBucketLabel(bucket, t)}
+                                </th>
+                                <td>
+                                  <MoneyAmount
+                                    value={bucket.total}
+                                    currency={t("dashboard.currency")}
+                                  />
+                                </td>
+                                <td>
+                                  <MoneyAmount
+                                    value={bucket.disputed}
+                                    currency={t("dashboard.currency")}
+                                  />
+                                  <small className="dashboard-subtotal-note">
+                                    {t("dashboard.aging.includedInTotal")}
+                                  </small>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  </div>
 
                   <section className="dashboard-card dashboard-section">
                     <h2>{t("dashboard.topAccounts.title")}</h2>
@@ -761,14 +717,12 @@ export default function ExecutiveDashboardPage() {
                                   <td>
                                     <MoneyAmount
                                       value={account.overdue_amount}
-                                      locale={locale}
                                       currency={t("dashboard.currency")}
                                     />
                                   </td>
                                   <td>
                                     <MoneyAmount
                                       value={account.disputed_overdue_amount}
-                                      locale={locale}
                                       currency={t("dashboard.currency")}
                                     />
                                     <small className="dashboard-subtotal-note">

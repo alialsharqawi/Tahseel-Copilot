@@ -140,6 +140,13 @@ const emptyDashboardData = {
 };
 
 const fetchMock = vi.fn<typeof fetch>();
+const { mockUsePathname } = vi.hoisted(() => ({
+  mockUsePathname: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: mockUsePathname,
+}));
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -188,6 +195,7 @@ function mockDashboardResponse(
 beforeEach(() => {
   window.localStorage.clear();
   fetchMock.mockReset();
+  mockUsePathname.mockReturnValue("/dashboard");
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -252,6 +260,9 @@ describe("ExecutiveDashboardPage", () => {
     exactMoney.focus();
     expect(document.activeElement).toBe(exactMoney);
     expect(exactMoney.getAttribute("data-exact")).toBe(
+      "EGP 9007199254740993.05",
+    );
+    expect(exactMoney.getAttribute("title")).toBe(
       "EGP 9007199254740993.05",
     );
 
@@ -369,6 +380,22 @@ describe("ExecutiveDashboardPage", () => {
     expect(screen.getAllByText("EGP 0.00").length).toBeGreaterThan(0);
   });
 
+  it("uses localized unavailable text for empty Arabic dashboard values", async () => {
+    mockDashboardResponse(emptyDashboardData);
+    window.localStorage.setItem("tahseel-locale", "ar");
+    renderDashboard();
+
+    expect(
+      await screen.findByText("لم يتم العثور على مستحقات خلال فترة التقرير هذه."),
+    ).toBeTruthy();
+    expect(screen.getByText("لا ينطبق من المستحقات")).toBeTruthy();
+    expect(
+      withinArticleForHeading("متوسط أيام التأخر عن شروط السداد")
+        .getByText("غير متاح")
+        .hasAttribute("dir"),
+    ).toBe(false);
+  });
+
   it("shows a translated service error and retries the BFF request", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ user: authenticatedUser }))
@@ -387,6 +414,92 @@ describe("ExecutiveDashboardPage", () => {
     expect(
       await screen.findByText("EGP 9007.2T"),
     ).toBeTruthy();
+  });
+
+  it.each([
+    [403, "Your account is not permitted to view this dashboard."],
+    [400, "The reporting dates are invalid. Review them and try again."],
+    [503, "The dashboard service is unavailable. Please try again."],
+    [500, "Unable to load the dashboard. Please try again."],
+  ])("announces a retryable dashboard error for HTTP %s", async (status, message) => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url.startsWith("/bff/dashboard/executive?")) {
+        return Promise.resolve(jsonResponse({ detail: "Request failed" }, status));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderDashboard();
+
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("clears previously loaded data before showing an error for a new date range", async () => {
+    let dashboardRequests = 0;
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url.startsWith("/bff/dashboard/executive?")) {
+        dashboardRequests += 1;
+        return Promise.resolve(
+          dashboardRequests === 1
+            ? jsonResponse(dashboardData)
+            : jsonResponse({ detail: "Request failed" }, 500),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderDashboard();
+    const exactAmount = "EGP 9007199254740993.05";
+    expect(await screen.findByLabelText(exactAmount)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Report date"), {
+      target: { value: "2026-11-30" },
+    });
+    fireEvent.change(screen.getByLabelText("Period start"), {
+      target: { value: "2026-11-01" },
+    });
+    fireEvent.change(screen.getByLabelText("Period end"), {
+      target: { value: "2026-11-30" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply dates" }));
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByLabelText(exactAmount)).toBeNull();
+  });
+
+  it("returns to the sign-in state after an unauthorized dashboard response", async () => {
+    let sessionRequests = 0;
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        sessionRequests += 1;
+        return Promise.resolve(
+          sessionRequests === 1
+            ? jsonResponse({ user: authenticatedUser })
+            : jsonResponse({ detail: "Unauthorized" }, 401),
+        );
+      }
+      if (url.startsWith("/bff/dashboard/executive?")) {
+        return Promise.resolve(jsonResponse({ detail: "Unauthorized" }, 401));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderDashboard();
+
+    expect(
+      await screen.findByText("Sign in to view the executive dashboard."),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("EGP 9007199254740993.05")).toBeNull();
   });
 
   it("preserves Arabic translations and RTL direction", async () => {

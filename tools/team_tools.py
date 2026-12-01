@@ -33,6 +33,12 @@ AREA_NAMES = {"ai": "AI"}  # proper names for the generated headings
 # primary skill alone (level 2 or more), as required by D37.
 HIGH_RISK_TASKS = {"T-011", "T-012", "T-014", "T-015", "T-049", "T-050", "T-072"}
 RISK_SKILLS = {"SEC"}
+UI_SKILLS = {"FE", "UX"}
+UI_DESIGN_GUIDANCE = """## Shared UI design baseline
+- Follow D14 and D47 in the Decision Log and the applicable English and Arabic wireframes; approved project decisions and wireframes take precedence over generic palette suggestions.
+- Reuse the shared shell and styles. Before coding, make a concise palette/type/layout plan and critique it against the frontend-design skill's anti-template guidance.
+- Verify English and Arabic, RTL, responsive widths, keyboard access, and accessible states. Never invent financial, risk, or forecast values.
+"""
 
 
 def area_heading(a):
@@ -603,6 +609,11 @@ def cmd_suggest(args):
 def issue_body(t, assignee, reviewer, wave):
     skills = ", ".join(t["primary"]) + (f" (also: {', '.join(t['secondary'])})" if t["secondary"] else "")
     deps = ", ".join(t["deps"]) if t["deps"] else "none"
+    ui_guidance = (
+        UI_DESIGN_GUIDANCE
+        if UI_SKILLS.intersection(t["primary"] + t["secondary"])
+        else ""
+    )
     return f"""## Goal
 {t['title']}
 
@@ -624,7 +635,7 @@ def issue_body(t, assignee, reviewer, wave):
 - Stuck? Comment on this issue and tag the reviewer. Time-box experiments.
 - Every member contributes (D41). If this task does not fit your current focus, say so in the issue; the maintainer will rebalance.
 
-## Definition of done
+{ui_guidance}## Definition of done
 - [ ] Acceptance criteria met and tested
 - [ ] Tests pass and the CI check is green
 - [ ] Docs updated (and the Decision Log, if a decision changed)

@@ -47,9 +47,9 @@ describe("directional layout styles", () => {
     expect(stylesheetPaths.length).toBeGreaterThan(0);
   });
 
-  it("stacks the shared shell and makes sidebar navigation horizontally scrollable on narrow screens", () => {
+  it("stacks the shared shell and makes sidebar navigation horizontally scrollable on mobile", () => {
     const narrowScreenStyles =
-      stylesheets.split("@media (max-width: 40rem)").at(-1) ?? "";
+      stylesheets.split("@media (max-width: 48rem)").at(-1) ?? "";
 
     expect(narrowScreenStyles).toMatch(
       /\.app-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
@@ -59,6 +59,53 @@ describe("directional layout styles", () => {
     );
     expect(narrowScreenStyles).toMatch(
       /\.shell-nav ul\s*\{[^}]*flex-direction:\s*row/,
+    );
+    expect(narrowScreenStyles).toMatch(
+      /\.shell-nav a\s*\{[^}]*white-space:\s*nowrap/,
+    );
+    expect(stylesheets).toMatch(
+      /\.shell-content\s*\{[^}]*min-inline-size:\s*0/,
+    );
+  });
+
+  it("allows the top bar to wrap on tablet widths and date inputs to shrink", () => {
+    const tabletStyles =
+      stylesheets.split("@media (max-width: 64rem)").at(-1) ?? "";
+
+    expect(tabletStyles).toMatch(
+      /\.shell-top\s*\{[^}]*flex-wrap:\s*wrap/,
+    );
+    expect(stylesheets).toMatch(
+      /\.dashboard-date-form input\s*\{[^}]*min-inline-size:\s*0/,
+    );
+    expect(stylesheets).toMatch(
+      /\.shell-main\s*\{[^}]*align-items:\s*stretch/,
+    );
+    expect(stylesheets).toMatch(
+      /\.dashboard-panels\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
+    );
+    expect(stylesheets).toMatch(
+      /\.dashboard-table-scroll\s*\{[^}]*max-inline-size:\s*100%[^}]*overflow-x:\s*auto/,
+    );
+    expect(tabletStyles).toMatch(
+      /\.dashboard-panels\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    );
+  });
+
+  it("uses the wireframe palette for sign-in and stacks the panels on mobile", () => {
+    const signIn = ruleStyles(".auth-login-panel");
+    const intro = ruleStyles(".auth-intro");
+    const narrowSignInStyles =
+      stylesheets.split("@media (max-width: 40rem)")[1] ?? "";
+
+    expect(signIn).toMatch(/grid-template-columns:\s*minmax\(0,\s*0\.8fr\)\s+minmax\(0,\s*1\.2fr\)/);
+    expect(intro).toMatch(/background:\s*#263238/);
+    expect(intro).toMatch(/border-inline-start:\s*4px solid #4fc3f7/);
+    expect(narrowSignInStyles).toMatch(
+      /\.auth-login-panel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)[^}]*padding:\s*0/,
+    );
+    expect(narrowSignInStyles).toMatch(
+      /\.auth-form-panel\s*\{[^}]*padding:\s*1\.5rem 1rem/,
     );
   });
 });
