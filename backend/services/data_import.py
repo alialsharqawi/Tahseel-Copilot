@@ -58,6 +58,17 @@ class ImportFileError(ValueError):
     pass
 
 
+def _ensure_unique_headers(headers: list[str]) -> None:
+    seen: set[str] = set()
+    for header in headers:
+        if header in seen:
+            raise ImportFileError(
+                "Duplicate source headers are not supported. "
+                "Rename repeated column names and upload the file again."
+            )
+        seen.add(header)
+
+
 def suggest_mapping(headers: list[str]) -> dict[str, str]:
     """Suggest common header aliases without sending file contents to a model."""
     normalized = {
@@ -105,6 +116,7 @@ def parse_upload(
                 headers = row
                 if not any(headers):
                     raise ImportFileError("The uploaded file has no header row.")
+                _ensure_unique_headers(headers)
                 continue
             if len(records) >= MAX_IMPORT_ROWS:
                 raise ImportFileError(
@@ -129,6 +141,7 @@ def parse_upload(
             if header_values is None:
                 raise ImportFileError("The uploaded file has no header or data rows.")
             headers = [_excel_text(value) for value in header_values]
+            _ensure_unique_headers(headers)
             records = []
             for row in values:
                 if len(records) >= MAX_IMPORT_ROWS:

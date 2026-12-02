@@ -18,6 +18,168 @@
     "navigation.settings": "Settings",
     "navigation.auditLog": "Audit log",
     "navigation.disputedInvoices": "Disputed invoices",
+    "import.authRequired": "Sign in to access the receivables import screen.",
+    "import.accessDenied": "Your account cannot import receivables.",
+    "import.description":
+      "Upload a receivables file, review every column, and validate it before importing.",
+    "import.steps.label": "Import steps",
+    "import.step.upload": "Upload",
+    "import.step.map": "Map columns",
+    "import.step.validate": "Validate",
+    "import.step.preview": "Preview",
+    "import.error.csrf":
+      "Your security token is missing or could not be verified. Refresh the page and try again.",
+    "import.error.unauthorized":
+      "Your session has expired. Sign in again to continue.",
+    "import.error.forbidden":
+      "Your account is not permitted to import receivables.",
+    "import.error.invalid":
+      "The file or import details could not be accepted. Review them and try again.",
+    "import.error.duplicateHeaders":
+      "This file has duplicate column names. Rename the repeated columns and upload it again.",
+    "import.error.previewInvalid":
+      "This preview is no longer valid. Return to column mapping and validate again to create a fresh preview.",
+    "import.error.unavailable":
+      "The import service is unavailable. Try again shortly.",
+    "import.error.invalidResponse":
+      "The import service returned an unexpected response. Try again.",
+    "import.error.network":
+      "The import request could not reach the service. Check your connection and try again.",
+    "import.error.generic": "The import request could not be completed. Try again.",
+    "import.error.uploadRequired":
+      "Choose a receivables file and enter its report date.",
+    "import.error.requiredMapping":
+      "Map all required fields before validating:",
+    "import.error.requiredPaymentMapping":
+      "Map all required payment fields before validating:",
+    "import.loading": "Preparing the preview...",
+    "import.confirming": "Importing the reviewed receivables...",
+    "import.upload.file": "Receivables file",
+    "import.upload.fileName": "File:",
+    "import.upload.fileHint": "Choose a CSV or XLSX file.",
+    "import.upload.paymentsFile": "Payments file (optional)",
+    "import.upload.paymentsFileName": "Payments file:",
+    "import.upload.paymentsFileHint":
+      "Choose a separate CSV or XLSX payment export to match payments to invoices.",
+    "import.upload.reportDate": "Report date",
+    "import.action.toMap": "Continue to column mapping",
+    "import.action.back": "Back",
+    "import.action.toValidation": "Validate mapping",
+    "import.action.toPreview": "Review preview",
+    "import.action.confirm": "Confirm and import",
+    "import.map.instructions":
+      "Review the deterministic suggestions, then choose a Tahseel field for each source column.",
+    "import.map.panelTitle": "Column mapping",
+    "import.map.paymentPanelTitle": "Payment column mapping",
+    "import.map.paymentInstructions":
+      "Map each payment column to its invoice number, payment date, or amount.",
+    "import.map.tableLabel": "Source column mapping",
+    "import.map.paymentTableLabel": "Payment source column mapping",
+    "import.map.sourceColumn": "Column in your file",
+    "import.map.targetField": "Tahseel field",
+    "import.map.suggestion": "Suggestion",
+    "import.map.targetFor": "Tahseel field for",
+    "import.map.blankHeader": "(blank header)",
+    "import.map.unmapped": "Not mapped",
+    "import.map.suggested": "Suggested",
+    "import.map.requiredGroup": "Required fields",
+    "import.map.optionalGroup": "Optional fields",
+    "import.map.noHeaders": "No source columns were returned for this file.",
+    "import.field.customerName": "Customer name",
+    "import.field.invoiceNumber": "Invoice number",
+    "import.field.invoiceDate": "Invoice date",
+    "import.field.dueDate": "Due date",
+    "import.field.invoiceAmount": "Invoice amount",
+    "import.field.paidAmount": "Paid amount",
+    "import.field.paymentDate": "Payment date",
+    "import.field.paymentAmount": "Payment amount",
+    "import.field.salesRep": "Sales representative",
+    "import.field.paymentTerms": "Payment terms",
+    "import.validation.errors": "Validation errors",
+    "import.validation.title": "Validation",
+    "import.validation.pending":
+      "Validation results will appear after you submit a complete mapping.",
+    "import.validation.noErrors": "No validation errors were returned.",
+    "import.validation.fileError": "File-level error",
+    "import.validation.field.columns": "Source columns",
+    "import.validation.field.record": "Record",
+    "import.validation.field.mapping": "Mapping",
+    "import.validation.field.payment": "Payment",
+    "import.validation.sourceRow": "Source row",
+    "import.validation.skipRow": "Skip source row",
+    "import.validation.skipPaymentRow": "Skip payment row",
+    "import.validation.paymentFileTitle": "Payments file validation",
+    "import.validation.paymentRowsRead": "Payment rows read:",
+    "import.validation.reason.unknownTargetField":
+      "The mapping uses an unsupported field.",
+    "import.validation.reason.requiredFieldNotMapped":
+      "Map this required field before continuing.",
+    "import.validation.reason.requiredValueMissing":
+      "A required value is missing.",
+    "import.validation.reason.blankCustomerInvoice":
+      "Customer name and invoice number must not be blank.",
+    "import.validation.reason.invoiceAmountInvalid":
+      "Invoice amount must be positive with at most two fractional digits.",
+    "import.validation.reason.dueDatePrecedesInvoiceDate":
+      "Due date cannot precede invoice date.",
+    "import.validation.reason.paymentPairRequired":
+      "Payment amount and payment date must both be provided.",
+    "import.validation.reason.paymentAmountInvalid":
+      "Payment amount must be positive with at most two fractional digits.",
+    "import.validation.reason.paymentDatePrecedesInvoiceDate":
+      "Payment date cannot precede invoice date.",
+    "import.validation.reason.requiredPaymentFieldNotMapped":
+      "Map this required payment field before continuing.",
+    "import.validation.reason.onlyPaymentFields":
+      "Map only invoice number, payment date, and amount from a payments file.",
+    "import.validation.reason.missingPaymentFields":
+      "Payment row is missing required fields: {value}.",
+    "import.validation.reason.unknownInvoiceReference":
+      "Unknown invoice reference: {value}.",
+    "import.validation.reason.invalidValue": "The value is invalid.",
+    "import.validation.reason.duplicateInvoiceNumber":
+      "Duplicate invoice number: {value}.",
+    "import.validation.reason.invoiceAlreadyExists":
+      "Invoice number {value} already exists for this tenant.",
+    "import.validation.reason.unmappedSourceColumn":
+      "Source column is not mapped: {value}",
+    "import.validation.reason.unmappedPaymentColumn":
+      "Payment column is not mapped: {value}",
+    "import.validation.reason.salesRepresentativeConflict":
+      "Customer {value} has different sales representatives; the last valid row will be kept.",
+    "import.validation.globalCannotSkip":
+      "File-level errors cannot be skipped. Return to column mapping to correct them.",
+    "import.validation.warnings": "Warnings",
+    "import.validation.noWarnings": "No warnings were returned.",
+    "import.validation.rowsRead": "Rows read:",
+    "import.preview.explanation":
+      "Review the values returned by validation. Counts are from that response; rows selected to skip will not be imported.",
+    "import.preview.panelTitle": "Preview data",
+    "import.preview.paymentFileTitle": "Separate payment preview",
+    "import.preview.pending":
+      "A preview will appear after the mapping has been validated.",
+    "import.preview.rowsRead": "Rows read",
+    "import.preview.validRows": "Valid rows",
+    "import.preview.customers": "Customers",
+    "import.preview.invoices": "Invoices",
+    "import.preview.payments": "Payments",
+    "import.preview.outstandingBalance": "Outstanding balance",
+    "import.preview.unavailable": "Unavailable",
+    "import.preview.rowsToSkip": "Rows selected to skip",
+    "import.preview.paymentRowsRead": "Payment rows read",
+    "import.preview.paymentRowsToSkip": "Payment rows selected to skip",
+    "import.preview.tableLabel": "Receivables preview",
+    "import.preview.paymentTableLabel": "Payments preview",
+    "import.preview.sourceRow": "Source row",
+    "import.preview.noRows": "No rows remain in this preview.",
+    "import.preview.noPaymentRows": "No payment rows remain in this preview.",
+    "import.preview.showingFirst": "Showing up to the first",
+    "import.confirmation.title": "Import complete",
+    "import.confirmation.customers": "Customers created",
+    "import.confirmation.invoices": "Invoices created",
+    "import.confirmation.payments": "Payments created",
+    "import.confirmation.rowsSkipped": "Rows skipped",
+    "import.confirmation.paymentRowsSkipped": "Payment rows skipped",
     "customers.recall.title": "Customer memory",
     "customers.loadError": "Customers could not be loaded. Try again.",
     "customers.select": "Customer",
@@ -291,6 +453,164 @@
     "navigation.settings": "الإعدادات",
     "navigation.auditLog": "سجل التدقيق",
     "navigation.disputedInvoices": "الفواتير محل النزاع",
+    "import.authRequired": "سجّل الدخول للوصول إلى صفحة استيراد المستحقات.",
+    "import.accessDenied": "لا يملك حسابك صلاحية استيراد المستحقات.",
+    "import.description":
+      "ارفع ملف المستحقات، وراجع أعمدته، وتحقق منه قبل الاستيراد.",
+    "import.steps.label": "خطوات الاستيراد",
+    "import.step.upload": "رفع الملف",
+    "import.step.map": "ربط الأعمدة",
+    "import.step.validate": "التحقق",
+    "import.step.preview": "المعاينة",
+    "import.error.csrf":
+      "رمز الأمان مفقود أو تعذر التحقق منه. حدّث الصفحة ثم حاول مرة أخرى.",
+    "import.error.unauthorized":
+      "انتهت صلاحية جلستك. سجّل الدخول مجددًا للمتابعة.",
+    "import.error.forbidden": "ليس لحسابك صلاحية استيراد المستحقات.",
+    "import.error.invalid":
+      "تعذر قبول الملف أو تفاصيل الاستيراد. راجعها ثم حاول مرة أخرى.",
+    "import.error.duplicateHeaders":
+      "يحتوي الملف على أسماء أعمدة مكررة. أعد تسمية الأعمدة المتكررة ثم ارفع الملف مرة أخرى.",
+    "import.error.previewInvalid":
+      "لم تعد هذه المعاينة صالحة. ارجع إلى ربط الأعمدة وأعد التحقق لإنشاء معاينة جديدة.",
+    "import.error.unavailable": "خدمة الاستيراد غير متاحة. حاول بعد قليل.",
+    "import.error.invalidResponse":
+      "أعادت خدمة الاستيراد استجابة غير متوقعة. حاول مرة أخرى.",
+    "import.error.network":
+      "تعذر إرسال طلب الاستيراد إلى الخدمة. تحقق من اتصالك ثم حاول مرة أخرى.",
+    "import.error.generic": "تعذر إكمال طلب الاستيراد. حاول مرة أخرى.",
+    "import.error.uploadRequired": "اختر ملف المستحقات وأدخل تاريخ التقرير.",
+    "import.error.requiredMapping": "اربط جميع الحقول المطلوبة قبل التحقق:",
+    "import.error.requiredPaymentMapping":
+      "اربط جميع حقول المدفوعات المطلوبة قبل التحقق:",
+    "import.loading": "جارٍ إعداد المعاينة...",
+    "import.confirming": "جارٍ استيراد المستحقات التي راجعتها...",
+    "import.upload.file": "ملف المستحقات",
+    "import.upload.fileName": "الملف:",
+    "import.upload.fileHint": "اختر ملف CSV أو XLSX.",
+    "import.upload.paymentsFile": "ملف المدفوعات (اختياري)",
+    "import.upload.paymentsFileName": "ملف المدفوعات:",
+    "import.upload.paymentsFileHint":
+      "اختر ملف مدفوعات منفصلًا بصيغة CSV أو XLSX لربطها بالفواتير.",
+    "import.upload.reportDate": "تاريخ التقرير",
+    "import.action.toMap": "المتابعة إلى ربط الأعمدة",
+    "import.action.back": "رجوع",
+    "import.action.toValidation": "التحقق من الربط",
+    "import.action.toPreview": "مراجعة المعاينة",
+    "import.action.confirm": "تأكيد الاستيراد",
+    "import.map.instructions":
+      "راجع الاقتراحات المحددة آليًا، ثم اختر حقلًا في تحصيل لكل عمود في الملف.",
+    "import.map.panelTitle": "ربط الحقول",
+    "import.map.paymentPanelTitle": "ربط أعمدة المدفوعات",
+    "import.map.paymentInstructions":
+      "اربط كل عمود في ملف المدفوعات برقم الفاتورة أو تاريخ السداد أو المبلغ.",
+    "import.map.tableLabel": "ربط أعمدة المصدر",
+    "import.map.paymentTableLabel": "ربط أعمدة ملف المدفوعات",
+    "import.map.sourceColumn": "العمود في ملفك",
+    "import.map.targetField": "حقل تحصيل",
+    "import.map.suggestion": "الاقتراح",
+    "import.map.targetFor": "حقل تحصيل للعمود",
+    "import.map.blankHeader": "(عنوان فارغ)",
+    "import.map.unmapped": "غير مربوط",
+    "import.map.suggested": "مقترح",
+    "import.map.requiredGroup": "حقول مطلوبة",
+    "import.map.optionalGroup": "حقول اختيارية",
+    "import.map.noHeaders": "لم يُعِد الملف أي أعمدة مصدر.",
+    "import.field.customerName": "اسم العميل",
+    "import.field.invoiceNumber": "رقم الفاتورة",
+    "import.field.invoiceDate": "تاريخ الفاتورة",
+    "import.field.dueDate": "تاريخ الاستحقاق",
+    "import.field.invoiceAmount": "مبلغ الفاتورة",
+    "import.field.paidAmount": "المبلغ المسدّد",
+    "import.field.paymentDate": "تاريخ السداد",
+    "import.field.paymentAmount": "مبلغ السداد",
+    "import.field.salesRep": "مندوب المبيعات",
+    "import.field.paymentTerms": "شروط السداد",
+    "import.validation.errors": "أخطاء التحقق",
+    "import.validation.title": "نتيجة التحقق",
+    "import.validation.pending":
+      "ستظهر نتائج التحقق بعد إرسال ربط كامل للأعمدة.",
+    "import.validation.noErrors": "لم تُعِد عملية التحقق أي أخطاء.",
+    "import.validation.fileError": "خطأ على مستوى الملف",
+    "import.validation.field.columns": "أعمدة المصدر",
+    "import.validation.field.record": "السجل",
+    "import.validation.field.mapping": "الربط",
+    "import.validation.field.payment": "السداد",
+    "import.validation.sourceRow": "صف المصدر",
+    "import.validation.skipRow": "تجاهل صف المصدر",
+    "import.validation.skipPaymentRow": "تجاهل صف السداد",
+    "import.validation.paymentFileTitle": "التحقق من ملف المدفوعات",
+    "import.validation.paymentRowsRead": "صفوف المدفوعات المقروءة:",
+    "import.validation.reason.unknownTargetField":
+      "يحتوي الربط على حقل غير مدعوم.",
+    "import.validation.reason.requiredFieldNotMapped":
+      "اربط هذا الحقل المطلوب قبل المتابعة.",
+    "import.validation.reason.requiredValueMissing":
+      "إحدى القيم المطلوبة غير موجودة.",
+    "import.validation.reason.blankCustomerInvoice":
+      "يجب ألا يكون اسم العميل ورقم الفاتورة فارغين.",
+    "import.validation.reason.invoiceAmountInvalid":
+      "يجب أن يكون مبلغ الفاتورة موجبًا وبحد أقصى منزلتين عشريتين.",
+    "import.validation.reason.dueDatePrecedesInvoiceDate":
+      "لا يمكن أن يسبق تاريخ الاستحقاق تاريخ الفاتورة.",
+    "import.validation.reason.paymentPairRequired":
+      "يجب إدخال مبلغ السداد وتاريخه معًا.",
+    "import.validation.reason.paymentAmountInvalid":
+      "يجب أن يكون مبلغ السداد موجبًا وبحد أقصى منزلتين عشريتين.",
+    "import.validation.reason.paymentDatePrecedesInvoiceDate":
+      "لا يمكن أن يسبق تاريخ السداد تاريخ الفاتورة.",
+    "import.validation.reason.requiredPaymentFieldNotMapped":
+      "اربط حقل المدفوعات المطلوب قبل المتابعة.",
+    "import.validation.reason.onlyPaymentFields":
+      "اربط رقم الفاتورة وتاريخ السداد والمبلغ فقط من ملف المدفوعات.",
+    "import.validation.reason.missingPaymentFields":
+      "حقول مطلوبة غير موجودة في صف السداد: {value}.",
+    "import.validation.reason.unknownInvoiceReference":
+      "رقم الفاتورة غير معروف: {value}.",
+    "import.validation.reason.invalidValue": "القيمة غير صالحة.",
+    "import.validation.reason.duplicateInvoiceNumber":
+      "رقم الفاتورة مكرر: {value}.",
+    "import.validation.reason.invoiceAlreadyExists":
+      "رقم الفاتورة {value} موجود بالفعل لهذا المستأجر.",
+    "import.validation.reason.unmappedSourceColumn":
+      "عمود المصدر غير مربوط: {value}",
+    "import.validation.reason.unmappedPaymentColumn":
+      "عمود المدفوعات غير مربوط: {value}",
+    "import.validation.reason.salesRepresentativeConflict":
+      "لدى العميل {value} أكثر من مندوب مبيعات؛ سيُعتمد آخر صف صالح.",
+    "import.validation.globalCannotSkip":
+      "لا يمكن تجاهل أخطاء الملف. ارجع إلى ربط الأعمدة لتصحيحها.",
+    "import.validation.warnings": "تحذيرات",
+    "import.validation.noWarnings": "لم تُعِد عملية التحقق أي تحذيرات.",
+    "import.validation.rowsRead": "الصفوف المقروءة:",
+    "import.preview.explanation":
+      "راجع القيم التي أعادها التحقق. الأعداد من استجابة التحقق، ولن تُستورد الصفوف المحددة للتجاهل.",
+    "import.preview.panelTitle": "بيانات المعاينة",
+    "import.preview.paymentFileTitle": "معاينة ملف المدفوعات المنفصل",
+    "import.preview.pending":
+      "ستظهر المعاينة بعد التحقق من ربط الأعمدة.",
+    "import.preview.rowsRead": "الصفوف المقروءة",
+    "import.preview.validRows": "الصفوف الصالحة",
+    "import.preview.customers": "العملاء",
+    "import.preview.invoices": "الفواتير",
+    "import.preview.payments": "المدفوعات",
+    "import.preview.outstandingBalance": "الرصيد المستحق",
+    "import.preview.unavailable": "غير متاح",
+    "import.preview.rowsToSkip": "الصفوف المحددة للتجاهل",
+    "import.preview.paymentRowsRead": "صفوف المدفوعات المقروءة",
+    "import.preview.paymentRowsToSkip": "صفوف المدفوعات المحددة للتجاهل",
+    "import.preview.tableLabel": "معاينة المستحقات",
+    "import.preview.paymentTableLabel": "معاينة المدفوعات",
+    "import.preview.sourceRow": "صف المصدر",
+    "import.preview.noRows": "لا توجد صفوف متبقية في هذه المعاينة.",
+    "import.preview.noPaymentRows": "لا توجد صفوف مدفوعات متبقية في هذه المعاينة.",
+    "import.preview.showingFirst": "يُعرض أول",
+    "import.confirmation.title": "اكتمل الاستيراد",
+    "import.confirmation.customers": "عملاء أُنشئوا",
+    "import.confirmation.invoices": "فواتير أُنشئت",
+    "import.confirmation.payments": "مدفوعات أُنشئت",
+    "import.confirmation.rowsSkipped": "صفوف تم تجاهلها",
+    "import.confirmation.paymentRowsSkipped": "صفوف مدفوعات تم تجاهلها",
     "customers.recall.title": "ذاكرة العملاء",
     "customers.loadError": "تعذر تحميل العملاء. حاول مرة أخرى.",
     "customers.select": "العميل",

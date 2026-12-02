@@ -1,6 +1,6 @@
 # Project Status
 
-**Last updated:** 2 December 2026
+**Last updated:** 3 December 2026
 **Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are all merged to `origin/main`. The Core vertical slice still needs production agent tools (T-044), conversation memory, drafts, the approval gate, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
 
 ## T-015 implementation and verification (2 December 2026) — MERGED
@@ -11,6 +11,16 @@
 - D45 future-payment cutoff was applied before relationship validation in both the queue loader and reused risk loader. No migration, persistent queue write, seed, or new dependency was added to the repository.
 - Validation: `ruff check backend` passed; `ruff format --check backend` passed; focused priority engine and API tests pass (33 passed). The PostgreSQL-dependent tests are skipped because `TEST_DATABASE_URL` is not configured. `git diff --check` passed. The frontend Collection Queue screen remains separate T-063 work; custom `PolicyRule.outcome` action evaluation remains outside T-015.
 - Files changed for T-015: `backend/api/v1/collection.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/core/priority.py`, `backend/services/priority.py`, `backend/services/risk.py`, `backend/tests/test_priority_api.py`, `backend/tests/test_priority_engine.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `TEAM.md`, and `PROJECT_STATUS.md`.
+
+## T-061 Import Screen — implementation in progress (3 December 2026; `feat/T-061-import-screen`)
+
+- Implemented the localized four-step receivables import page using the shared T-100 shell and tokens. It uses `source_headers` for all source columns, submits a complete target-to-source mapping, displays backend validation results with exact source row numbers, and requires an explicit confirmation action. The mapping panel remains available beside validation and preview in the review workspace, following the approved wireframe composition.
+- The optional separate payments file is supported end to end: the BFF validates and forwards it with its independent mapping, the UI reviews payment rows/errors and allows exact payment-row skips, and confirmation forwards `skip_payment_rows`. The preview response includes payment source headers for mapping; `backend/README.md` documents that response shape. Payment balances and preview dates use the shared `Intl` EGP/date formatters.
+- The parser rejects duplicate normalized source headers before converting data rows to dictionaries, preserving unique header spelling/order and avoiding silent column loss. The existing preview error path classifies this actionable error for localized EN/AR guidance; no new endpoint or duplicate-error response shape was added. The preview's `source_headers` field supports mapping the original headers.
+- **Validation:** Node.js **v26.14.0**. Frontend: **28 test files / 221 tests passed**, lint, `npx tsc --noEmit`, and production build passed. Backend: **516 passed, 23 skipped, 2 warnings**; the skips include PostgreSQL-dependent tests requiring `TEST_DATABASE_URL`; Ruff lint and format checks passed. `git diff --check` passed. Browser checks used mocked authenticated/BFF responses: EN mapping/validation/preview was driven at desktop width, and EN/AR payment-preview rendering was inspected at 390×844 mobile width; no document-level horizontal overflow was observed. Keyboard spot-checks confirmed tab focus on the optional payments input and Space activation of invoice/payment skip controls. The shared mobile navigation remains horizontally scrollable.
+- **Review follow-up:** Added a PostgreSQL integration test proving an invalid payment row blocks confirmation unless skipped, skipped rows are not persisted, and `payment_rows_skipped` is counted. `PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests/test_imports_postgres.py -q` passed (**5 passed, 5 skipped**); the new PostgreSQL case is skipped locally because `TEST_DATABASE_URL` is unset. Ruff lint/format and `git diff --check` passed for the change.
+- **Remaining:** T-061 remains in progress pending branch integration/merge. The browser check used mocked BFF responses; no live authenticated backend browser smoke test was run. PostgreSQL-dependent tests still require `TEST_DATABASE_URL`.
+- **Changed files:** `backend/README.md`, `backend/api/v1/imports.py`, `backend/services/data_import.py`, `backend/tests/test_data_import.py`, `backend/tests/test_imports_postgres.py`; `docs/technical/Tahseel_AI_PRD.md`; `frontend/app/bff/imports/confirm/route.ts`, `frontend/app/bff/imports/confirm/route.test.ts`, `frontend/app/bff/imports/preview/route.ts`, `frontend/app/bff/imports/preview/route.test.ts`, `frontend/app/customers/customer-page-frame.tsx`, `frontend/app/globals.css`, `frontend/app/globals.css.test.ts`, `frontend/app/i18n/dictionaries.ts`, `frontend/app/import/import-api.ts`, `frontend/app/import/import-api.test.ts`, `frontend/app/import/page.tsx`, `frontend/app/import/page.test.tsx`; `TEAM.md`; and `PROJECT_STATUS.md`.
 
 ## T-064 PR #120 completion pass (2 December 2026) — MERGED
 
@@ -97,7 +107,7 @@
 - Idea, scope, tiers, and non-goals (`docs/foundation/Tahseel_AI_Final_Concept.md`)
 - 50 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D50; D46 is approved)
 - Detailed specification: scoring formulas, a 19-table data model, API, and acceptance criteria (`docs/technical/Tahseel_AI_PRD.md`, version 1.3)
-- User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`docs/USER_GUIDE.md`)
+- User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`USER_GUIDE.md`)
 - D43/D44 fix the MVP aging and DSO formulas and defer tenant-level reporting customization; T-013 remains independent of the settings service
 - D45 records the confirmed T-013 calculation rules and approved edge cases; currency remains an unenforced one-currency-per-tenant assumption, and D34 is unchanged
 - T-013 receivables engine: pure Decimal calculations for balances, aging, overdue KPIs, ADBT, and DSO, with focused tests
@@ -202,11 +212,11 @@
 - Added focused engine, backtest, authentication, authorization, tenant-isolation, and validation tests. Synthetic backtest results remain pipeline evidence only.
 - Files changed: `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 
-## User guide (30 November 2026)
+## User guide (created 30 November; updated 3 December 2026)
 
-- Added an end-user guide explaining the current executive dashboard, receivables formulas, report-date behavior, unavailable metrics, role access, and prototype limitations.
-- The risk-scoring API is implemented on its feature branch; dashboard high-risk exposure remains unavailable. Forecast behavior follows approved D46, and synthetic backtest results remain pipeline evidence.
-- Files changed: `docs/USER_GUIDE.md`, `README.md`, `PROJECT_STATUS.md`.
+- Refreshed the guide against the current dashboard and verified implementation: report-date filters, dashboard figures, profile risk scoring, forecast availability, and the implemented T-015 queue API versus its still-pending UI.
+- Moved the guide from `docs/` to the repository root, corrected its relative links, and updated the README and documentation inventory. Forecast behavior follows approved D46; synthetic backtest results remain pipeline evidence.
+- Files changed: `USER_GUIDE.md`, `README.md`, and `PROJECT_STATUS.md`.
 
 ## T-062 frontend authentication UI (30 November 2026)
 

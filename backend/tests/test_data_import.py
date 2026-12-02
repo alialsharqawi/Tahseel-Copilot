@@ -35,6 +35,36 @@ def test_parse_valid_excel() -> None:
     assert rows[0]["Ref"] == "INV-1"
 
 
+def test_parse_csv_rejects_duplicate_headers_before_rows_are_mapped() -> None:
+    with pytest.raises(ImportFileError) as error:
+        parse_upload(
+            "duplicate.csv",
+            b"Client, Client \nFirst value,Second value\n",
+        )
+
+    assert str(error.value) == (
+        "Duplicate source headers are not supported. "
+        "Rename repeated column names and upload the file again."
+    )
+
+
+def test_parse_excel_rejects_duplicate_headers_before_rows_are_mapped() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Client", "Client"])
+    sheet.append(["First value", "Second value"])
+    stream = BytesIO()
+    workbook.save(stream)
+
+    with pytest.raises(ImportFileError) as error:
+        parse_upload("duplicate.xlsx", stream.getvalue())
+
+    assert str(error.value) == (
+        "Duplicate source headers are not supported. "
+        "Rename repeated column names and upload the file again."
+    )
+
+
 def test_parse_excel_native_dates_as_iso_dates() -> None:
     workbook = Workbook()
     sheet = workbook.active

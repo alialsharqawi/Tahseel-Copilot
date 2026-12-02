@@ -117,6 +117,7 @@ async def create_import_preview(
                 decoded_payment_mapping,
                 valid_invoice_rows,
             )
+            payment_preview["source_headers"] = payment_headers
             invalid_payment_rows = {
                 error["row"] for error in payment_preview["errors"] if error["row"] > 0
             }
@@ -162,10 +163,12 @@ async def create_import_preview(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         **result,
+        "source_headers": headers,
         "suggested_mapping": proposed_mapping,
         "suggested_payments_mapping": (
             proposed_payment_mapping if payments_file is not None else None
         ),
+        "payments_file": payment_preview,
         "preview_token": token,
         "expires_in_seconds": 1800,
     }

@@ -11,9 +11,11 @@ import type { TranslationKey } from "../i18n/dictionaries";
 export function CustomerPageFrame({
   title,
   children,
+  authRequiredMessage = "customers.authRequired",
 }: {
   title: TranslationKey;
   children: ReactNode;
+  authRequiredMessage?: TranslationKey;
 }) {
   const { status, user, refreshSession } = useAuth();
   const { t } = useLocale();
@@ -40,7 +42,7 @@ export function CustomerPageFrame({
   if (status === "unauthenticated" || !user) {
     return (
       <section className="dashboard-message">
-        <p>{t("customers.authRequired")}</p>
+        <p>{t(authRequiredMessage)}</p>
         <Link href="/">{t("customers.signIn")}</Link>
       </section>
     );

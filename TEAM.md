@@ -74,3 +74,4 @@ Repository contribution evidence is based on merged pull requests and issue clos
 |---|---|---|
 | 1 December 2026 | Mariam Abd Elhady | T-064 customer directory/profile, bilingual enum labels, and focused accessibility/responsive tests; merged as PR #120 on 2 December 2026 |
 | 2 December 2026 | Mariam Abd Elhady | T-015 collection priority queue: risk × exposure × urgency priority normalization, urgency actions, collection queue endpoint, and focused engine/API tests |
+| 3 December 2026 | Mariam Abd Elhady | T-061 import screen: optional separate payments-file mapping and validation, skipped payment-row forwarding, bilingual EGP/date formatting, and focused UI/BFF/backend contract tests |

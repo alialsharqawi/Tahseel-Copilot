@@ -19,6 +19,30 @@ function ruleStyles(selector: string): string {
 }
 
 describe("directional layout styles", () => {
+  it("keeps import loading neutral while preserving the success treatment", () => {
+    const loading = ruleStyles(".import-status");
+    const success = ruleStyles(".import-success-note");
+
+    expect(loading).toMatch(/border-inline-start:\s*4px solid #90a4ae/);
+    expect(loading).not.toMatch(/#2e7d32|#e8f5e9|#1b5e20/);
+    expect(success).toMatch(/border-inline-start:\s*4px solid #2e7d32/);
+    expect(success).toMatch(/background:\s*#e8f5e9/);
+    expect(success).toMatch(/color:\s*#1b5e20/);
+  });
+
+  it("uses the multi-panel import workspace and stacks it at narrow widths", () => {
+    const workspace = ruleStyles(".import-review-workspace");
+    const sidePanels = ruleStyles(".import-review-side");
+
+    expect(workspace).toMatch(
+      /grid-template-columns:\s*minmax\(0,\s*1\.2fr\)\s+minmax\(0,\s*1fr\)/,
+    );
+    expect(sidePanels).toMatch(/display:\s*grid/);
+    expect(stylesheets).toMatch(
+      /@media \(max-width: 48rem\)\s*\{\s*\.import-review-workspace\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    );
+  });
+
   it("uses a viewport-height flex shell with main content filling the remaining space", () => {
     const body = ruleStyles("body");
     const main = ruleStyles("main");

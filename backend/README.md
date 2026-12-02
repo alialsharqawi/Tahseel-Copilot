@@ -14,12 +14,19 @@ CSV decoding tries UTF-8, Windows Arabic (CP1256), Windows Western (CP1252), and
 Latin-1. Required fields are `customer_name`, `invoice_number`, `invoice_date`,
 `due_date`, and `invoice_amount`. Optional fields are `paid_amount`,
 `payment_date`, `sales_rep`, and `payment_terms`. Dates use ISO `YYYY-MM-DD`.
+Files with duplicate source-column headers are rejected; rename repeated
+columns before uploading so each source value remains unambiguous.
 
-The preview response gives row counts, row/field errors, unmapped-column
-warnings, mapped rows, and counts plus the as-of outstanding balance calculated
-by T-013. Preview does not write customers, invoices, or payments. It returns a
-signed, tenant-bound preview token that expires in 30 minutes. The token contains
-the staged rows, so clients should treat it as sensitive data.
+The preview response gives the original `source_headers` in file order, row
+counts, row/field errors, unmapped-column warnings, mapped rows, and counts plus
+the as-of outstanding balance calculated by T-013. Preview does not write
+customers, invoices, or payments. It returns a signed, tenant-bound preview
+token that expires in 30 minutes. The token contains the staged rows, so clients
+should treat it as sensitive data. When `payments_file` is supplied, the
+response also includes a `payments_file` preview with its `source_headers`,
+`row_count`, `mapped_payments`, `errors`, and `warnings`, so clients can review
+and edit the separate payment-column mapping before confirmation. Without a
+separate payment file, `payments_file` is `null`.
 
 After reviewing and fixing the source file, `POST /api/v1/imports/confirm`
 accepts `preview_token` and optional `skip_rows` (JSON array of source row

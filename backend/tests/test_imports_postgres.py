@@ -13,6 +13,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import HTTPException, UploadFile
+from openpyxl import Workbook
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -128,6 +129,216 @@ def upload(filename: str, content: str) -> UploadFile:
     return UploadFile(filename=filename, file=BytesIO(content.encode("utf-8")))
 
 
+def upload_bytes(filename: str, content: bytes) -> UploadFile:
+    return UploadFile(filename=filename, file=BytesIO(content))
+
+
+def test_csv_preview_returns_original_headers_and_preserves_response_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "receivables.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount,Remarks\n"
+                "Synthetic Co,INV-HEADERS,2026-11-01,2026-12-01,1000,Review later\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            "",
+            None,
+            "",
+            EmptyAccess(),
+        )
+    )
+
+    assert result["source_headers"] == [
+        "Client",
+        "Invoice Number",
+        "Invoice Date",
+        "Due Date",
+        "Invoice Amount",
+        "Remarks",
+    ]
+    assert set(result) == {
+        "row_count",
+        "valid_rows",
+        "error_rows",
+        "errors",
+        "warnings",
+        "mapped_rows",
+        "summary",
+        "suggested_mapping",
+        "suggested_payments_mapping",
+        "payments_file",
+        "preview_token",
+        "expires_in_seconds",
+        "source_headers",
+    }
+    assert result["row_count"] == 1
+    assert result["valid_rows"] == 1
+    assert result["error_rows"] == 0
+    assert result["errors"] == []
+    assert result["warnings"] == [
+        {"field": "columns", "reason": "Unmapped source column: Remarks"}
+    ]
+    assert result["mapped_rows"] == [
+        {
+            "row": 2,
+            "customer_name": "Synthetic Co",
+            "invoice_number": "INV-HEADERS",
+            "invoice_date": "2026-11-01",
+            "due_date": "2026-12-01",
+            "invoice_amount": "1000",
+        }
+    ]
+    assert result["summary"] == {
+        "customers": 1,
+        "invoices": 1,
+        "payments": 0,
+        "outstanding_balance": "1000",
+    }
+    assert result["suggested_mapping"] == {
+        "customer_name": "Client",
+        "invoice_number": "Invoice Number",
+        "invoice_date": "Invoice Date",
+        "due_date": "Due Date",
+        "invoice_amount": "Invoice Amount",
+    }
+    assert result["suggested_payments_mapping"] is None
+    assert result["payments_file"] is None
+    assert isinstance(result["preview_token"], str)
+    assert result["preview_token"]
+    assert result["expires_in_seconds"] == 1800
+
+
+def test_preview_returns_payment_source_headers_for_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "receivables.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount\n"
+                "Synthetic Co,INV-PAYMENT,2026-11-01,2026-12-01,1000\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "Invoice Number",
+                    "invoice_date": "Invoice Date",
+                    "due_date": "Due Date",
+                    "invoice_amount": "Invoice Amount",
+                }
+            ),
+            upload(
+                "payments.csv",
+                "Invoice Ref,Paid On,Amount,Remarks\n"
+                "INV-PAYMENT,2026-11-15,200,Partial payment\n",
+            ),
+            json.dumps(
+                {
+                    "invoice_number": "Invoice Ref",
+                    "payment_date": "Paid On",
+                    "amount": "Amount",
+                }
+            ),
+            EmptyAccess(),
+        )
+    )
+
+    assert result["payments_file"] == {
+        "row_count": 1,
+        "mapped_payments": [
+            {
+                "invoice_number": "INV-PAYMENT",
+                "payment_date": "2026-11-15",
+                "amount": "200",
+                "row": 2,
+                "customer_name": "Synthetic Co",
+            }
+        ],
+        "errors": [],
+        "warnings": [
+            {"field": "columns", "reason": "Unmapped payment column: Remarks"}
+        ],
+        "source_headers": ["Invoice Ref", "Paid On", "Amount", "Remarks"],
+    }
+
+
+def test_xlsx_preview_returns_original_headers_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+    workbook = Workbook()
+    sheet = workbook.active
+    headers = [
+        "Client",
+        "Invoice Number",
+        "Invoice Date",
+        "Due Date",
+        "Invoice Amount",
+        "Remarks",
+    ]
+    sheet.append(headers)
+    sheet.append(
+        [
+            "Synthetic Co",
+            "INV-XLSX-HEADERS",
+            "2026-11-01",
+            "2026-12-01",
+            "1000",
+            "Review later",
+        ]
+    )
+    stream = BytesIO()
+    workbook.save(stream)
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    result = asyncio.run(
+        create_import_preview(
+            upload_bytes("receivables.xlsx", stream.getvalue()),
+            date(2026, 12, 1),
+            user,
+            "",
+            None,
+            "",
+            EmptyAccess(),
+        )
+    )
+
+    assert result["source_headers"] == headers
+    assert result["source_headers"][-1] == "Remarks"
+    assert result["suggested_mapping"]["invoice_amount"] == "Invoice Amount"
+    assert result["mapped_rows"][0]["invoice_number"] == "INV-XLSX-HEADERS"
+
+
 def test_postgres_preview_is_read_only_confirm_persists_and_replay_is_blocked(
     postgres_session: Session,
 ) -> None:
@@ -188,6 +399,86 @@ def test_postgres_preview_is_read_only_confirm_persists_and_replay_is_blocked(
         )
     assert error.value.status_code == 409
     assert len(access.list(Payment, Payment.invoice_id == invoice.id)) == 2
+
+
+def test_postgres_confirm_skips_invalid_payment_rows_only_when_selected(
+    postgres_session: Session,
+) -> None:
+    user, access = seed_owner(postgres_session, "payment-skips")
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "invoices.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount\n"
+                "Synthetic Co,INV-T030-SKIP,2026-11-01,2026-12-15,10000\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "Invoice Number",
+                    "invoice_date": "Invoice Date",
+                    "due_date": "Due Date",
+                    "invoice_amount": "Invoice Amount",
+                }
+            ),
+            upload(
+                "payments.csv",
+                "Invoice Number,Payment Date,Amount\n"
+                "INV-T030-SKIP,2026-11-15,2500\n"
+                "INV-T030-SKIP,2026-11-28,0\n",
+            ),
+            json.dumps(
+                {
+                    "invoice_number": "Invoice Number",
+                    "payment_date": "Payment Date",
+                    "amount": "Amount",
+                }
+            ),
+            access,
+        )
+    )
+    assert result["payments_file"]["errors"] == [
+        {
+            "row": 3,
+            "field": "payment",
+            "reason": "Payment amount must be positive with at most two fractional digits.",
+        }
+    ]
+
+    with pytest.raises(HTTPException) as error:
+        confirm_import(
+            result["preview_token"], "[]", "[]", user, access, postgres_session
+        )
+    assert error.value.status_code == 422
+    assert error.value.detail == {
+        "message": "Fix or skip every invalid payment row before confirming.",
+        "rows": [3],
+    }
+    assert access.list(Customer) == []
+    assert access.list(Invoice) == []
+    assert access.list(Payment) == []
+
+    confirmed = confirm_import(
+        result["preview_token"], "[]", "[3]", user, access, postgres_session
+    )
+    assert confirmed == {
+        "customers_created": 1,
+        "invoices_created": 1,
+        "payments_created": 1,
+        "rows_skipped": 0,
+        "payment_rows_skipped": 1,
+    }
+    invoice = postgres_session.scalar(
+        select(Invoice).where(Invoice.invoice_number == "INV-T030-SKIP")
+    )
+    assert invoice is not None
+    assert invoice.paid_amount == Decimal("2500")
+    payments = access.list(Payment, Payment.invoice_id == invoice.id)
+    assert [(payment.amount, payment.payment_date) for payment in payments] == [
+        (Decimal("2500"), date(2026, 11, 15))
+    ]
 
 
 def test_postgres_preview_reports_existing_invoice_without_writing(
