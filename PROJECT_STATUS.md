@@ -106,7 +106,7 @@
 - Idea, scope, tiers, and non-goals (`docs/foundation/Tahseel_AI_Final_Concept.md`)
 - 50 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D50; D46 is approved)
 - Detailed specification: scoring formulas, a 19-table data model, API, and acceptance criteria (`docs/technical/Tahseel_AI_PRD.md`, version 1.3)
-- User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`docs/USER_GUIDE.md`)
+- User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`USER_GUIDE.md`)
 - D43/D44 fix the MVP aging and DSO formulas and defer tenant-level reporting customization; T-013 remains independent of the settings service
 - D45 records the confirmed T-013 calculation rules and approved edge cases; currency remains an unenforced one-currency-per-tenant assumption, and D34 is unchanged
 - T-013 receivables engine: pure Decimal calculations for balances, aging, overdue KPIs, ADBT, and DSO, with focused tests
@@ -211,11 +211,11 @@
 - Added focused engine, backtest, authentication, authorization, tenant-isolation, and validation tests. Synthetic backtest results remain pipeline evidence only.
 - Files changed: `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`.
 
-## User guide (30 November 2026)
+## User guide (created 30 November; updated 3 December 2026)
 
-- Added an end-user guide explaining the current executive dashboard, receivables formulas, report-date behavior, unavailable metrics, role access, and prototype limitations.
-- The risk-scoring API is implemented on its feature branch; dashboard high-risk exposure remains unavailable. Forecast behavior follows approved D46, and synthetic backtest results remain pipeline evidence.
-- Files changed: `docs/USER_GUIDE.md`, `README.md`, `PROJECT_STATUS.md`.
+- Refreshed the guide against the current dashboard and verified implementation: report-date filters, dashboard figures, profile risk scoring, forecast availability, and the implemented T-015 queue API versus its still-pending UI.
+- Moved the guide from `docs/` to the repository root, corrected its relative links, and updated the README and documentation inventory. Forecast behavior follows approved D46; synthetic backtest results remain pipeline evidence.
+- Files changed: `USER_GUIDE.md`, `README.md`, and `PROJECT_STATUS.md`.
 
 ## T-062 frontend authentication UI (30 November 2026)
 

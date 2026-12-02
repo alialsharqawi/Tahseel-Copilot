@@ -16,7 +16,7 @@ Tahseel reads the receivables data, scores each customer's risk and explains the
 
 ## Status
 
-The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. The `main` history includes PRs #111 (T-045 customer memory), #112 (T-014 risk scoring), #113 (T-017 cash forecasting), #114 (e2e tenant login), #115 (T-100 app shell wireframes), #116 (T-100 UI follow-up), #117 (T-021 demo seed), #118 (T-043 agent orchestration), #119 (T-030 import), #120 (T-064 customer profile), #121 (T-046 note recall), and #122 (Docker/runbook docs), along with authentication, tenant settings, receivables, and policy ingestion/retrieval. The Core vertical slice remains incomplete: priority (T-015), production agent tools (T-044), conversation memory, drafts, approval, tasks, and the queue screen remain. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
+The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. The `main` history includes PRs #111 (T-045 customer memory), #112 (T-014 risk scoring), #113 (T-017 cash forecasting), #114 (e2e tenant login), #115 (T-100 app shell wireframes), #116 (T-100 UI follow-up), #117 (T-021 demo seed), #118 (T-043 agent orchestration), #119 (T-030 import), #120 (T-064 customer profile), #121 (T-046 note recall), #122 (Docker/runbook docs), and #123 (T-015 priority engine and queue API), along with authentication, tenant settings, receivables, and policy ingestion/retrieval. The Core vertical slice remains incomplete: production agent tools (T-044), conversation memory, drafts, approval, tasks, and the Collection Queue screen remain. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
 
 ---
 
@@ -25,9 +25,9 @@ The documentation baseline, architecture, database design, bilingual wireframes,
 ```text
 Tahseel-Copilot/
 ├── README.md, LICENSE, CONTRIBUTING.md, CLAUDE.md, LMS_Requirements.md, TEAM.md, PROJECT_STATUS.md, GLOSSARY.md
+├── USER_GUIDE.md                              user-facing guide to dashboard figures and prototype limits
 ├── Tahseel_Project_Documentation_v1.pdf       LMS documentation PDF
 ├── docs/
-│   ├── USER_GUIDE.md                            user-facing guide to dashboard figures and prototype limits
 │   ├── foundation/
 │   │   └── Tahseel_AI_Final_Concept.md          scope, tiers, demo flow, architecture, roadmap
 │   ├── governance/
@@ -76,7 +76,7 @@ Tahseel-Copilot/
 | 8 | `docs/technical/Tahseel_AI_PRD.md` | Detailed formulas, data model, API, acceptance criteria, and implementation requirements |
 | 9 | `docs/architecture/Tahseel_AI_Adaptability_Strategy.md` | How one platform serves sectors through configuration and adapters |
 | 10 | `docs/presentation/Tahseel_AI_Final_Pitch.md` | Pitch, slide skeleton, demo script, measured-result placeholders, and likely questions |
-| Anytime | `docs/USER_GUIDE.md` | Understand dashboard figures, unavailable metrics, and prototype limits |
+| Anytime | `USER_GUIDE.md` | Understand dashboard figures, unavailable metrics, and prototype limits |
 | Anytime | `GLOSSARY.md`, `TEAM.md` | Shared terms and team roles |
 | New to the team | `docs/team/ONBOARDING.md`, then `CONTRIBUTING.md` | How to get started and how we work |
 
