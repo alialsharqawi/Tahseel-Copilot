@@ -179,6 +179,7 @@ def test_csv_preview_returns_original_headers_and_preserves_response_contract(
         "summary",
         "suggested_mapping",
         "suggested_payments_mapping",
+        "payments_file",
         "preview_token",
         "expires_in_seconds",
         "source_headers",
@@ -214,9 +215,75 @@ def test_csv_preview_returns_original_headers_and_preserves_response_contract(
         "invoice_amount": "Invoice Amount",
     }
     assert result["suggested_payments_mapping"] is None
+    assert result["payments_file"] is None
     assert isinstance(result["preview_token"], str)
     assert result["preview_token"]
     assert result["expires_in_seconds"] == 1800
+
+
+def test_preview_returns_payment_source_headers_for_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "receivables.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount\n"
+                "Synthetic Co,INV-PAYMENT,2026-11-01,2026-12-01,1000\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "Invoice Number",
+                    "invoice_date": "Invoice Date",
+                    "due_date": "Due Date",
+                    "invoice_amount": "Invoice Amount",
+                }
+            ),
+            upload(
+                "payments.csv",
+                "Invoice Ref,Paid On,Amount,Remarks\n"
+                "INV-PAYMENT,2026-11-15,200,Partial payment\n",
+            ),
+            json.dumps(
+                {
+                    "invoice_number": "Invoice Ref",
+                    "payment_date": "Paid On",
+                    "amount": "Amount",
+                }
+            ),
+            EmptyAccess(),
+        )
+    )
+
+    assert result["payments_file"] == {
+        "row_count": 1,
+        "mapped_payments": [
+            {
+                "invoice_number": "INV-PAYMENT",
+                "payment_date": "2026-11-15",
+                "amount": "200",
+                "row": 2,
+                "customer_name": "Synthetic Co",
+            }
+        ],
+        "errors": [],
+        "warnings": [
+            {"field": "columns", "reason": "Unmapped payment column: Remarks"}
+        ],
+        "source_headers": ["Invoice Ref", "Paid On", "Amount", "Remarks"],
+    }
 
 
 def test_xlsx_preview_returns_original_headers_in_order(

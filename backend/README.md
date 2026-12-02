@@ -22,7 +22,11 @@ counts, row/field errors, unmapped-column warnings, mapped rows, and counts plus
 the as-of outstanding balance calculated by T-013. Preview does not write
 customers, invoices, or payments. It returns a signed, tenant-bound preview
 token that expires in 30 minutes. The token contains the staged rows, so clients
-should treat it as sensitive data.
+should treat it as sensitive data. When `payments_file` is supplied, the
+response also includes a `payments_file` preview with its `source_headers`,
+`row_count`, `mapped_payments`, `errors`, and `warnings`, so clients can review
+and edit the separate payment-column mapping before confirmation. Without a
+separate payment file, `payments_file` is `null`.
 
 After reviewing and fixing the source file, `POST /api/v1/imports/confirm`
 accepts `preview_token` and optional `skip_rows` (JSON array of source row

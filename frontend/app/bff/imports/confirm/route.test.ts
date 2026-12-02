@@ -39,6 +39,7 @@ function createRequest(
 const validPayload = JSON.stringify({
   preview_token: "signed-preview-token",
   skip_rows: [2, 5],
+  skip_payment_rows: [3],
 });
 
 describe("POST /bff/imports/confirm", () => {
@@ -75,6 +76,14 @@ describe("POST /bff/imports/confirm", () => {
     ["header row number", JSON.stringify({ preview_token: "token", skip_rows: [1] })],
     ["fractional row number", JSON.stringify({ preview_token: "token", skip_rows: [2.5] })],
     ["boolean row number", JSON.stringify({ preview_token: "token", skip_rows: [true] })],
+    [
+      "invalid payment row number",
+      JSON.stringify({
+        preview_token: "token",
+        skip_rows: [],
+        skip_payment_rows: [1],
+      }),
+    ],
     [
       "unsupported payments field",
       JSON.stringify({
@@ -123,7 +132,7 @@ describe("POST /bff/imports/confirm", () => {
     const body = init?.body as FormData;
     expect(body.get("preview_token")).toBe("signed-preview-token");
     expect(body.get("skip_rows")).toBe("[2,5]");
-    expect(body.get("skip_payment_rows")).toBe("[]");
+    expect(body.get("skip_payment_rows")).toBe("[3]");
     expect(Array.from(body.keys())).toEqual([
       "preview_token",
       "skip_rows",

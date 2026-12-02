@@ -18,7 +18,8 @@ function createForm(options: {
   includeFile?: boolean;
   reportDate?: string;
   mapping?: string;
-  extraPaymentsFile?: boolean;
+  includePaymentsFile?: boolean;
+  paymentsMapping?: string;
 } = {}): FormData {
   const form = new FormData();
   if (options.includeFile !== false) {
@@ -26,8 +27,12 @@ function createForm(options: {
   }
   form.append("report_date", options.reportDate ?? "2026-12-01");
   form.append("mapping", options.mapping ?? "{}");
-  if (options.extraPaymentsFile) {
-    form.append("payments_file", new File([""], "payments.csv"));
+  if (options.includePaymentsFile) {
+    form.append("payments_file", new File(["Invoice,Date,Amount\n"], "payments.csv"));
+    form.append(
+      "payments_mapping",
+      options.paymentsMapping ?? '{"invoice_number":"Invoice","payment_date":"Date","amount":"Amount"}',
+    );
   }
   return form;
 }
@@ -84,7 +89,14 @@ describe("POST /bff/imports/preview", () => {
     ["invalid calendar date", createForm({ reportDate: "2026-02-30" })],
     ["invalid mapping JSON", createForm({ mapping: "not-json" })],
     ["non-string mapping values", createForm({ mapping: '{"customer_name":2}' })],
-    ["payments-file field", createForm({ extraPaymentsFile: true })],
+    [
+      "payments file without mapping",
+      (() => {
+        const form = createForm();
+        form.append("payments_file", new File([""], "payments.csv"));
+        return form;
+      })(),
+    ],
   ])("rejects %s without calling the backend", async (_label, form) => {
     const response = await POST(createRequest(form, { accessToken: "valid-token" }));
 
@@ -118,6 +130,36 @@ describe("POST /bff/imports/preview", () => {
     expect(body.get("report_date")).toBe("2026-12-01");
     expect(body.get("mapping")).toBe("{}");
     expect(Array.from(body.keys())).toEqual(["file", "report_date", "mapping"]);
+  });
+
+  it("forwards the optional payments file and validated mapping", async () => {
+    mockFetchBackend.mockResolvedValueOnce(
+      new Response(JSON.stringify(previewData), { status: 200 }),
+    );
+    const form = createForm({
+      includePaymentsFile: true,
+      paymentsMapping:
+        '{"invoice_number":"Invoice","payment_date":"Date","amount":"Amount"}',
+    });
+
+    const response = await POST(
+      createRequest(form, { accessToken: "valid-token" }),
+    );
+
+    expect(response.status).toBe(200);
+    const [, init] = mockFetchBackend.mock.calls[0];
+    const body = init?.body as FormData;
+    expect((body.get("payments_file") as File).name).toBe("payments.csv");
+    expect(body.get("payments_mapping")).toBe(
+      '{"invoice_number":"Invoice","payment_date":"Date","amount":"Amount"}',
+    );
+    expect(Array.from(body.keys())).toEqual([
+      "file",
+      "report_date",
+      "mapping",
+      "payments_file",
+      "payments_mapping",
+    ]);
   });
 
   it("forwards backend validation errors and status", async () => {

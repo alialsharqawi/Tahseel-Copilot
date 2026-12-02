@@ -12,6 +12,7 @@ import ImportPage from "./page";
 import { AuthProvider } from "../components/auth-provider";
 import { dictionaries } from "../i18n/dictionaries";
 import { LocaleProvider } from "../i18n/locale-provider";
+import { formatDate } from "../i18n/formatters";
 
 const csrfToken = "d".repeat(64);
 const authenticatedUser = {
@@ -54,6 +55,7 @@ const initialPreview = {
   source_headers: sourceHeaders,
   suggested_mapping: suggestions,
   suggested_payments_mapping: null,
+  payments_file: null,
   preview_token: "bootstrap-preview-token",
   expires_in_seconds: 1800,
 };
@@ -94,6 +96,7 @@ const validatedPreview = {
     outstanding_balance: "25.00",
   },
   preview_token: "validated-preview-token",
+  payments_file: null,
 };
 const confirmationResult = {
   customers_created: 1,
@@ -348,6 +351,14 @@ describe("ImportPage", () => {
     expect(previewTable.getByText("Valid row")).toBeTruthy();
     expect(previewTable.queryByText("Invalid row")).toBeNull();
     expect(
+      screen.getByText(/EGP\s25\.00/),
+    ).toBeTruthy();
+    expect(
+      previewTable.getByText(
+        formatDate(new Date("2026-12-02T00:00:00.000Z"), "en"),
+      ),
+    ).toBeTruthy();
+    expect(
       fetchMock.mock.calls.some(([input]) => String(input) === "/bff/imports/confirm"),
     ).toBe(false);
 
@@ -375,11 +386,201 @@ describe("ImportPage", () => {
     expect(JSON.parse(String(confirmationCall?.[1]?.body))).toEqual({
       preview_token: "validated-preview-token",
       skip_rows: [2],
+      skip_payment_rows: [],
     });
     expect(screen.getByText("Invoices created")).toBeTruthy();
     await waitFor(() => {
       expect(document.documentElement.dir).toBe("ltr");
     });
+  });
+
+  it("maps a separate payments file, skips payment errors, and confirms both skip lists", async () => {
+    const paymentHeaders = [
+      "Invoice Ref",
+      "Paid On",
+      "Paid Amount",
+      "Memo",
+    ];
+    const bootstrapWithPayments = {
+      ...initialPreview,
+      suggested_payments_mapping: {
+        invoice_number: "Invoice Ref",
+        payment_date: "Paid On",
+        paid_amount: "Paid Amount",
+      },
+      payments_file: {
+        source_headers: paymentHeaders,
+        row_count: 2,
+        mapped_payments: [],
+        errors: [],
+        warnings: [],
+      },
+    };
+    const validatedWithPayments = {
+      ...validatedPreview,
+      payments_file: {
+        source_headers: paymentHeaders,
+        row_count: 2,
+        mapped_payments: [
+          {
+            row: 2,
+            invoice_number: "INV-3",
+            payment_date: "2026-11-20",
+            amount: "5.00",
+            customer_name: "Valid row",
+          },
+          {
+            row: 3,
+            invoice_number: "INV-MISSING",
+            payment_date: "2026-11-21",
+            amount: "10.00",
+          },
+        ],
+        errors: [
+          {
+            row: 3,
+            field: "payment",
+            reason: "Unknown invoice reference: INV-MISSING.",
+          },
+        ],
+        warnings: [
+          {
+            field: "columns",
+            reason: "Unmapped payment column: Memo",
+          },
+        ],
+      },
+    };
+    previewResponses = [bootstrapWithPayments, validatedWithPayments];
+    confirmResponses = [
+      {
+        body: { ...confirmationResult, payment_rows_skipped: 1 },
+        status: 200,
+      },
+    ];
+    renderImportPage();
+
+    const receivablesInput = await screen.findByLabelText("Receivables file");
+    const paymentsInput = screen.getByLabelText("Payments file (optional)");
+    fireEvent.change(receivablesInput, {
+      target: {
+        files: [new File([""], "receivables.csv", { type: "text/csv" })],
+      },
+    });
+    fireEvent.change(paymentsInput, {
+      target: {
+        files: [new File([""], "payments.csv", { type: "text/csv" })],
+      },
+    });
+    fireEvent.change(screen.getByLabelText("Report date"), {
+      target: { value: "2026-12-01" },
+    });
+    fireEvent.submit(receivablesInput.closest("form") as HTMLFormElement);
+
+    expect(
+      await screen.findByRole("heading", { name: "Payment column mapping" }),
+    ).toBeTruthy();
+    expect(
+      (screen.getByLabelText("Tahseel field for Paid Amount") as HTMLSelectElement)
+        .value,
+    ).toBe("amount");
+    fireEvent.change(
+      screen.getByLabelText("Tahseel field for Unrecognized Amount"),
+      { target: { value: "invoice_amount" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Validate mapping" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Validate" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Unknown invoice reference: INV-MISSING.")).toBeTruthy();
+    expect(screen.getByText("Payment column is not mapped: Memo")).toBeTruthy();
+    const previewButton = screen.getByRole("button", { name: "Review preview" });
+    expect(previewButton.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Skip source row 2" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Skip payment row 3" }));
+    fireEvent.click(previewButton);
+
+    expect(await screen.findByRole("heading", { name: "Preview" })).toBeTruthy();
+    const paymentTable = within(
+      screen.getByRole("region", { name: "Payments preview" }),
+    );
+    expect(paymentTable.getByText("INV-3")).toBeTruthy();
+    expect(paymentTable.getByText(/EGP\s5\.00/)).toBeTruthy();
+    const previewCalls = fetchMock.mock.calls.filter(
+      ([input]) => String(input) === "/bff/imports/preview",
+    );
+    expect(previewCalls).toHaveLength(2);
+    const bootstrapForm = previewCalls[0][1]?.body as FormData;
+    expect((bootstrapForm.get("payments_file") as File).name).toBe("payments.csv");
+    expect(bootstrapForm.get("payments_mapping")).toBe("{}");
+    const validatedForm = previewCalls[1][1]?.body as FormData;
+    expect(JSON.parse(String(validatedForm.get("payments_mapping")))).toEqual({
+      invoice_number: "Invoice Ref",
+      payment_date: "Paid On",
+      amount: "Paid Amount",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and import" }));
+    expect(await screen.findByRole("heading", { name: "Import complete" })).toBeTruthy();
+    const confirmCall = fetchMock.mock.calls.find(
+      ([input]) => String(input) === "/bff/imports/confirm",
+    );
+    expect(JSON.parse(String(confirmCall?.[1]?.body))).toEqual({
+      preview_token: "validated-preview-token",
+      skip_rows: [2],
+      skip_payment_rows: [3],
+    });
+    expect(screen.getByText("Payment rows skipped")).toBeTruthy();
+  });
+
+  it("requires a complete payment mapping before validating an optional payment file", async () => {
+    const paymentHeaders = ["Invoice Ref", "Paid On", "Amount"];
+    previewResponses = [
+      {
+        ...initialPreview,
+        suggested_payments_mapping: {},
+        payments_file: {
+          source_headers: paymentHeaders,
+          row_count: 1,
+          mapped_payments: [],
+          errors: [],
+          warnings: [],
+        },
+      },
+    ];
+    renderImportPage();
+
+    const receivablesInput = await screen.findByLabelText("Receivables file");
+    fireEvent.change(receivablesInput, {
+      target: {
+        files: [new File([""], "receivables.csv", { type: "text/csv" })],
+      },
+    });
+    fireEvent.change(screen.getByLabelText("Payments file (optional)"), {
+      target: {
+        files: [new File([""], "payments.csv", { type: "text/csv" })],
+      },
+    });
+    fireEvent.change(screen.getByLabelText("Report date"), {
+      target: { value: "2026-12-01" },
+    });
+    fireEvent.submit(receivablesInput.closest("form") as HTMLFormElement);
+    await screen.findByRole("heading", { name: "Payment column mapping" });
+    fireEvent.change(
+      screen.getByLabelText("Tahseel field for Unrecognized Amount"),
+      { target: { value: "invoice_amount" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Validate mapping" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Map all required payment fields before validating: Invoice number, Payment date, Payment amount",
+    );
+    expect(
+      fetchMock.mock.calls.filter(
+        ([input]) => String(input) === "/bff/imports/preview",
+      ),
+    ).toHaveLength(1);
   });
 
   it("localizes import authentication and validation in Arabic with a safe fallback", async () => {
@@ -561,10 +762,12 @@ describe("ImportPage", () => {
     expect(JSON.parse(String(confirmationCalls[0][1]?.body))).toEqual({
       preview_token: "validated-preview-token",
       skip_rows: [2],
+      skip_payment_rows: [],
     });
     expect(JSON.parse(String(confirmationCalls[1][1]?.body))).toEqual({
       preview_token: "refreshed-preview-token",
       skip_rows: [2],
+      skip_payment_rows: [],
     });
   });
 

@@ -14,6 +14,14 @@ export type ImportMappedRow = {
   [field: string]: number | string;
 };
 
+export type ImportPaymentPreview = {
+  source_headers: string[];
+  row_count: number;
+  mapped_payments: ImportMappedRow[];
+  errors: ImportRowError[];
+  warnings: ImportWarning[];
+};
+
 export type ImportPreviewResponse = {
   row_count: number;
   valid_rows: number;
@@ -30,6 +38,7 @@ export type ImportPreviewResponse = {
   source_headers: string[];
   suggested_mapping: Record<string, string>;
   suggested_payments_mapping: Record<string, string> | null;
+  payments_file: ImportPaymentPreview | null;
   preview_token: string;
   expires_in_seconds: number;
 };
@@ -56,10 +65,25 @@ export const importTargetFields = [
 
 export type ImportTargetField = (typeof importTargetFields)[number];
 
+export const requiredPaymentImportTargets = [
+  "invoice_number",
+  "payment_date",
+  "amount",
+] as const;
+
+export type PaymentImportTargetField =
+  (typeof requiredPaymentImportTargets)[number];
+
 export function isImportTargetField(
   value: string,
 ): value is ImportTargetField {
   return importTargetFields.some((field) => field === value);
+}
+
+export function isPaymentImportTargetField(
+  value: string,
+): value is PaymentImportTargetField {
+  return requiredPaymentImportTargets.some((field) => field === value);
 }
 
 export function getSuggestedImportAssignments(
@@ -113,6 +137,70 @@ export function getMissingRequiredImportTargets(
   headers: string[],
 ): ImportTargetField[] {
   return requiredImportTargets.filter(
+    (field) =>
+      mapping[field] === undefined ||
+      mapping[field] === "" ||
+      !headers.includes(mapping[field]),
+  );
+}
+
+export function getSuggestedPaymentImportAssignments(
+  headers: string[],
+  suggestions: Record<string, string>,
+): Record<string, string> {
+  const paymentSuggestions = {
+    invoice_number: suggestions.invoice_number,
+    payment_date: suggestions.payment_date,
+    amount:
+      suggestions.amount ??
+      suggestions.paid_amount ??
+      suggestions.invoice_amount,
+  };
+  const assignments: Record<string, string> = {};
+
+  for (const field of requiredPaymentImportTargets) {
+    const source = paymentSuggestions[field];
+    if (!source) {
+      continue;
+    }
+
+    const sourceIndex = headers.findIndex(
+      (header, index) =>
+        header === source && !Object.hasOwn(assignments, String(index)),
+    );
+    if (sourceIndex >= 0) {
+      assignments[String(sourceIndex)] = field;
+    }
+  }
+
+  return assignments;
+}
+
+export function buildPaymentTargetToSourceMapping(
+  headers: string[],
+  assignments: Record<string, string>,
+): Record<string, string> {
+  const mapping: Record<string, string> = {};
+
+  for (const [sourceIndex, targetValue] of Object.entries(assignments)) {
+    if (!isPaymentImportTargetField(targetValue)) {
+      continue;
+    }
+
+    const source = headers[Number(sourceIndex)];
+    if (source !== undefined) {
+      mapping[targetValue] = source;
+    }
+  }
+
+  return mapping;
+}
+
+export function getMissingRequiredPaymentImportTargets(
+  mapping: Record<string, string>,
+  headers: string[],
+): PaymentImportTargetField[] {
+  return requiredPaymentImportTargets.filter(
     (field) =>
       mapping[field] === undefined ||
       mapping[field] === "" ||
@@ -190,6 +278,21 @@ function isMappedRow(value: unknown): value is ImportMappedRow {
   );
 }
 
+function isPaymentPreview(value: unknown): value is ImportPaymentPreview {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.source_headers) &&
+    value.source_headers.every((header) => typeof header === "string") &&
+    isNonNegativeInteger(value.row_count) &&
+    Array.isArray(value.mapped_payments) &&
+    value.mapped_payments.every(isMappedRow) &&
+    Array.isArray(value.errors) &&
+    value.errors.every(isRowError) &&
+    Array.isArray(value.warnings) &&
+    value.warnings.every(isWarning)
+  );
+}
+
 export function isImportPreviewResponse(
   value: unknown,
 ): value is ImportPreviewResponse {
@@ -215,6 +318,7 @@ export function isImportPreviewResponse(
     !isStringRecord(value.suggested_mapping) ||
     (value.suggested_payments_mapping !== null &&
       !isStringRecord(value.suggested_payments_mapping)) ||
+    (value.payments_file !== null && !isPaymentPreview(value.payments_file)) ||
     typeof value.preview_token !== "string" ||
     !value.preview_token ||
     !isNonNegativeInteger(value.expires_in_seconds)
@@ -331,6 +435,8 @@ export async function requestImportPreview(
   file: File,
   reportDate: string,
   mapping: Record<string, string>,
+  paymentsFile?: File | null,
+  paymentsMapping: Record<string, string> = {},
 ): Promise<ImportPreviewResponse> {
   const csrfToken = readCsrfToken();
   if (!csrfToken) {
@@ -341,6 +447,10 @@ export async function requestImportPreview(
   body.append("file", file, file.name);
   body.append("report_date", reportDate);
   body.append("mapping", JSON.stringify(mapping));
+  if (paymentsFile) {
+    body.append("payments_file", paymentsFile, paymentsFile.name);
+    body.append("payments_mapping", JSON.stringify(paymentsMapping));
+  }
 
   let response: Response;
   try {
@@ -363,6 +473,7 @@ export async function requestImportPreview(
 export async function requestImportConfirmation(
   previewToken: string,
   skipRows: number[],
+  skipPaymentRows: number[] = [],
 ): Promise<ImportConfirmationResponse> {
   const csrfToken = readCsrfToken();
   if (!csrfToken) {
@@ -382,6 +493,7 @@ export async function requestImportConfirmation(
       body: JSON.stringify({
         preview_token: previewToken,
         skip_rows: skipRows,
+        skip_payment_rows: skipPaymentRows,
       }),
     });
   } catch {

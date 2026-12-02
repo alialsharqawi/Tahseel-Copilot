@@ -7,26 +7,42 @@ import { CustomerPageFrame } from "../customers/customer-page-frame";
 import { useAuth } from "../components/auth-provider";
 import { useLocale } from "../i18n/locale-provider";
 import type { TranslationKey } from "../i18n/dictionaries";
-import { formatNumber } from "../i18n/formatters";
 import {
+  formatCurrency,
+  formatDate,
+  formatNumber,
+} from "../i18n/formatters";
+import {
+  buildPaymentTargetToSourceMapping,
   buildTargetToSourceMapping,
+  getMissingRequiredPaymentImportTargets,
   getMissingRequiredImportTargets,
+  getSuggestedPaymentImportAssignments,
   getSuggestedImportAssignments,
   ImportApiError,
   isImportTargetField,
+  isPaymentImportTargetField,
   optionalImportTargets,
   requiredImportTargets,
+  requiredPaymentImportTargets,
   requestImportConfirmation,
   requestImportPreview,
   type ImportApiErrorCode,
   type ImportConfirmationResponse,
   type ImportMappedRow,
   type ImportPreviewResponse,
+  type ImportRowError,
   type ImportTargetField,
+  type ImportWarning,
+  type PaymentImportTargetField,
 } from "./import-api";
 
 type Step = 1 | 2 | 3 | 4;
-type LocalError = "upload_required" | "required_mapping";
+type LocalError =
+  | "upload_required"
+  | "required_mapping"
+  | "required_payment_mapping";
+type MappingTargetField = ImportTargetField | PaymentImportTargetField;
 
 const stepKeys: Record<Step, TranslationKey> = {
   1: "import.step.upload",
@@ -35,7 +51,7 @@ const stepKeys: Record<Step, TranslationKey> = {
   4: "import.step.preview",
 };
 
-const fieldLabelKeys: Record<ImportTargetField, TranslationKey> = {
+const fieldLabelKeys: Record<MappingTargetField, TranslationKey> = {
   customer_name: "import.field.customerName",
   invoice_number: "import.field.invoiceNumber",
   invoice_date: "import.field.invoiceDate",
@@ -43,6 +59,7 @@ const fieldLabelKeys: Record<ImportTargetField, TranslationKey> = {
   invoice_amount: "import.field.invoiceAmount",
   paid_amount: "import.field.paidAmount",
   payment_date: "import.field.paymentDate",
+  amount: "import.field.paymentAmount",
   sales_rep: "import.field.salesRep",
   payment_terms: "import.field.paymentTerms",
 };
@@ -50,6 +67,8 @@ const fieldLabelKeys: Record<ImportTargetField, TranslationKey> = {
 const validationFieldKeys = new Map<string, TranslationKey>([
   ["columns", "import.validation.field.columns"],
   ["record", "import.validation.field.record"],
+  ["mapping", "import.validation.field.mapping"],
+  ["payment", "import.validation.field.payment"],
 ]);
 
 const validationReasonKeys = new Map<string, TranslationKey>([
@@ -83,6 +102,14 @@ const validationReasonKeys = new Map<string, TranslationKey>([
     "Payment date cannot precede invoice date.",
     "import.validation.reason.paymentDatePrecedesInvoiceDate",
   ],
+  [
+    "Required payment field is not mapped.",
+    "import.validation.reason.requiredPaymentFieldNotMapped",
+  ],
+  [
+    "Only invoice_number, payment_date, and amount can be mapped from a payments file.",
+    "import.validation.reason.onlyPaymentFields",
+  ],
   ["Invalid value.", "import.validation.reason.invalidValue"],
 ]);
 
@@ -105,6 +132,21 @@ const dynamicValidationReasons: Array<{
     prefix: "Unmapped source column: ",
     suffix: "",
     key: "import.validation.reason.unmappedSourceColumn",
+  },
+  {
+    prefix: "Unmapped payment column: ",
+    suffix: "",
+    key: "import.validation.reason.unmappedPaymentColumn",
+  },
+  {
+    prefix: "Missing payment fields: ",
+    suffix: ".",
+    key: "import.validation.reason.missingPaymentFields",
+  },
+  {
+    prefix: "Unknown invoice reference: ",
+    suffix: ".",
+    key: "import.validation.reason.unknownInvoiceReference",
   },
   {
     prefix: "Customer ",
@@ -136,6 +178,9 @@ function getTargetLabel(
   translate: (key: TranslationKey) => string,
 ): string {
   if (isImportTargetField(fieldName)) {
+    return translate(fieldLabelKeys[fieldName]);
+  }
+  if (isPaymentImportTargetField(fieldName)) {
     return translate(fieldLabelKeys[fieldName]);
   }
 
@@ -174,14 +219,25 @@ function ImportWorkspace() {
   const { locale, t } = useLocale();
   const [step, setStep] = useState<Step>(1);
   const [file, setFile] = useState<File | null>(null);
+  const [paymentsFile, setPaymentsFile] = useState<File | null>(null);
   const [reportDate, setReportDate] = useState("");
   const [sourceHeaders, setSourceHeaders] = useState<string[]>([]);
+  const [paymentSourceHeaders, setPaymentSourceHeaders] = useState<string[]>(
+    [],
+  );
   const [suggestedMapping, setSuggestedMapping] = useState<
     Record<string, string>
   >({});
   const [assignments, setAssignments] = useState<Record<string, string>>({});
+  const [suggestedPaymentMapping, setSuggestedPaymentMapping] = useState<
+    Record<string, string>
+  >({});
+  const [paymentAssignments, setPaymentAssignments] = useState<
+    Record<string, string>
+  >({});
   const [preview, setPreview] = useState<ImportPreviewResponse | null>(null);
   const [skipRows, setSkipRows] = useState<number[]>([]);
+  const [skipPaymentRows, setSkipPaymentRows] = useState<number[]>([]);
   const [localError, setLocalError] = useState<LocalError | null>(null);
   const [apiError, setApiError] = useState<ImportApiErrorCode | null>(null);
   const [busy, setBusy] = useState<"preview" | "confirm" | null>(null);
@@ -197,9 +253,21 @@ function ImportWorkspace() {
     () => buildTargetToSourceMapping(sourceHeaders, assignments),
     [assignments, sourceHeaders],
   );
+  const paymentMapping = useMemo(
+    () =>
+      buildPaymentTargetToSourceMapping(
+        paymentSourceHeaders,
+        paymentAssignments,
+      ),
+    [paymentAssignments, paymentSourceHeaders],
+  );
   const missingRequired = getMissingRequiredImportTargets(
     mapping,
     sourceHeaders,
+  );
+  const missingPaymentRequired = getMissingRequiredPaymentImportTargets(
+    paymentMapping,
+    paymentSourceHeaders,
   );
   const globalErrors = preview?.errors.filter((error) => error.row === 0) ?? [];
   const rowErrors =
@@ -208,17 +276,37 @@ function ImportWorkspace() {
     new Set(rowErrors.filter((error) => error.row >= 2).map((error) => error.row)),
   ).sort((left, right) => left - right);
   const unsupportedRowErrors = rowErrors.filter((error) => error.row < 2);
+  const paymentErrors = preview?.payments_file?.errors ?? [];
+  const globalPaymentErrors = paymentErrors.filter((error) => error.row === 0);
+  const paymentRowErrors = paymentErrors.filter((error) => error.row > 0);
+  const skippablePaymentRows = Array.from(
+    new Set(
+      paymentRowErrors
+        .filter((error) => error.row >= 2)
+        .map((error) => error.row),
+    ),
+  ).sort((left, right) => left - right);
+  const unsupportedPaymentRowErrors = paymentRowErrors.filter(
+    (error) => error.row < 2,
+  );
   const allErrorsHandled =
     globalErrors.length === 0 &&
     unsupportedRowErrors.length === 0 &&
-    skippableRows.every((row) => skipRows.includes(row));
+    skippableRows.every((row) => skipRows.includes(row)) &&
+    globalPaymentErrors.length === 0 &&
+    unsupportedPaymentRowErrors.length === 0 &&
+    skippablePaymentRows.every((row) => skipPaymentRows.includes(row));
 
   function resetPreviewState() {
     setSourceHeaders([]);
+    setPaymentSourceHeaders([]);
     setSuggestedMapping({});
+    setSuggestedPaymentMapping({});
     setAssignments({});
+    setPaymentAssignments({});
     setPreview(null);
     setSkipRows([]);
+    setSkipPaymentRows([]);
     setConfirmation(null);
     setLocalError(null);
     setApiError(null);
@@ -241,11 +329,16 @@ function ImportWorkspace() {
         file,
         reportDate,
         mappingToSubmit,
+        paymentsFile,
+        nextStep === 2 ? {} : paymentMapping,
       );
       setPreview(response);
       setSourceHeaders(response.source_headers);
+      setPaymentSourceHeaders(response.payments_file?.source_headers ?? []);
       setSuggestedMapping(response.suggested_mapping);
+      setSuggestedPaymentMapping(response.suggested_payments_mapping ?? {});
       setSkipRows([]);
+      setSkipPaymentRows([]);
       setConfirmation(null);
       if (nextStep === 2) {
         setAssignments(
@@ -253,6 +346,14 @@ function ImportWorkspace() {
             response.source_headers,
             response.suggested_mapping,
           ),
+        );
+        setPaymentAssignments(
+          response.payments_file && response.suggested_payments_mapping
+            ? getSuggestedPaymentImportAssignments(
+                response.payments_file.source_headers,
+                response.suggested_payments_mapping,
+              )
+            : {},
         );
       }
       setStep(nextStep);
@@ -284,6 +385,11 @@ function ImportWorkspace() {
       setApiError(null);
       return;
     }
+    if (paymentsFile && missingPaymentRequired.length > 0) {
+      setLocalError("required_payment_mapping");
+      setApiError(null);
+      return;
+    }
 
     setPreview(null);
     void loadPreview(mapping, 3);
@@ -301,6 +407,25 @@ function ImportWorkspace() {
     });
     setPreview(null);
     setSkipRows([]);
+    setSkipPaymentRows([]);
+    setLocalError(null);
+    setApiError(null);
+    setStep(2);
+  }
+
+  function changePaymentAssignment(sourceIndex: number, targetValue: string) {
+    setPaymentAssignments((current) => {
+      const next = { ...current };
+      if (targetValue) {
+        next[String(sourceIndex)] = targetValue;
+      } else {
+        delete next[String(sourceIndex)];
+      }
+      return next;
+    });
+    setPreview(null);
+    setSkipRows([]);
+    setSkipPaymentRows([]);
     setLocalError(null);
     setApiError(null);
     setStep(2);
@@ -308,6 +433,14 @@ function ImportWorkspace() {
 
   function toggleSkippedRow(row: number) {
     setSkipRows((current) =>
+      current.includes(row)
+        ? current.filter((value) => value !== row)
+        : [...current, row].sort((left, right) => left - right),
+    );
+  }
+
+  function toggleSkippedPaymentRow(row: number) {
+    setSkipPaymentRows((current) =>
       current.includes(row)
         ? current.filter((value) => value !== row)
         : [...current, row].sort((left, right) => left - right),
@@ -325,6 +458,7 @@ function ImportWorkspace() {
       const result = await requestImportConfirmation(
         preview.preview_token,
         [...skipRows].sort((left, right) => left - right),
+        [...skipPaymentRows].sort((left, right) => left - right),
       );
       setConfirmation(result);
     } catch (error) {
@@ -334,6 +468,7 @@ function ImportWorkspace() {
       } else if (code === "preview_invalid") {
         setPreview(null);
         setSkipRows([]);
+        setSkipPaymentRows([]);
         setStep(2);
         setApiError(code);
       } else {
@@ -356,15 +491,67 @@ function ImportWorkspace() {
     preview?.mapped_rows
       .filter((row) => !skipRows.includes(row.row))
       .slice(0, 5) ?? [];
+  const displayPaymentRows =
+    preview?.payments_file?.mapped_payments
+      .filter((row) => !skipPaymentRows.includes(row.row))
+      .slice(0, 5) ?? [];
 
   function rowValue(row: ImportMappedRow, field: string): string {
     const value = row[field];
     return typeof value === "string" ? value : "";
   }
 
-  function renderMappingPanel() {
+  function formatImportDate(value: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return value;
+    }
+
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    if (
+      Number.isNaN(parsed.getTime()) ||
+      parsed.toISOString().slice(0, 10) !== value
+    ) {
+      return value;
+    }
+
+    return formatDate(parsed, locale);
+  }
+
+  function formatImportAmount(value: string): string {
+    const amount = Number(value);
+    return value.trim() && Number.isFinite(amount)
+      ? formatCurrency(amount, locale)
+      : value;
+  }
+
+  function getPaymentSuggestionsForUi(): Record<string, string> {
+    return {
+      invoice_number: suggestedPaymentMapping.invoice_number ?? "",
+      payment_date: suggestedPaymentMapping.payment_date ?? "",
+      amount:
+        suggestedPaymentMapping.amount ??
+        suggestedPaymentMapping.paid_amount ??
+        suggestedPaymentMapping.invoice_amount ??
+        "",
+    };
+  }
+
+  function renderMappingPanel(options: {
+    idPrefix: string;
+    titleKey: TranslationKey;
+    tableLabelKey: TranslationKey;
+    filename: string;
+    filenameLabelKey: TranslationKey;
+    instructionsKey: TranslationKey;
+    headers: string[];
+    assignments: Record<string, string>;
+    suggestions: Record<string, string>;
+    requiredTargets: readonly MappingTargetField[];
+    optionalTargets?: readonly MappingTargetField[];
+    onChange: (sourceIndex: number, targetValue: string) => void;
+  }) {
     const assignedSourceIndicesByTarget = new Map<string, Set<string>>();
-    for (const [sourceIndex, target] of Object.entries(assignments)) {
+    for (const [sourceIndex, target] of Object.entries(options.assignments)) {
       if (!target) {
         continue;
       }
@@ -388,18 +575,18 @@ function ImportWorkspace() {
     return (
       <section
         className="import-panel"
-        aria-labelledby="import-map-panel-title"
+        aria-labelledby={`${options.idPrefix}-panel-title`}
       >
-        <h3 id="import-map-panel-title">{t("import.map.panelTitle")}</h3>
+        <h3 id={`${options.idPrefix}-panel-title`}>{t(options.titleKey)}</h3>
         <p className="import-file-name">
-          <strong>{t("import.upload.fileName")}</strong>{" "}
-          <span dir="auto">{file?.name ?? ""}</span>
+          <strong>{t(options.filenameLabelKey)}</strong>{" "}
+          <span dir="auto">{options.filename}</span>
         </p>
-        <p className="import-hint">{t("import.map.instructions")}</p>
+        <p className="import-hint">{t(options.instructionsKey)}</p>
         <div
           className="import-table-scroll"
           role="region"
-          aria-label={t("import.map.tableLabel")}
+          aria-label={t(options.tableLabelKey)}
           tabIndex={0}
         >
           <table className="import-source-table">
@@ -411,10 +598,10 @@ function ImportWorkspace() {
               </tr>
             </thead>
             <tbody>
-              {sourceHeaders.map((header, sourceIndex) => {
+              {options.headers.map((header, sourceIndex) => {
                 const sourceKey = String(sourceIndex);
-                const selectedTarget = assignments[sourceKey] ?? "";
-                const suggestedTarget = Object.entries(suggestedMapping).find(
+                const selectedTarget = options.assignments[sourceKey] ?? "";
+                const suggestedTarget = Object.entries(options.suggestions).find(
                   ([target, source]) =>
                     source === header && selectedTarget === target,
                 )?.[0];
@@ -429,21 +616,22 @@ function ImportWorkspace() {
                     <td>
                       <label
                         className="import-visually-hidden"
-                        htmlFor={`import-target-${sourceIndex}`}
+                        htmlFor={`${options.idPrefix}-target-${sourceIndex}`}
                       >
                         {t("import.map.targetFor")} {labelHeader}
                       </label>
                       <select
-                        id={`import-target-${sourceIndex}`}
+                        id={`${options.idPrefix}-target-${sourceIndex}`}
                         value={selectedTarget}
                         disabled={busy !== null || confirmation !== null}
                         onChange={(event) =>
-                          changeAssignment(sourceIndex, event.target.value)
+                          options.onChange(sourceIndex, event.target.value)
                         }
                       >
                         <option value="">{t("import.map.unmapped")}</option>
-                        <optgroup label={t("import.map.requiredGroup")}>
-                          {requiredImportTargets.map((field) => {
+                        {options.requiredTargets.length > 0 && (
+                          <optgroup label={t("import.map.requiredGroup")}>
+                          {options.requiredTargets.map((field) => {
                             const assignedElsewhere = isAssignedElsewhere(
                               sourceKey,
                               field,
@@ -458,9 +646,11 @@ function ImportWorkspace() {
                               </option>
                             );
                           })}
-                        </optgroup>
-                        <optgroup label={t("import.map.optionalGroup")}>
-                          {optionalImportTargets.map((field) => {
+                          </optgroup>
+                        )}
+                        {(options.optionalTargets?.length ?? 0) > 0 && (
+                          <optgroup label={t("import.map.optionalGroup")}>
+                          {options.optionalTargets?.map((field) => {
                             const assignedElsewhere = isAssignedElsewhere(
                               sourceKey,
                               field,
@@ -475,7 +665,8 @@ function ImportWorkspace() {
                               </option>
                             );
                           })}
-                        </optgroup>
+                          </optgroup>
+                        )}
                       </select>
                     </td>
                     <td>
@@ -491,7 +682,7 @@ function ImportWorkspace() {
             </tbody>
           </table>
         </div>
-        {sourceHeaders.length === 0 && (
+        {options.headers.length === 0 && (
           <p className="import-hint" role="status">
             {t("import.map.noHeaders")}
           </p>
@@ -500,9 +691,119 @@ function ImportWorkspace() {
     );
   }
 
+  function renderMappingPanels() {
+    return (
+      <>
+        {renderMappingPanel({
+          idPrefix: "import-map",
+          titleKey: "import.map.panelTitle",
+          tableLabelKey: "import.map.tableLabel",
+          filename: file?.name ?? "",
+          filenameLabelKey: "import.upload.fileName",
+          instructionsKey: "import.map.instructions",
+          headers: sourceHeaders,
+          assignments,
+          suggestions: suggestedMapping,
+          requiredTargets: requiredImportTargets,
+          optionalTargets: optionalImportTargets,
+          onChange: changeAssignment,
+        })}
+        {paymentsFile &&
+          renderMappingPanel({
+            idPrefix: "import-payment-map",
+            titleKey: "import.map.paymentPanelTitle",
+            tableLabelKey: "import.map.paymentTableLabel",
+            filename: paymentsFile.name,
+            filenameLabelKey: "import.upload.paymentsFileName",
+            instructionsKey: "import.map.paymentInstructions",
+            headers: paymentSourceHeaders,
+            assignments: paymentAssignments,
+            suggestions: getPaymentSuggestionsForUi(),
+            requiredTargets: requiredPaymentImportTargets,
+            onChange: changePaymentAssignment,
+          })}
+      </>
+    );
+  }
+
   function renderValidationPanel() {
     if (!preview) {
       return null;
+    }
+
+    function renderErrors(
+      errors: ImportRowError[],
+      selectedRows: number[],
+      toggleRow: (row: number) => void,
+      skipLabel: TranslationKey,
+    ) {
+      if (errors.length === 0) {
+        return (
+          <p className="import-success-note" role="status">
+            {t("import.validation.noErrors")}
+          </p>
+        );
+      }
+
+      const rowsWithSkipControl = new Set<number>();
+      return (
+        <ul className="import-findings">
+          {errors.map((error, index) => {
+            const hasSkipControl = rowsWithSkipControl.has(error.row);
+            if (error.row >= 2) {
+              rowsWithSkipControl.add(error.row);
+            }
+
+            return (
+              <li key={`${error.row}-${error.field}-${index}`}>
+                <div>
+                  <strong>
+                    {error.row === 0
+                      ? t("import.validation.fileError")
+                      : `${t("import.validation.sourceRow")} ${error.row}`}
+                  </strong>
+                  <span>{getTargetLabel(error.field, t)}</span>
+                  <span dir="auto">
+                    {getValidationReason(error.reason, t)}
+                  </span>
+                </div>
+                {error.row >= 2 &&
+                  !hasSkipControl &&
+                  confirmation === null && (
+                    <label className="import-skip-row">
+                      <input
+                        type="checkbox"
+                        checked={selectedRows.includes(error.row)}
+                        disabled={busy !== null}
+                        onChange={() => toggleRow(error.row)}
+                      />
+                      {t(skipLabel)} {error.row}
+                    </label>
+                  )}
+              </li>
+            );
+          })}
+        </ul>
+      );
+    }
+
+    function renderWarnings(warnings: ImportWarning[]) {
+      if (warnings.length === 0) {
+        return <p>{t("import.validation.noWarnings")}</p>;
+      }
+
+      return (
+        <ul className="import-findings">
+          {warnings.map((warning, index) => (
+            <li key={`${warning.field}-${index}`}>
+              <strong dir="auto">{getTargetLabel(warning.field, t)}</strong>
+              <span dir="auto">
+                {getValidationReason(warning.reason, t)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      );
     }
 
     return (
@@ -510,48 +811,11 @@ function ImportWorkspace() {
         <h3 id="import-validation-title">{t("import.validation.title")}</h3>
         <div className="import-validation">
           <h4 id="import-errors-title">{t("import.validation.errors")}</h4>
-          {preview.errors.length === 0 ? (
-            <p className="import-success-note" role="status">
-              {t("import.validation.noErrors")}
-            </p>
-          ) : (
-            <ul className="import-findings">
-              {preview.errors.map((error, index) => {
-                const hasSkipControl = rowsWithSkipControl.has(error.row);
-                if (error.row >= 2) {
-                  rowsWithSkipControl.add(error.row);
-                }
-
-                return (
-                  <li key={`${error.row}-${error.field}-${index}`}>
-                    <div>
-                      <strong>
-                        {error.row === 0
-                          ? t("import.validation.fileError")
-                          : `${t("import.validation.sourceRow")} ${error.row}`}
-                      </strong>
-                      <span>{getTargetLabel(error.field, t)}</span>
-                      <span dir="auto">
-                        {getValidationReason(error.reason, t)}
-                      </span>
-                    </div>
-                    {error.row >= 2 &&
-                      !hasSkipControl &&
-                      confirmation === null && (
-                        <label className="import-skip-row">
-                          <input
-                            type="checkbox"
-                            checked={skipRows.includes(error.row)}
-                            disabled={busy !== null}
-                            onChange={() => toggleSkippedRow(error.row)}
-                          />
-                          {t("import.validation.skipRow")} {error.row}
-                        </label>
-                      )}
-                  </li>
-                );
-              })}
-            </ul>
+          {renderErrors(
+            preview.errors,
+            skipRows,
+            toggleSkippedRow,
+            "import.validation.skipRow",
           )}
           {globalErrors.length > 0 && (
             <p className="import-hint">
@@ -562,25 +826,35 @@ function ImportWorkspace() {
 
         <div className="import-validation">
           <h4 id="import-warnings-title">{t("import.validation.warnings")}</h4>
-          {preview.warnings.length === 0 ? (
-            <p>{t("import.validation.noWarnings")}</p>
-          ) : (
-            <ul className="import-findings">
-              {preview.warnings.map((warning, index) => (
-                <li key={`${warning.field}-${index}`}>
-                  <strong dir="auto">{getTargetLabel(warning.field, t)}</strong>
-                  <span dir="auto">
-                    {getValidationReason(warning.reason, t)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          {renderWarnings(preview.warnings)}
         </div>
         <p className="import-hint">
           {t("import.validation.rowsRead")}{" "}
           {formatNumber(preview.row_count, locale)}
         </p>
+        {preview.payments_file && (
+          <div className="import-validation">
+            <h4>{t("import.validation.paymentFileTitle")}</h4>
+            <h5>{t("import.validation.errors")}</h5>
+            {renderErrors(
+              preview.payments_file.errors,
+              skipPaymentRows,
+              toggleSkippedPaymentRow,
+              "import.validation.skipPaymentRow",
+            )}
+            {globalPaymentErrors.length > 0 && (
+              <p className="import-hint">
+                {t("import.validation.globalCannotSkip")}
+              </p>
+            )}
+            <h5>{t("import.validation.warnings")}</h5>
+            {renderWarnings(preview.payments_file.warnings)}
+            <p className="import-hint">
+              {t("import.validation.paymentRowsRead")}{" "}
+              {formatNumber(preview.payments_file.row_count, locale)}
+            </p>
+          </div>
+        )}
       </section>
     );
   }
@@ -613,6 +887,12 @@ function ImportWorkspace() {
                 <dt>{t("import.confirmation.rowsSkipped")}</dt>
                 <dd>{formatNumber(confirmation.rows_skipped, locale)}</dd>
               </div>
+              <div>
+                <dt>{t("import.confirmation.paymentRowsSkipped")}</dt>
+                <dd>
+                  {formatNumber(confirmation.payment_rows_skipped, locale)}
+                </dd>
+              </div>
             </dl>
           </div>
         ) : (
@@ -642,14 +922,31 @@ function ImportWorkspace() {
               <div>
                 <dt>{t("import.preview.outstandingBalance")}</dt>
                 <dd dir="ltr">
-                  {preview.summary.outstanding_balance ??
-                    t("import.preview.unavailable")}
+                  {preview.summary.outstanding_balance === null
+                    ? t("import.preview.unavailable")
+                    : formatImportAmount(
+                        preview.summary.outstanding_balance,
+                      )}
                 </dd>
               </div>
               <div>
                 <dt>{t("import.preview.rowsToSkip")}</dt>
                 <dd>{formatNumber(skipRows.length, locale)}</dd>
               </div>
+              {preview.payments_file && (
+                <>
+                  <div>
+                    <dt>{t("import.preview.paymentRowsRead")}</dt>
+                    <dd>
+                      {formatNumber(preview.payments_file.row_count, locale)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("import.preview.paymentRowsToSkip")}</dt>
+                    <dd>{formatNumber(skipPaymentRows.length, locale)}</dd>
+                  </div>
+                </>
+              )}
             </dl>
             <div
               className="import-table-scroll"
@@ -673,7 +970,9 @@ function ImportWorkspace() {
                       <th scope="row">{row.row}</th>
                       <td dir="auto">{rowValue(row, "customer_name")}</td>
                       <td dir="auto">{rowValue(row, "invoice_number")}</td>
-                      <td dir="auto">{rowValue(row, "due_date")}</td>
+                      <td dir="auto">
+                        {formatImportDate(rowValue(row, "due_date"))}
+                      </td>
                       <td dir="auto">{rowValue(row, "invoice_amount")}</td>
                     </tr>
                   ))}
@@ -691,13 +990,61 @@ function ImportWorkspace() {
                 {formatNumber(5, locale)}
               </p>
             )}
+            {preview.payments_file && (
+              <>
+                <h4>{t("import.preview.paymentFileTitle")}</h4>
+                <div
+                  className="import-table-scroll"
+                  role="region"
+                  aria-label={t("import.preview.paymentTableLabel")}
+                  tabIndex={0}
+                >
+                  <table className="import-preview-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{t("import.preview.sourceRow")}</th>
+                        <th scope="col">{t("import.field.invoiceNumber")}</th>
+                        <th scope="col">{t("import.field.paymentDate")}</th>
+                        <th scope="col">{t("import.field.paymentAmount")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {displayPaymentRows.map((row) => (
+                        <tr key={row.row}>
+                          <th scope="row">{row.row}</th>
+                          <td dir="auto">
+                            {rowValue(row, "invoice_number")}
+                          </td>
+                          <td dir="auto">
+                            {formatImportDate(rowValue(row, "payment_date"))}
+                          </td>
+                          <td dir="ltr">
+                            {formatImportAmount(rowValue(row, "amount"))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {displayPaymentRows.length === 0 && (
+                  <p className="import-hint" role="status">
+                    {t("import.preview.noPaymentRows")}
+                  </p>
+                )}
+                {preview.payments_file.mapped_payments.length >
+                  displayPaymentRows.length + skipPaymentRows.length && (
+                  <p className="import-hint">
+                    {t("import.preview.showingFirst")}{" "}
+                    {formatNumber(5, locale)}
+                  </p>
+                )}
+              </>
+            )}
           </>
         )}
       </section>
     );
   }
-
-  const rowsWithSkipControl = new Set<number>();
 
   return (
     <div className="import-workspace" aria-busy={busy !== null}>
@@ -732,12 +1079,25 @@ function ImportWorkspace() {
           {t(
             localError === "upload_required"
               ? "import.error.uploadRequired"
-              : "import.error.requiredMapping",
+              : localError === "required_mapping"
+                ? "import.error.requiredMapping"
+                : "import.error.requiredPaymentMapping",
           )}
           {localError === "required_mapping" && missingRequired.length > 0 && (
             <>
               {" "}
-              {missingRequired.map((field) => t(fieldLabelKeys[field])).join(", ")}
+              {missingRequired
+                .map((field) => t(fieldLabelKeys[field]))
+                .join(", ")}
+            </>
+          )}
+          {localError === "required_payment_mapping" &&
+            missingPaymentRequired.length > 0 && (
+              <>
+                {" "}
+                {missingPaymentRequired
+                  .map((field) => t(fieldLabelKeys[field]))
+                  .join(", ")}
             </>
           )}
         </p>
@@ -770,6 +1130,21 @@ function ImportWorkspace() {
           </label>
           <p className="import-hint">{t("import.upload.fileHint")}</p>
           <label>
+            <span>{t("import.upload.paymentsFile")}</span>
+            <input
+              accept=".csv,.xlsx"
+              disabled={busy !== null}
+              type="file"
+              onChange={(event) => {
+                resetPreviewState();
+                setPaymentsFile(event.target.files?.[0] ?? null);
+              }}
+            />
+          </label>
+          <p className="import-hint">
+            {t("import.upload.paymentsFileHint")}
+          </p>
+          <label>
             <span>{t("import.upload.reportDate")}</span>
             <input
               disabled={busy !== null}
@@ -792,7 +1167,7 @@ function ImportWorkspace() {
 
       {step === 2 && (
         <div className="import-review-workspace">
-          {renderMappingPanel()}
+          {renderMappingPanels()}
           <div className="import-review-side">
             <section className="import-panel">
               <h3>{t("import.validation.title")}</h3>
@@ -829,7 +1204,7 @@ function ImportWorkspace() {
 
       {step === 3 && preview && (
         <div className="import-review-workspace">
-          {renderMappingPanel()}
+          {renderMappingPanels()}
           <div className="import-review-side">
             {renderValidationPanel()}
             {renderPreviewPanel()}
@@ -856,7 +1231,7 @@ function ImportWorkspace() {
 
       {step === 4 && preview && (
         <div className="import-review-workspace">
-          {renderMappingPanel()}
+          {renderMappingPanels()}
           <div className="import-review-side">
             {renderValidationPanel()}
             {renderPreviewPanel()}

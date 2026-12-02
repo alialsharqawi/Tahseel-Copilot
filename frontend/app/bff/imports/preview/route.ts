@@ -8,7 +8,13 @@ export const runtime = "nodejs";
 const ACCESS_COOKIE = "tahseel_access_token";
 const ACCESS_PATH = "/api/v1/imports/preview";
 const CSRF_COOKIE = "tahseel_csrf_token";
-const PREVIEW_FIELDS = new Set(["file", "report_date", "mapping"]);
+const PREVIEW_FIELDS = new Set([
+  "file",
+  "report_date",
+  "mapping",
+  "payments_file",
+  "payments_mapping",
+]);
 
 function errorResponse(
   detail: string,
@@ -69,7 +75,13 @@ function isStringRecord(value: unknown): value is Record<string, string> {
 
 function readPreviewFields(
   form: FormData,
-): { file: File; reportDate: string; mapping: string } | null {
+): {
+  file: File;
+  reportDate: string;
+  mapping: string;
+  paymentsFile?: File;
+  paymentsMapping?: string;
+} | null {
   for (const key of form.keys()) {
     if (!PREVIEW_FIELDS.has(key)) {
       return null;
@@ -79,6 +91,8 @@ function readPreviewFields(
   const files = form.getAll("file");
   const reportDates = form.getAll("report_date");
   const mappings = form.getAll("mapping");
+  const paymentsFiles = form.getAll("payments_file");
+  const paymentsMappings = form.getAll("payments_mapping");
 
   if (
     files.length !== 1 ||
@@ -103,10 +117,38 @@ function readPreviewFields(
     return null;
   }
 
+  let paymentsFile: File | undefined;
+  let paymentsMapping: string | undefined;
+  if (paymentsFiles.length > 0 || paymentsMappings.length > 0) {
+    if (
+      paymentsFiles.length !== 1 ||
+      !(paymentsFiles[0] instanceof File) ||
+      paymentsMappings.length !== 1 ||
+      typeof paymentsMappings[0] !== "string"
+    ) {
+      return null;
+    }
+
+    let decodedPaymentsMapping: unknown;
+    try {
+      decodedPaymentsMapping = JSON.parse(paymentsMappings[0]);
+    } catch {
+      return null;
+    }
+
+    if (!isStringRecord(decodedPaymentsMapping)) {
+      return null;
+    }
+
+    paymentsFile = paymentsFiles[0];
+    paymentsMapping = paymentsMappings[0];
+  }
+
   return {
     file: files[0],
     reportDate: reportDates[0],
     mapping: mappings[0],
+    ...(paymentsFile ? { paymentsFile, paymentsMapping } : {}),
   };
 }
 
@@ -140,6 +182,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   body.append("file", fields.file, fields.file.name);
   body.append("report_date", fields.reportDate);
   body.append("mapping", fields.mapping);
+  if (fields.paymentsFile && fields.paymentsMapping !== undefined) {
+    body.append("payments_file", fields.paymentsFile, fields.paymentsFile.name);
+    body.append("payments_mapping", fields.paymentsMapping);
+  }
 
   let upstream: Response;
   try {

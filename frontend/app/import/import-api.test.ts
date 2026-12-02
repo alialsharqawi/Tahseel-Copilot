@@ -11,7 +11,10 @@ import {
 
 import {
   buildTargetToSourceMapping,
+  buildPaymentTargetToSourceMapping,
+  getMissingRequiredPaymentImportTargets,
   getMissingRequiredImportTargets,
+  getSuggestedPaymentImportAssignments,
   getSuggestedImportAssignments,
   ImportApiError,
   isImportPreviewResponse,
@@ -49,6 +52,7 @@ const preview = {
     invoice_amount: "Invoice Amount",
   },
   suggested_payments_mapping: null,
+  payments_file: null,
   preview_token: "signed-preview-token",
   expires_in_seconds: 1800,
   source_headers: [
@@ -157,6 +161,39 @@ describe("import column mapping", () => {
       "invoice_amount",
     ]);
   });
+
+  it("maps the separate payment export and detects missing payment fields", () => {
+    const paymentHeaders = ["Invoice Ref", "Paid On", "Amount", "Memo"];
+    const assignments = getSuggestedPaymentImportAssignments(paymentHeaders, {
+      invoice_number: "Invoice Ref",
+      payment_date: "Paid On",
+      paid_amount: "Amount",
+    });
+
+    expect(assignments).toEqual({
+      "0": "invoice_number",
+      "1": "payment_date",
+      "2": "amount",
+    });
+    const mapping = buildPaymentTargetToSourceMapping(
+      paymentHeaders,
+      assignments,
+    );
+    expect(mapping).toEqual({
+      invoice_number: "Invoice Ref",
+      payment_date: "Paid On",
+      amount: "Amount",
+    });
+    expect(getMissingRequiredPaymentImportTargets(mapping, paymentHeaders)).toEqual(
+      [],
+    );
+    expect(
+      getMissingRequiredPaymentImportTargets(
+        { invoice_number: "Invoice Ref" },
+        paymentHeaders,
+      ),
+    ).toEqual(["payment_date", "amount"]);
+  });
 });
 
 describe("import BFF requests", () => {
@@ -205,6 +242,53 @@ describe("import BFF requests", () => {
     );
   });
 
+  it("sends an optional payments file and its mapping as multipart fields", async () => {
+    const paymentsPreview = {
+      source_headers: ["Invoice Ref", "Paid On", "Amount"],
+      row_count: 1,
+      mapped_payments: [],
+      errors: [],
+      warnings: [],
+    };
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ...preview,
+          payments_file: paymentsPreview,
+          suggested_payments_mapping: {
+            invoice_number: "Invoice Ref",
+            payment_date: "Paid On",
+            paid_amount: "Amount",
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const file = new File(["Client,Invoice Number\n"], "receivables.csv", {
+      type: "text/csv",
+    });
+    const paymentsFile = new File(
+      ["Invoice Ref,Paid On,Amount\n"],
+      "payments.csv",
+      { type: "text/csv" },
+    );
+
+    await requestImportPreview(file, "2026-12-01", {}, paymentsFile, {
+      invoice_number: "Invoice Ref",
+      payment_date: "Paid On",
+      amount: "Amount",
+    });
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = init?.body as FormData;
+    expect((body.get("payments_file") as File).name).toBe("payments.csv");
+    expect(JSON.parse(String(body.get("payments_mapping")))).toEqual({
+      invoice_number: "Invoice Ref",
+      payment_date: "Paid On",
+      amount: "Amount",
+    });
+  });
+
   it("classifies the exact duplicate-header preview error without classifying other 400s", async () => {
     const file = new File(["Client,Client\n"], "receivables.csv", {
       type: "text/csv",
@@ -246,7 +330,7 @@ describe("import BFF requests", () => {
       new Response(JSON.stringify(result), { status: 200 }),
     );
 
-    await requestImportConfirmation("latest-preview-token", [2, 8]);
+    await requestImportConfirmation("latest-preview-token", [2, 8], [3, 5]);
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/bff/imports/confirm",
@@ -260,6 +344,7 @@ describe("import BFF requests", () => {
         body: JSON.stringify({
           preview_token: "latest-preview-token",
           skip_rows: [2, 8],
+          skip_payment_rows: [3, 5],
         }),
       }),
     );
