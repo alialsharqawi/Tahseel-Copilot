@@ -2594,6 +2594,18 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
         )
     )
 
+    forged_source = client.post(
+        f"/api/v1/customers/{customer.id}/promises",
+        headers=collector_headers,
+        json={
+            "invoice_id": str(invoice.id),
+            "promised_amount": "100.00",
+            "promise_date": "2026-12-01",
+            "source": "import",
+        },
+    )
+    assert forged_source.status_code == 422
+
     created = client.post(
         f"/api/v1/customers/{customer.id}/promises",
         headers=collector_headers,
@@ -2605,6 +2617,7 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
     )
     assert created.status_code == 200, created.text
     assert created.json()["status"] == "kept"
+    assert created.json()["source"] == "ui"
     promise_id = created.json()["id"]
     promise_audit = next(
         entry for entry in fake_db.tables[AuditLog] if entry.entity_id == promise_id
@@ -2614,6 +2627,7 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
     assert promise_audit.after["resolved_at"]
     assert promise_audit.after["deleted_at"] is None
     assert promise_audit.after["status"] == "kept"
+    assert promise_audit.after["source"] == "ui"
 
     duplicate = client.post(
         f"/api/v1/customers/{customer.id}/promises",

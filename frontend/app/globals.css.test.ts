@@ -118,7 +118,7 @@ describe("directional layout styles", () => {
       stylesheets.split("@media (max-width: 32rem)").at(-1) ?? "";
 
     expect(ruleStyles(".customer-summary-grid")).toMatch(
-      /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/,
+      /grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/,
     );
     expect(tabletStyles).toMatch(
       /\.customer-summary-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,

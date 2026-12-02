@@ -137,6 +137,7 @@ def test_persisted_payments_recalculate_promise_status_without_get_writes(
         reference_date=date(2026, 12, 3),
     )
     assert promise.status == "broken"
+    assert promise.source == "ui"
     database_session.flush()
 
     second_payment = Payment(
@@ -298,6 +299,7 @@ def test_memory_mutations_and_audits_share_one_transaction(
     )
     assert promise_audit.after["invoice_id"] == str(invoice.id)
     assert promise_audit.after["status"] == "pending"
+    assert promise_audit.after["source"] == "ui"
     assert promise_audit.after["resolved_at"] is None
 
     assert service.soft_delete(

@@ -921,6 +921,14 @@ Disputed invoices are listed separately and do not take part in the ranking.
 - notes and promises, with a form to record a note, a call result, and a promise to pay
 - recommended action
 
+The T-064 profile reads invoices and payment history only through customer-scoped,
+tenant-filtered APIs. Invoice balances, paid amounts, overdue amounts, and days
+overdue use the T-013 receivables engine with payment rows as the source of truth.
+The profile does not calculate financial totals in the browser. Priority remains
+unavailable until T-015 defines its approved contract. Human promise creation
+records `source="ui"`; imported promises record `source="import"`. Legacy promise
+records retain a null source because their capture channel is unknown.
+
 ### AI Recommendation Panel
 
 ```text
@@ -1087,13 +1095,19 @@ invoice_id
 promised_amount
 promise_date
 status                 (pending | kept | broken)
+source                 (ui | import; null only for legacy rows)
 recorded_by
 created_at
 resolved_at
 deleted_at
 ```
 
-A human records a promise. The status is rule-derived: `kept` when payments reach the promised amount by the promise date plus the grace period (`promise_grace_days`, default 2), otherwise `broken` after that date.
+A human records a promise. The trusted UI/API write path sets `source="ui"`;
+data-import writers set `source="import"`. The database allows null only for
+pre-existing records whose capture channel was not recorded; migrations do not
+backfill or infer this value. The status is rule-derived: `kept` when payments
+reach the promised amount by the promise date plus the grace period
+(`promise_grace_days`, default 2), otherwise `broken` after that date.
 
 ### customer_notes
 
@@ -1414,7 +1428,24 @@ available at `/docs`. The registered route prefix for all paths above is `/api/v
 GET /customers
 GET /customers/{id}
 PATCH /customers/{id}                  tier, sales_rep, assigned_collector, preferred channel
+GET /customers/{id}/invoices
+GET /customers/{id}/payments
 ```
+
+The customer invoice endpoint requires an authenticated user who can access that
+customer; Collectors can read only assigned customers. It returns `report_date`,
+`total_outstanding`, `overdue_amount`, and invoice rows containing `id`,
+`invoice_number`, `amount`, `paid_amount`, `balance`, `due_date`, `status`, and
+`days_overdue`. The report date is the current UTC date. T-013 calculates totals,
+balances, paid amounts, and overdue days from tenant- and customer-scoped payment
+rows; cached `Invoice.paid_amount` is not used as a calculation input. Future-dated
+invoices have no as-of balance yet.
+
+The customer payments endpoint applies the same authentication, tenant, and
+Collector-assignment checks. It returns payment `id`, linked `invoice_id` and
+`invoice_number`, `amount`, `payment_date`, and `method`. Both endpoints are
+read-only. A missing or mismatched linked invoice is treated as invalid stored
+data and returns an error rather than exposing or silently dropping the record.
 
 ### Invoices
 
@@ -1500,7 +1531,15 @@ POST /customers/{id}/notes             note_type, text, optional promise (amount
 PATCH /customers/{id}/notes/{note_id}
 DELETE /customers/{id}/notes/{note_id} soft delete, written to the audit log
 GET /customers/{id}/promises
+POST /customers/{id}/promises          invoice_id, promised_amount, promise_date
 ```
+
+The promise creation route requires a real invoice belonging to the selected
+customer and an authorized human. It sets `source="ui"` server-side; clients
+cannot choose or forge the channel. Any future data-import writer must set
+`source="import"`. Promise responses include `source`, which is null only for
+legacy records predating provenance tracking. No backfill infers a source for
+those records. `invoice_id` is the linked invoice identity, not provenance.
 
 ### Recommendations and drafts
 

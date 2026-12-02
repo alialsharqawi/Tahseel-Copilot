@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   parseCustomer,
+  parseCustomerInvoiceList,
   parseCustomerNote,
+  parseCustomerPayments,
   parseCustomerRisk,
   parsePromiseRecord,
 } from "./customer-data";
@@ -86,6 +88,7 @@ describe("customer API response parsing", () => {
       promised_amount: "500.00",
       promise_date: "2026-12-10",
       status: "pending",
+      source: "ui",
       recorded_by: note.author_id,
       created_at: "2026-11-28T15:30:00Z",
       resolved_at: null,
@@ -94,8 +97,57 @@ describe("customer API response parsing", () => {
 
     expect(parseCustomerNote(note)?.author_id).toBe(note.author_id);
     expect(parsePromiseRecord(promise)?.status).toBe("pending");
+    expect(parsePromiseRecord({ ...promise, source: null })?.source).toBeNull();
+    expect(parsePromiseRecord({ ...promise, source: "guessed" })).toBeNull();
     expect(
       parsePromiseRecord({ ...promise, promise_date: "2026-02-30" }),
+    ).toBeNull();
+  });
+
+  it("accepts T-013 invoice totals and payment-backed invoice rows", () => {
+    const invoiceList = {
+      report_date: "2026-12-02",
+      total_outstanding: "750.00",
+      overdue_amount: "750.00",
+      invoices: [
+        {
+          id: "472ce490-3471-4f5f-87fd-76a519639e59",
+          invoice_number: "INV-1001",
+          amount: "1000.00",
+          paid_amount: "250.00",
+          balance: "750.00",
+          due_date: "2026-11-20",
+          status: "open",
+          days_overdue: 12,
+        },
+      ],
+    };
+    const payments = [
+      {
+        id: "a7aa9515-891a-416f-853e-28bd7a3a0012",
+        invoice_id: "472ce490-3471-4f5f-87fd-76a519639e59",
+        invoice_number: "INV-1001",
+        amount: "250.00",
+        payment_date: "2026-11-25",
+        method: "bank_transfer",
+      },
+    ];
+
+    expect(parseCustomerInvoiceList(invoiceList)?.invoices[0]).toMatchObject({
+      amount: "1000.00",
+      paid_amount: "250.00",
+      balance: "750.00",
+      days_overdue: 12,
+    });
+    expect(parseCustomerPayments(payments)?.[0].invoice_number).toBe("INV-1001");
+    expect(
+      parseCustomerInvoiceList({
+        ...invoiceList,
+        invoices: [{ ...invoiceList.invoices[0], days_overdue: -1 }],
+      }),
+    ).toBeNull();
+    expect(
+      parseCustomerPayments([{ ...payments[0], invoice_number: "" }]),
     ).toBeNull();
   });
 });

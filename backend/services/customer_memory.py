@@ -175,6 +175,7 @@ class CustomerMemoryService:
                 "promised_amount": promised_amount,
                 "promise_date": promise_date,
                 "status": status,
+                "source": "ui",
                 "recorded_by": actor_id,
                 "resolved_at": resolved_at,
             },
@@ -318,6 +319,7 @@ class CustomerMemoryService:
             "promised_amount": format(record.promised_amount, "f"),
             "promise_date": record.promise_date.isoformat(),
             "status": record.status,
+            "source": record.source,
             "recorded_by": str(record.recorded_by),
             "created_at": record.created_at.isoformat(),
             "resolved_at": (

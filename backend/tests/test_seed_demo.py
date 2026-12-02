@@ -618,6 +618,7 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     assert len(invoices) == 1500
     assert len(payments) == 2500
     assert len(promises) == 30
+    assert {promise.source for promise in promises} == {"import"}
 
     customer_ids = {customer.id for customer in customers}
     invoice_by_id = {invoice.id: invoice for invoice in invoices}

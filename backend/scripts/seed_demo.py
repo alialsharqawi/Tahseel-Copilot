@@ -776,6 +776,7 @@ def seed_demo_data(
                 promised_amount=Decimal(item["promised_amount"]),
                 promise_date=date.fromisoformat(item["promise_date"]),
                 status=item["status"],
+                source="import",
                 recorded_by=UUID(item["recorded_by"]),
                 resolved_at=(
                     datetime.fromisoformat(item["resolved_at"])

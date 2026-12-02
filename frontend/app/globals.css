@@ -850,7 +850,7 @@ button:disabled {
 
 .customer-summary-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0.75rem;
 }
 
@@ -945,6 +945,50 @@ button:disabled {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 1rem;
+}
+
+.customer-table-scroll {
+  max-inline-size: 100%;
+  overflow: auto;
+  border-block-start: 1px solid #cfd8dc;
+}
+
+.customer-table-scroll:focus-visible {
+  outline: 3px solid #4fc3f7;
+  outline-offset: 2px;
+}
+
+.customer-financial-table {
+  width: 100%;
+  min-inline-size: 38rem;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 0.88rem;
+}
+
+.customer-financial-table th,
+.customer-financial-table td {
+  padding-block: 0.65rem;
+  padding-inline: 0.7rem;
+  border-block-end: 1px solid #eceff1;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.customer-financial-table thead th {
+  background: #f5f8f9;
+  color: #37474f;
+  font-weight: 600;
+}
+
+.customer-financial-table tbody th {
+  color: #263238;
+  font-weight: 600;
+}
+
+.customer-financial-table tbody tr:last-child th,
+.customer-financial-table tbody tr:last-child td {
+  border-block-end: 0;
 }
 
 .customer-memory-layout {
@@ -1167,6 +1211,55 @@ button:disabled {
 .customer-memory-form button {
   justify-self: start;
   margin-block-start: 0.4rem;
+}
+
+.customer-promise-form {
+  display: grid;
+  max-inline-size: 32rem;
+  margin-block-start: 1.1rem;
+  padding-block-start: 1rem;
+  gap: 0.55rem;
+  border-block-start: 1px solid #cfd8dc;
+}
+
+.customer-promise-form h3 {
+  margin: 0 0 0.25rem;
+  color: #37474f;
+  font-size: 1rem;
+}
+
+.customer-promise-form label {
+  margin-block-start: 0.25rem;
+  color: #37474f;
+  font-weight: 600;
+}
+
+.customer-promise-form select,
+.customer-promise-form input {
+  width: 100%;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  padding-block: 0.55rem;
+  padding-inline: 0.7rem;
+  border: 1px solid #90a4ae;
+  border-radius: 0.25rem;
+  color: inherit;
+  font: inherit;
+}
+
+.customer-promise-form select:focus-visible,
+.customer-promise-form input:focus-visible {
+  outline: 3px solid #4fc3f7;
+  outline-offset: 2px;
+}
+
+.customer-promise-form button {
+  justify-self: start;
+  margin-block-start: 0.35rem;
+}
+
+.customer-promise-form p {
+  margin-block: 0;
 }
 
 .customer-error {

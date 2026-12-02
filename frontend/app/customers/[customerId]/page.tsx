@@ -14,7 +14,12 @@ import {
 import { useAuth } from "../../components/auth-provider";
 import { useLocale } from "../../i18n/locale-provider";
 import type { TranslationKey } from "../../i18n/dictionaries";
-import { formatDate, formatDateTime } from "../../i18n/formatters";
+import {
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatNumber,
+} from "../../i18n/formatters";
 import { formatMoneyCompact } from "../../dashboard/formatters";
 import {
   customerErrorCode,
@@ -26,12 +31,18 @@ import {
 import { CustomerPageFrame } from "../customer-page-frame";
 import {
   parseCustomer,
+  parseCustomerInvoiceList,
   parseCustomerNote,
   parseCustomerNotes,
+  parseCustomerPayments,
   parseCustomerRisk,
+  parsePromiseRecord,
   parsePromiseRecords,
   type Customer,
+  type CustomerInvoice,
+  type CustomerInvoiceList,
   type CustomerNote,
+  type CustomerPayment,
   type CustomerRisk,
   type LoadState,
   type PromiseRecord,
@@ -45,6 +56,19 @@ type EntryType = "note" | "call-result";
 
 function isEntryType(value: unknown): value is EntryType {
   return value === "note" || value === "call-result";
+}
+
+function isValidPromiseAmount(value: string): boolean {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
+  if (!match) {
+    return false;
+  }
+
+  const integer = match[1].replace(/^0+/, "") || "0";
+  return (
+    integer.length <= 12 &&
+    (integer !== "0" || /[1-9]/.test(match[2] ?? ""))
+  );
 }
 
 function parseCreatedNote(value: unknown): CustomerNote | null {
@@ -173,6 +197,12 @@ const promiseStatusKeys: Record<PromiseRecord["status"], TranslationKey> = {
   broken: "customers.promises.status.broken",
 };
 
+const invoiceStatusKeys: Record<CustomerInvoice["status"], TranslationKey> = {
+  open: "customers.invoices.status.open",
+  paid: "customers.invoices.status.paid",
+  disputed: "customers.invoices.status.disputed",
+};
+
 const customerStatusKeys: Record<Customer["status"], TranslationKey> = {
   active: "customers.status.active",
   inactive: "customers.status.inactive",
@@ -200,6 +230,12 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
     status: "loading",
   });
   const [risk, setRisk] = useState<RiskState>({ status: "loading" });
+  const [invoices, setInvoices] = useState<LoadState<CustomerInvoiceList>>({
+    status: "loading",
+  });
+  const [payments, setPayments] = useState<LoadState<CustomerPayment[]>>({
+    status: "loading",
+  });
   const [notes, setNotes] = useState<LoadState<CustomerNote[]>>({
     status: "loading",
   });
@@ -216,7 +252,14 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
   const [entryError, setEntryError] = useState<TranslationKey | null>(null);
   const [entrySuccess, setEntrySuccess] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [promiseInvoiceId, setPromiseInvoiceId] = useState("");
+  const [promiseAmount, setPromiseAmount] = useState("");
+  const [promiseDate, setPromiseDate] = useState("");
+  const [promiseError, setPromiseError] = useState<TranslationKey | null>(null);
+  const [promiseSuccess, setPromiseSuccess] = useState(false);
+  const [isPromiseSubmitting, setIsPromiseSubmitting] = useState(false);
   const submissionInFlight = useRef(false);
+  const promiseSubmissionInFlight = useRef(false);
 
   useEffect(() => {
     if (authStatus !== "authenticated" || !customerId) {
@@ -269,6 +312,16 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
       readResource(`${customerPath}/risk`, parseCustomerRisk, setRisk, () =>
         setRisk({ status: "unavailable", code: 404 }),
       ),
+      readResource(
+        `${customerPath}/invoices`,
+        parseCustomerInvoiceList,
+        setInvoices,
+      ),
+      readResource(
+        `${customerPath}/payments`,
+        parseCustomerPayments,
+        setPayments,
+      ),
       readResource(`${customerPath}/notes`, parseCustomerNotes, setNotes),
       readResource(
         `${customerPath}/call-results`,
@@ -288,6 +341,8 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
   const retry = useCallback(() => {
     setCustomer({ status: "loading" });
     setRisk({ status: "loading" });
+    setInvoices({ status: "loading" });
+    setPayments({ status: "loading" });
     setNotes({ status: "loading" });
     setCallResults({ status: "loading" });
     setPromises({ status: "loading" });
@@ -380,6 +435,90 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
     [callResults, customerId, entryText, entryType, notes, refreshSession],
   );
 
+  const savePromise = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (promiseSubmissionInFlight.current) {
+        return;
+      }
+      setPromiseError(null);
+      setPromiseSuccess(false);
+
+      const amount = promiseAmount.trim();
+      const selectedInvoice =
+        invoices.status === "loaded" &&
+        invoices.data.invoices.some((invoice) => invoice.id === promiseInvoiceId);
+      if (!selectedInvoice || !isValidPromiseAmount(amount) || !promiseDate) {
+        setPromiseError("customers.promises.form.error.invalid");
+        return;
+      }
+
+      const csrfToken = readCsrfToken();
+      if (!csrfToken) {
+        setPromiseError("customers.form.error.csrf");
+        return;
+      }
+
+      promiseSubmissionInFlight.current = true;
+      setIsPromiseSubmitting(true);
+      try {
+        const path = `/bff/customers/${encodeURIComponent(customerId)}/promises`;
+        const data = await requestCustomerJson(path, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken,
+          },
+          body: JSON.stringify({
+            invoice_id: promiseInvoiceId,
+            promised_amount: amount,
+            promise_date: promiseDate,
+          }),
+        });
+        const created = parsePromiseRecord(data);
+        if (!created || created.source !== "ui") {
+          throw new CustomerApiError(null);
+        }
+
+        setPromises((state) => ({
+          status: "loaded",
+          data: [
+            ...(state.status === "loaded" ? state.data : []),
+            created,
+          ].sort(
+            (left, right) =>
+              Date.parse(right.created_at) - Date.parse(left.created_at),
+          ),
+        }));
+        setPromiseInvoiceId("");
+        setPromiseAmount("");
+        setPromiseDate("");
+        setPromiseSuccess(true);
+      } catch (error) {
+        setPromiseError(
+          customerErrorKey(
+            customerErrorCode(error),
+            error instanceof CustomerApiError ? error.code : null,
+          ),
+        );
+        if (customerErrorCode(error) === 401) {
+          await refreshSession();
+        }
+      } finally {
+        promiseSubmissionInFlight.current = false;
+        setIsPromiseSubmitting(false);
+      }
+    },
+    [
+      customerId,
+      invoices,
+      promiseAmount,
+      promiseDate,
+      promiseInvoiceId,
+      refreshSession,
+    ],
+  );
+
   const memoryRecords = useMemo(() => {
     const records = [
       ...(notes.status === "loaded" ? notes.data : []),
@@ -410,6 +549,8 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
   const hasResourceError = [
     customer,
     risk,
+    invoices,
+    payments,
     notes,
     callResults,
     promises,
@@ -469,13 +610,37 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
             >
               <article className="customer-summary customer-summary-muted">
                 <h3>{t("customers.summary.outstanding")}</h3>
-                {unavailableCardValue(t("customers.unavailable"))}
-                <p>{t("customers.unavailable.receivablesReason")}</p>
+                {invoices.status === "loading" && (
+                  <span role="status">{t("customers.loading")}</span>
+                )}
+                {invoices.status === "loaded" && (
+                  <strong className="customer-summary-value" dir="ltr">
+                    {formatCurrency(
+                      Number(invoices.data.total_outstanding),
+                      locale,
+                    )}
+                  </strong>
+                )}
+                {invoices.status === "error" && (
+                  <span>{t(customerErrorKey(invoices.code))}</span>
+                )}
               </article>
               <article className="customer-summary customer-summary-muted">
                 <h3>{t("customers.summary.overdue")}</h3>
-                {unavailableCardValue(t("customers.unavailable"))}
-                <p>{t("customers.unavailable.receivablesReason")}</p>
+                {invoices.status === "loading" && (
+                  <span role="status">{t("customers.loading")}</span>
+                )}
+                {invoices.status === "loaded" && (
+                  <strong className="customer-summary-value" dir="ltr">
+                    {formatCurrency(
+                      Number(invoices.data.overdue_amount),
+                      locale,
+                    )}
+                  </strong>
+                )}
+                {invoices.status === "error" && (
+                  <span>{t(customerErrorKey(invoices.code))}</span>
+                )}
               </article>
               <article className="customer-summary customer-summary-risk">
                 <h3>{t("customers.summary.riskScore")}</h3>
@@ -493,6 +658,11 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
                 {risk.status === "unavailable" && (
                   <span>{t("customers.unavailable")}</span>
                 )}
+              </article>
+              <article className="customer-summary customer-summary-muted">
+                <h3>{t("customers.summary.priority")}</h3>
+                {unavailableCardValue(t("customers.unavailable"))}
+                <p>{t("customers.unavailable.priorityReason")}</p>
               </article>
               <article className="customer-summary">
                 <h3>{t("customers.summary.pendingPromises")}</h3>
@@ -663,16 +833,156 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
 
             <div className="customer-panel-grid">
               <section className="customer-panel">
-                <h2>{t("customers.profile.invoices")}</h2>
-                <p className="customer-unavailable-note" role="status">
-                  {t("customers.unavailable.invoicesReason")}
-                </p>
+                <h2 id="customer-invoices-heading">
+                  {t("customers.profile.invoices")}
+                </h2>
+                {invoices.status === "loaded" && (
+                  <p className="customer-subtle">
+                    {t("customers.invoices.asOf")}:{" "}
+                    <time dateTime={invoices.data.report_date}>
+                      {formatDate(
+                        new Date(
+                          `${invoices.data.report_date}T00:00:00.000Z`,
+                        ),
+                        locale,
+                      )}
+                    </time>
+                  </p>
+                )}
+                {invoices.status === "loading" && (
+                  <SectionLoading label={t("customers.financials.loading")} />
+                )}
+                {invoices.status === "error" && (
+                  <p role="alert">{t(customerErrorKey(invoices.code))}</p>
+                )}
+                {invoices.status === "loaded" &&
+                  invoices.data.invoices.length === 0 && (
+                    <p className="customer-empty" role="status">
+                      {t("customers.invoices.empty")}
+                    </p>
+                  )}
+                {invoices.status === "loaded" &&
+                  invoices.data.invoices.length > 0 && (
+                    <div
+                      className="customer-table-scroll"
+                      role="region"
+                      aria-label={t("customers.profile.invoices")}
+                      tabIndex={0}
+                    >
+                      <table className="customer-financial-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">{t("customers.invoices.number")}</th>
+                            <th scope="col">{t("customers.invoices.amount")}</th>
+                            <th scope="col">{t("customers.invoices.paid")}</th>
+                            <th scope="col">{t("customers.invoices.balance")}</th>
+                            <th scope="col">{t("customers.invoices.dueDate")}</th>
+                            <th scope="col">{t("customers.invoices.status")}</th>
+                            <th scope="col">
+                              {t("customers.invoices.daysOverdue")}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {invoices.data.invoices.map((invoice) => (
+                            <tr key={invoice.id}>
+                              <th scope="row" dir="ltr">
+                                {invoice.invoice_number}
+                              </th>
+                              <td dir="ltr">
+                                {formatCurrency(Number(invoice.amount), locale)}
+                              </td>
+                              <td dir="ltr">
+                                {formatCurrency(
+                                  Number(invoice.paid_amount),
+                                  locale,
+                                )}
+                              </td>
+                              <td dir="ltr">
+                                {invoice.balance === null
+                                  ? t("customers.invoices.notYetRecorded")
+                                  : formatCurrency(
+                                      Number(invoice.balance),
+                                      locale,
+                                    )}
+                              </td>
+                              <td>
+                                {formatDate(
+                                  new Date(
+                                    `${invoice.due_date}T00:00:00.000Z`,
+                                  ),
+                                  locale,
+                                )}
+                              </td>
+                              <td>{t(invoiceStatusKeys[invoice.status])}</td>
+                              <td dir="ltr">
+                                {invoice.days_overdue === null
+                                  ? t("customers.invoices.notOverdue")
+                                  : formatNumber(invoice.days_overdue, locale)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
               </section>
               <section className="customer-panel">
-                <h2>{t("customers.profile.paymentHistory")}</h2>
-                <p className="customer-unavailable-note" role="status">
-                  {t("customers.unavailable.invoicesReason")}
-                </p>
+                <h2 id="customer-payments-heading">
+                  {t("customers.profile.paymentHistory")}
+                </h2>
+                {payments.status === "loading" && (
+                  <SectionLoading label={t("customers.financials.loading")} />
+                )}
+                {payments.status === "error" && (
+                  <p role="alert">{t(customerErrorKey(payments.code))}</p>
+                )}
+                {payments.status === "loaded" &&
+                  payments.data.length === 0 && (
+                    <p className="customer-empty" role="status">
+                      {t("customers.payments.empty")}
+                    </p>
+                  )}
+                {payments.status === "loaded" && payments.data.length > 0 && (
+                  <div
+                    className="customer-table-scroll"
+                    role="region"
+                    aria-label={t("customers.profile.paymentHistory")}
+                    tabIndex={0}
+                  >
+                    <table className="customer-financial-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">{t("customers.payments.date")}</th>
+                          <th scope="col">{t("customers.payments.amount")}</th>
+                          <th scope="col">{t("customers.payments.invoice")}</th>
+                          <th scope="col">{t("customers.payments.method")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.data.map((payment) => (
+                          <tr key={payment.id}>
+                            <td>
+                              {formatDate(
+                                new Date(
+                                  `${payment.payment_date}T00:00:00.000Z`,
+                                ),
+                                locale,
+                              )}
+                            </td>
+                            <td dir="ltr">
+                              {formatCurrency(Number(payment.amount), locale)}
+                            </td>
+                            <th scope="row" dir="ltr">
+                              {payment.invoice_number}
+                            </th>
+                            <td dir="auto">{payment.method}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </section>
             </div>
 
@@ -770,7 +1080,14 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
                             <dl>
                               <div>
                                 <dt>{t("customers.promises.invoice")}</dt>
-                                <dd dir="ltr">{promise.invoice_id}</dd>
+                                <dd dir="ltr">
+                                  {invoices.status === "loaded"
+                                    ? invoices.data.invoices.find(
+                                        (invoice) =>
+                                          invoice.id === promise.invoice_id,
+                                      )?.invoice_number ?? promise.invoice_id
+                                    : promise.invoice_id}
+                                </dd>
                               </div>
                               <div>
                                 <dt>{t("customers.promises.amount")}</dt>
@@ -798,14 +1115,122 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
                                   {displayAuthor(promise.recorded_by)}
                                 </dd>
                               </div>
+                              <div>
+                                <dt>{t("customers.promises.source")}</dt>
+                                <dd>
+                                  {t(
+                                    promise.source === "ui"
+                                      ? "customers.promises.source.ui"
+                                      : promise.source === "import"
+                                        ? "customers.promises.source.import"
+                                        : "customers.promises.source.legacy",
+                                  )}
+                                </dd>
+                              </div>
                             </dl>
                           </li>
                         ))}
                     </ul>
                   )}
-                <p className="customer-unavailable-note" role="status">
-                  {t("customers.promises.createUnavailable")}
-                </p>
+                {invoices.status === "loaded" &&
+                  invoices.data.invoices.length === 0 && (
+                    <p className="customer-unavailable-note" role="status">
+                      {t("customers.promises.noInvoices")}
+                    </p>
+                  )}
+                {invoices.status === "error" && (
+                  <p className="customer-unavailable-note" role="status">
+                    {t("customers.promises.invoiceListUnavailable")}
+                  </p>
+                )}
+                {invoices.status === "loaded" &&
+                  invoices.data.invoices.length > 0 && (
+                    <form
+                      className="customer-promise-form"
+                      onSubmit={savePromise}
+                    >
+                      <h3>{t("customers.promises.form.title")}</h3>
+                      <label htmlFor="customer-promise-invoice">
+                        {t("customers.promises.invoice")}
+                      </label>
+                      <select
+                        id="customer-promise-invoice"
+                        required
+                        value={promiseInvoiceId}
+                        disabled={isPromiseSubmitting}
+                        onChange={(event) => {
+                          setPromiseInvoiceId(event.target.value);
+                          setPromiseError(null);
+                          setPromiseSuccess(false);
+                        }}
+                      >
+                        <option value="">
+                          {t("customers.promises.form.selectInvoice")}
+                        </option>
+                        {invoices.data.invoices.map((invoice) => (
+                          <option key={invoice.id} value={invoice.id}>
+                            {invoice.invoice_number}
+                          </option>
+                        ))}
+                      </select>
+
+                      <label htmlFor="customer-promise-amount">
+                        {t("customers.promises.amount")}
+                      </label>
+                      <input
+                        id="customer-promise-amount"
+                        type="number"
+                        min="0.01"
+                        max="999999999999.99"
+                        step="0.01"
+                        required
+                        value={promiseAmount}
+                        disabled={isPromiseSubmitting}
+                        onChange={(event) => {
+                          setPromiseAmount(event.target.value);
+                          setPromiseError(null);
+                          setPromiseSuccess(false);
+                        }}
+                      />
+
+                      <label htmlFor="customer-promise-date">
+                        {t("customers.promises.date")}
+                      </label>
+                      <input
+                        id="customer-promise-date"
+                        type="date"
+                        required
+                        value={promiseDate}
+                        disabled={isPromiseSubmitting}
+                        onChange={(event) => {
+                          setPromiseDate(event.target.value);
+                          setPromiseError(null);
+                          setPromiseSuccess(false);
+                        }}
+                      />
+                      {promiseError && (
+                        <p className="customer-error" role="alert">
+                          {t(promiseError)}
+                        </p>
+                      )}
+                      {promiseSuccess && (
+                        <p
+                          className="customer-success"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          {t("customers.promises.form.success")}
+                        </p>
+                      )}
+                      <button type="submit" disabled={isPromiseSubmitting}>
+                        {t(
+                          isPromiseSubmitting
+                            ? "customers.promises.form.saving"
+                            : "customers.promises.form.save",
+                        )}
+                      </button>
+                    </form>
+                  )}
               </section>
             </div>
 

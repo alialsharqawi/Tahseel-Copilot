@@ -41,12 +41,40 @@ export type CustomerNote = {
   deleted_at: string | null;
 };
 
+export type CustomerInvoice = {
+  id: string;
+  invoice_number: string;
+  amount: string;
+  paid_amount: string;
+  balance: string | null;
+  due_date: string;
+  status: "open" | "paid" | "disputed";
+  days_overdue: number | null;
+};
+
+export type CustomerInvoiceList = {
+  report_date: string;
+  total_outstanding: string;
+  overdue_amount: string;
+  invoices: CustomerInvoice[];
+};
+
+export type CustomerPayment = {
+  id: string;
+  invoice_id: string;
+  invoice_number: string;
+  amount: string;
+  payment_date: string;
+  method: string;
+};
+
 export type PromiseRecord = {
   id: string;
   invoice_id: string;
   promised_amount: string;
   promise_date: string;
   status: "pending" | "kept" | "broken";
+  source: "ui" | "import" | null;
   recorded_by: string;
   created_at: string;
   resolved_at: string | null;
@@ -148,6 +176,16 @@ function isNoteType(value: unknown): value is CustomerNote["note_type"] {
     value === "sales_rep" ||
     value === "call_outcome"
   );
+}
+
+function isPromiseSource(value: unknown): value is PromiseRecord["source"] {
+  return value === null || value === "ui" || value === "import";
+}
+
+function isInvoiceStatus(
+  value: unknown,
+): value is CustomerInvoice["status"] {
+  return value === "open" || value === "paid" || value === "disputed";
 }
 
 export function parseCustomer(value: unknown): Customer | null {
@@ -275,6 +313,94 @@ export function parseCustomerNotes(value: unknown): CustomerNote[] | null {
   return notes.every((note) => note !== null) ? notes : null;
 }
 
+export function parseCustomerInvoiceList(
+  value: unknown,
+): CustomerInvoiceList | null {
+  if (
+    !isRecord(value) ||
+    !isIsoDate(value.report_date) ||
+    !isDecimal(value.total_outstanding) ||
+    !isDecimal(value.overdue_amount) ||
+    !Array.isArray(value.invoices)
+  ) {
+    return null;
+  }
+
+  const invoices = value.invoices.map((invoice): CustomerInvoice | null => {
+    if (
+      !isRecord(invoice) ||
+      !isNonEmptyString(invoice.id) ||
+      !isNonEmptyString(invoice.invoice_number) ||
+      !isDecimal(invoice.amount) ||
+      !isDecimal(invoice.paid_amount) ||
+      !(invoice.balance === null || isDecimal(invoice.balance)) ||
+      !isIsoDate(invoice.due_date) ||
+      !isInvoiceStatus(invoice.status) ||
+      !(
+        invoice.days_overdue === null ||
+        isNonNegativeInteger(invoice.days_overdue)
+      )
+    ) {
+      return null;
+    }
+
+    return {
+      id: invoice.id,
+      invoice_number: invoice.invoice_number,
+      amount: invoice.amount,
+      paid_amount: invoice.paid_amount,
+      balance: invoice.balance,
+      due_date: invoice.due_date,
+      status: invoice.status,
+      days_overdue: invoice.days_overdue,
+    };
+  });
+
+  if (!invoices.every((invoice): invoice is CustomerInvoice => invoice !== null)) {
+    return null;
+  }
+
+  return {
+    report_date: value.report_date,
+    total_outstanding: value.total_outstanding,
+    overdue_amount: value.overdue_amount,
+    invoices,
+  };
+}
+
+export function parseCustomerPayments(value: unknown): CustomerPayment[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const payments = value.map((payment): CustomerPayment | null => {
+    if (
+      !isRecord(payment) ||
+      !isNonEmptyString(payment.id) ||
+      !isNonEmptyString(payment.invoice_id) ||
+      !isNonEmptyString(payment.invoice_number) ||
+      !isDecimal(payment.amount) ||
+      !isIsoDate(payment.payment_date) ||
+      typeof payment.method !== "string"
+    ) {
+      return null;
+    }
+
+    return {
+      id: payment.id,
+      invoice_id: payment.invoice_id,
+      invoice_number: payment.invoice_number,
+      amount: payment.amount,
+      payment_date: payment.payment_date,
+      method: payment.method,
+    };
+  });
+
+  return payments.every((payment): payment is CustomerPayment => payment !== null)
+    ? payments
+    : null;
+}
+
 export function parsePromiseRecord(value: unknown): PromiseRecord | null {
   if (
     !isRecord(value) ||
@@ -285,6 +411,7 @@ export function parsePromiseRecord(value: unknown): PromiseRecord | null {
     (value.status !== "pending" &&
       value.status !== "kept" &&
       value.status !== "broken") ||
+    !isPromiseSource(value.source) ||
     !isNonEmptyString(value.recorded_by) ||
     !isDateTime(value.created_at) ||
     !(value.resolved_at === null || isDateTime(value.resolved_at)) ||
@@ -299,6 +426,7 @@ export function parsePromiseRecord(value: unknown): PromiseRecord | null {
     promised_amount: value.promised_amount,
     promise_date: value.promise_date,
     status: value.status,
+    source: value.source,
     recorded_by: value.recorded_by,
     created_at: value.created_at,
     resolved_at: value.resolved_at,

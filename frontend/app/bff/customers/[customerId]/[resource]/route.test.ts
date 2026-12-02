@@ -61,8 +61,8 @@ describe("customer resource BFF routes", () => {
   });
 
   it("rejects unknown resources and malformed customer IDs", async () => {
-    const unknown = await GET(createRequest("invoices", "GET", { token: "valid" }), {
-      params: Promise.resolve({ customerId, resource: "invoices" }),
+    const unknown = await GET(createRequest("unknown", "GET", { token: "valid" }), {
+      params: Promise.resolve({ customerId, resource: "unknown" }),
     });
     const invalidId = await GET(
       createRequest("notes", "GET", { token: "valid" }),
@@ -107,6 +107,28 @@ describe("customer resource BFF routes", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
+  it.each(["invoices", "payments"])(
+    "forwards %s as an authenticated read-only resource",
+    async (resource) => {
+      mockFetchBackend.mockResolvedValueOnce(
+        new Response(JSON.stringify([]), { status: 200 }),
+      );
+
+      const response = await GET(
+        createRequest(resource, "GET", { token: "valid-token" }),
+        {
+          params: Promise.resolve({ customerId, resource }),
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockFetchBackend).toHaveBeenCalledWith(
+        `/api/v1/customers/${customerId}/${resource}`,
+        expect.objectContaining({ method: "GET" }),
+      );
+    },
+  );
+
   it("requires CSRF validation before forwarding memory writes", async () => {
     mockHasValidCsrfToken.mockReturnValue(false);
 
@@ -123,16 +145,46 @@ describe("customer resource BFF routes", () => {
     expect(mockFetchBackend).not.toHaveBeenCalled();
   });
 
-  it("rejects promise creation through the BFF without forwarding", async () => {
+  it("forwards a promise with invoice, amount, and date after CSRF validation", async () => {
+    const body = JSON.stringify({
+      invoice_id: "472ce490-3471-4f5f-87fd-76a519639e59",
+      promised_amount: "500.00",
+      promise_date: "2026-12-10",
+    });
+    mockFetchBackend.mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: "promise-1", source: "ui" }), {
+        status: 200,
+      }),
+    );
+
     const response = await POST(
       createRequest("promises", "POST", {
         token: "valid-token",
-        body: JSON.stringify({ text: "Not supported here" }),
+        body,
       }),
       { params: Promise.resolve({ customerId, resource: "promises" }) },
     );
 
-    expect(response.status).toBe(405);
+    expect(response.status).toBe(200);
+    expect(mockFetchBackend).toHaveBeenCalledWith(
+      `/api/v1/customers/${customerId}/promises`,
+      expect.objectContaining({
+        method: "POST",
+        body,
+      }),
+    );
+  });
+
+  it("rejects malformed promise payloads without forwarding", async () => {
+    const response = await POST(
+      createRequest("promises", "POST", {
+        token: "valid-token",
+        body: JSON.stringify({ invoice_id: "not-a-uuid" }),
+      }),
+      { params: Promise.resolve({ customerId, resource: "promises" }) },
+    );
+
+    expect(response.status).toBe(422);
     expect(mockFetchBackend).not.toHaveBeenCalled();
   });
 

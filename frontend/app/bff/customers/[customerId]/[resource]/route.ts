@@ -4,7 +4,13 @@ import { isCustomerId, proxyCustomerRequest } from "../../proxy";
 
 export const runtime = "nodejs";
 
-type Resource = "risk" | "notes" | "call-results" | "promises";
+type Resource =
+  | "risk"
+  | "notes"
+  | "call-results"
+  | "promises"
+  | "invoices"
+  | "payments";
 
 type RouteContext = {
   params: Promise<{ customerId: string; resource: string }>;
@@ -15,7 +21,9 @@ function isResource(value: string): value is Resource {
     value === "risk" ||
     value === "notes" ||
     value === "call-results" ||
-    value === "promises"
+    value === "promises" ||
+    value === "invoices" ||
+    value === "payments"
   );
 }
 
@@ -60,7 +68,11 @@ export async function POST(
   if (!route) {
     return routeError("Invalid customer resource", 404);
   }
-  if (route.resource !== "notes" && route.resource !== "call-results") {
+  if (
+    route.resource !== "notes" &&
+    route.resource !== "call-results" &&
+    route.resource !== "promises"
+  ) {
     return routeError("This customer resource cannot be created here", 405);
   }
 
@@ -74,11 +86,26 @@ export async function POST(
   if (
     typeof payload !== "object" ||
     payload === null ||
-    Array.isArray(payload) ||
-    !("text" in payload) ||
-    typeof payload.text !== "string"
+    Array.isArray(payload)
   ) {
-    return routeError("A text field is required", 422);
+    return routeError("A valid customer resource payload is required", 422);
+  }
+
+  if (route.resource === "notes" || route.resource === "call-results") {
+    if (!("text" in payload) || typeof payload.text !== "string") {
+      return routeError("A text field is required", 422);
+    }
+  } else if (
+    !("invoice_id" in payload) ||
+    typeof payload.invoice_id !== "string" ||
+    !isCustomerId(payload.invoice_id) ||
+    !("promised_amount" in payload) ||
+    (typeof payload.promised_amount !== "string" &&
+      typeof payload.promised_amount !== "number") ||
+    !("promise_date" in payload) ||
+    typeof payload.promise_date !== "string"
+  ) {
+    return routeError("Invoice, amount, and promise date are required", 422);
   }
 
   return proxyCustomerRequest(

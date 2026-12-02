@@ -89,11 +89,41 @@ const promise = {
   promised_amount: "500.00",
   promise_date: "2026-12-10",
   status: "pending",
+  source: "ui",
   recorded_by: authenticatedUser.id,
   created_at: "2026-11-28T15:30:00Z",
   resolved_at: null,
   deleted_at: null,
 };
+
+const invoiceList = {
+  report_date: "2026-12-02",
+  total_outstanding: "750.00",
+  overdue_amount: "750.00",
+  invoices: [
+    {
+      id: "472ce490-3471-4f5f-87fd-76a519639e59",
+      invoice_number: "INV-1001",
+      amount: "1000.00",
+      paid_amount: "250.00",
+      balance: "750.00",
+      due_date: "2026-11-20",
+      status: "open",
+      days_overdue: 12,
+    },
+  ],
+};
+
+const paymentHistory = [
+  {
+    id: "a7aa9515-891a-416f-853e-28bd7a3a0012",
+    invoice_id: "472ce490-3471-4f5f-87fd-76a519639e59",
+    invoice_number: "INV-1001",
+    amount: "250.00",
+    payment_date: "2026-11-25",
+    method: "bank_transfer",
+  },
+];
 
 const csrfToken = "a".repeat(64);
 const fetchMock = vi.fn<typeof fetch>();
@@ -136,6 +166,8 @@ function installProfileResponses(
     notesValue?: unknown;
     callsValue?: unknown;
     promisesValue?: unknown;
+    invoicesValue?: unknown;
+    paymentsValue?: unknown;
     createFailure?: { status: number; code?: string };
   } = {},
 ) {
@@ -159,6 +191,14 @@ function installProfileResponses(
         );
       }
       return Promise.resolve(jsonResponse(options.riskValue ?? risk));
+    }
+    if (url === `/bff/customers/${customerId}/invoices`) {
+      return Promise.resolve(jsonResponse(options.invoicesValue ?? invoiceList));
+    }
+    if (url === `/bff/customers/${customerId}/payments`) {
+      return Promise.resolve(
+        jsonResponse(options.paymentsValue ?? paymentHistory),
+      );
     }
     if (url === `/bff/customers/${customerId}/notes`) {
       if (init?.method === "POST") {
@@ -199,6 +239,15 @@ function installProfileResponses(
       return Promise.resolve(jsonResponse(options.callsValue ?? [callResult]));
     }
     if (url === `/bff/customers/${customerId}/promises`) {
+      if (init?.method === "POST") {
+        return Promise.resolve(
+          jsonResponse({
+            ...promise,
+            id: "c1b33b8d-22d1-48cb-9f7d-e4d4fae0aa20",
+            source: "ui",
+          }),
+        );
+      }
       return Promise.resolve(jsonResponse(options.promisesValue ?? [promise]));
     }
     return Promise.reject(new Error(`Unexpected request: ${url}`));
@@ -260,7 +309,7 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("Tier: Strategic")).toBeTruthy();
   });
 
-  it("renders real profile, risk, promise, author, and explicit unavailable data", async () => {
+  it("renders financial records, risk, promise history, and gated values", async () => {
     installProfileResponses();
     renderPage();
 
@@ -271,20 +320,22 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("Strategic")).toBeTruthy();
     expect(screen.getByText("WhatsApp")).toBeTruthy();
     expect(screen.getByText(/^EGP 125/)).toBeTruthy();
+    expect(screen.getAllByText(/EGP\s?750\.00/)).toHaveLength(3);
+    expect(screen.getAllByText("INV-1001")).toHaveLength(4);
+    expect(screen.getByText("bank_transfer")).toBeTruthy();
+    expect(screen.getByText("Human entry")).toBeTruthy();
     expect(screen.getByText("The oldest overdue invoice is 20 days overdue.")).toBeTruthy();
     expect(screen.getByRole("meter", { name: "Days overdue: 12 points" })).toBeTruthy();
     expect(screen.getAllByText("Test Collector").length).toBeGreaterThan(0);
     expect(screen.getByText("Customer will confirm with finance.")).toBeTruthy();
     expect(screen.getByText("Pending")).toBeTruthy();
     expect(
-      screen.getAllByText(
-        "Invoice and payment details are unavailable because no customer-invoice API is connected.",
-      ),
-    ).toHaveLength(2);
-    expect(
       screen.getByText(
-        "Recording a promise is unavailable until an invoice can be selected from an approved customer-invoice API.",
+        "Priority remains unavailable until T-015 defines an approved contract.",
       ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Save promise" }),
     ).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalledWith(
       `/bff/customers/${customerId}/risk/recalculate`,
@@ -295,12 +346,56 @@ describe("customer directory and profile", () => {
     ).toBe("5000");
   });
 
+  it("records a promise against a selected invoice without client-supplied provenance", async () => {
+    installProfileResponses();
+    renderPage();
+
+    const formHeading = await screen.findByRole("heading", {
+      name: "Record a payment promise",
+    });
+    const form = formHeading.closest("form");
+    expect(form).toBeTruthy();
+    await screen.findByRole("option", { name: /INV-1001/ });
+    fireEvent.change(screen.getByLabelText("Invoice"), {
+      target: { value: invoiceList.invoices[0].id },
+    });
+    fireEvent.change(screen.getByLabelText("Promised amount"), {
+      target: { value: "500.00" },
+    });
+    fireEvent.change(screen.getByLabelText("Promise date"), {
+      target: { value: "2026-12-10" },
+    });
+    fireEvent.submit(form as HTMLFormElement);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/bff/customers/${customerId}/promises`,
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            invoice_id: invoiceList.invoices[0].id,
+            promised_amount: "500.00",
+            promise_date: "2026-12-10",
+          }),
+        }),
+      );
+    });
+    expect(await screen.findByText("Promise recorded.")).toBeTruthy();
+  });
+
   it("shows empty history and an unavailable risk state without inventing values", async () => {
     installProfileResponses({
       riskStatus: 404,
       notesValue: [],
       callsValue: [],
       promisesValue: [],
+      invoicesValue: {
+        ...invoiceList,
+        total_outstanding: "0.00",
+        overdue_amount: "0.00",
+        invoices: [],
+      },
+      paymentsValue: [],
     });
     renderPage();
 
@@ -550,6 +645,8 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("استراتيجي")).toBeTruthy();
     expect(screen.getByText("نشط")).toBeTruthy();
     expect(screen.getByText("واتساب")).toBeTruthy();
+    expect(screen.getAllByText("الفاتورة")).toHaveLength(4);
+    expect(screen.getByText("طريقة السداد")).toBeTruthy();
     expect(
       screen
         .getByRole("heading", { name: "ملف العميل" })
