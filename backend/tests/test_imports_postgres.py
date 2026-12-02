@@ -401,6 +401,86 @@ def test_postgres_preview_is_read_only_confirm_persists_and_replay_is_blocked(
     assert len(access.list(Payment, Payment.invoice_id == invoice.id)) == 2
 
 
+def test_postgres_confirm_skips_invalid_payment_rows_only_when_selected(
+    postgres_session: Session,
+) -> None:
+    user, access = seed_owner(postgres_session, "payment-skips")
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "invoices.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount\n"
+                "Synthetic Co,INV-T030-SKIP,2026-11-01,2026-12-15,10000\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "Invoice Number",
+                    "invoice_date": "Invoice Date",
+                    "due_date": "Due Date",
+                    "invoice_amount": "Invoice Amount",
+                }
+            ),
+            upload(
+                "payments.csv",
+                "Invoice Number,Payment Date,Amount\n"
+                "INV-T030-SKIP,2026-11-15,2500\n"
+                "INV-T030-SKIP,2026-11-28,0\n",
+            ),
+            json.dumps(
+                {
+                    "invoice_number": "Invoice Number",
+                    "payment_date": "Payment Date",
+                    "amount": "Amount",
+                }
+            ),
+            access,
+        )
+    )
+    assert result["payments_file"]["errors"] == [
+        {
+            "row": 3,
+            "field": "payment",
+            "reason": "Payment amount must be positive with at most two fractional digits.",
+        }
+    ]
+
+    with pytest.raises(HTTPException) as error:
+        confirm_import(
+            result["preview_token"], "[]", "[]", user, access, postgres_session
+        )
+    assert error.value.status_code == 422
+    assert error.value.detail == {
+        "message": "Fix or skip every invalid payment row before confirming.",
+        "rows": [3],
+    }
+    assert access.list(Customer) == []
+    assert access.list(Invoice) == []
+    assert access.list(Payment) == []
+
+    confirmed = confirm_import(
+        result["preview_token"], "[]", "[3]", user, access, postgres_session
+    )
+    assert confirmed == {
+        "customers_created": 1,
+        "invoices_created": 1,
+        "payments_created": 1,
+        "rows_skipped": 0,
+        "payment_rows_skipped": 1,
+    }
+    invoice = postgres_session.scalar(
+        select(Invoice).where(Invoice.invoice_number == "INV-T030-SKIP")
+    )
+    assert invoice is not None
+    assert invoice.paid_amount == Decimal("2500")
+    payments = access.list(Payment, Payment.invoice_id == invoice.id)
+    assert [(payment.amount, payment.payment_date) for payment in payments] == [
+        (Decimal("2500"), date(2026, 11, 15))
+    ]
+
+
 def test_postgres_preview_reports_existing_invoice_without_writing(
     postgres_session: Session,
 ) -> None:
