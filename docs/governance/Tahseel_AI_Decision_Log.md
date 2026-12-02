@@ -2,7 +2,7 @@
 
 **Purpose:** A record of every major fork we faced, what we chose, what we did not choose, and why. It can be turned directly into the "Design Decisions" section of the documentation.
 
-**Status:** Last updated 1 December 2026 (consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved; section O: D51 T-064 scope). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
+**Status:** Last updated 2 December 2026 (T-046 customer-memory recall governance; consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved; section O: D51 T-043 orchestration, section Q: D53 T-046 memory recall, and section R: D54 T-064 customer profile boundaries). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
 
 **Final goals every decision serves**
 1. **Highest possible score on the capstone rubric:** System Architecture 20%, UI & Dashboard 15%, RAG & Memory 15%, Code Quality 15%, Presentation 15%, Real-World Value 10%, Team Collaboration 10%.
@@ -148,6 +148,8 @@
 - **Evaluation:** The 20 synthetic policy documents produced 100 section-aware chunks. On the 10-case synthetic Arabic, English, and mixed-language baseline, E5-small achieved Recall@3 10/10. This is a small curated baseline, not a general-quality or production-accuracy claim; Arabic drafts need native-speaker review.
 - **Not chosen:** embeddings API or larger E5/BGE-M3 alternatives unless re-evaluated and their 768/1024-dimensional vectors are justified. Changing the model requires re-embedding stored policy chunks and customer notes.
 - **Schema (clarified 31 Oct 2026):** notes are short, so the embedding is a column on `customer_notes`. `document_chunks` is only for policy and contract documents.
+- **Customer-memory answer grounding (clarified 1 Dec 2026) `[Delegated]`:** the agent answer contains only verbatim notes that meet the retrieval relevance threshold. Free-form model output is not evidence and is not emitted as the answer. Citation metadata is validated against the original note returned by the scoped recall tool; recent low-relevance context is not cited.
+- **Why:** the numeric post-check cannot detect an invented non-numeric agreement. Returning only relevant, human-authored note text keeps the recall answer grounded and citations tied to trusted tool results.
 
 ### D17. Delivery: production-minded `[Ali]`
 - **Chosen:** Build and deploy as close to production as time allows.
@@ -544,13 +546,6 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 
 
 
-## P. T-064 customer profile boundaries (1 December 2026)
-
-### D51. T-064 available-data boundary and promise creation `[User-confirmed]`
-- **Chosen:** Implement T-064 using existing tenant-scoped customer, risk, and memory contracts. Keep invoice, payment, and other unsupported financial details explicitly unavailable. Keep promise creation unavailable until an approved customer-invoice list API can supply a real invoice selection. Keep the AI recommendation panel in T-065.
-- **Not chosen:** Inventing or mocking invoice and financial data; accepting a manually entered invoice identifier; adding an unapproved invoice endpoint; or expanding T-064 into T-065.
-- **Why:** The user confirmed Option A for Issue #42 in the T-064 continuation conversation. No customer-invoice list API exists, while promise creation requires an existing invoice identifier. Showing unsupported data or accepting an arbitrary identifier would misrepresent the contract.
-- **Consequences:** T-064 remains partial against the invoice and promise-creation acceptance criteria, and the UI must state why those actions are unavailable. FR-14 and AC-009 also require a source for each memory entry. The current promise model and response expose `invoice_id`, `recorded_by`, and `created_at`, but no source field: `invoice_id` identifies the linked invoice and does not establish how the promise was captured. Do not treat it as source provenance or infer a source for historical promises. The source contract and any safe treatment of existing rows require maintainer clarification before backend schema or migration changes.
 ## P. Import behavior
 
 ### D52. Existing invoice handling during import `[Ali-confirmed]`
@@ -558,3 +553,19 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Not chosen:** Automatically upserting an existing invoice or applying payment-file rows to invoices that already exist in the tenant.
 - **Why:** A repeated or revised ERP export must not silently change financial records or conflict with payments, which are the source of truth for paid amounts. A visible duplicate conflict is safer until a reviewed reconciliation flow exists.
 - **Consequences:** The PRD and import API documentation describe duplicate rejection. Existing records must be reconciled outside T-030.
+
+## Q. Customer-memory recall
+
+### D53. T-046 cited customer-memory recall `[Delegated]`
+- **Chosen:** T-046 embeds human-authored customer notes and call results, recalls the three newest active notes plus tenant/customer-scoped semantic matches, applies a 0.55 relevance threshold, and returns original note evidence with validated citations. The `/recall` and `/agent/ask` routes are read-only, tenant-scoped, and Collector-assignment aware. `/agent/ask` may emit only verbatim note text that passed the scoped recall tool and relevance/citation validation; free-form model text is not evidence.
+- **Not chosen:** A model-written summary as the customer-memory answer, uncited recall, app-layer-only tenant filtering, recent low-relevance notes as citations, automatic note backfill, or any agent memory-writing tool.
+- **Why:** Customer memory is human-authored or rule-derived (D28). Verbatim extractive recall prevents invented agreements, while tenant SQL filters and assignment checks preserve isolation. Citation identity validation binds each source to the selected customer and original note.
+- **Consequences:** `Customer_Memory_Recall.md` and PRD memory-recall wording are the implementation owners. The evaluation is a small curated synthetic baseline, not a production-quality or measured-accuracy claim. PostgreSQL and live-provider verification remain completion gates; legacy notes without embeddings are recent context at relevance zero or are not found semantically until separately reviewed backfill design exists.
+
+## R. Customer profile
+
+### D54. T-064 customer profile boundaries `[User-confirmed]`
+- **Chosen:** PR #120 (Issue #42) uses the existing tenant-scoped customer, risk, and customer-memory contracts. Keep unsupported invoice/payment details unavailable; keep promise creation unavailable until an approved customer-invoice list API can provide a real invoice selection; keep the AI recommendation panel in T-065. Preserve the T-046 cited-memory question workflow alongside the T-064 customer directory.
+- **Not chosen:** Inventing financial details or priority in the UI; accepting a manually entered invoice identifier; adding an unapproved invoice or priority endpoint; adding a provisional promise `source` field; or expanding T-064 into T-065.
+- **Why:** The available contracts do not expose invoice/payment details or a priority value. Promise creation requires a real invoice identifier, and FR-14/AC-009 require source provenance that the current promise contract does not provide. Unsupported values or inferred provenance would misrepresent the evidence.
+- **Consequences:** T-064 remains partial against invoice and promise-creation acceptance criteria. `PromiseCreateRequest` contains `invoice_id`, `promised_amount`, and `promise_date`, but no `source`; `invoice_id` identifies the linked invoice, not how the promise was captured. Source semantics and the safe treatment of existing rows require maintainer clarification before any schema or migration change. The profile's Priority card remains unavailable or omitted pending T-015 (Issue #44); do not invent or calculate priority in the UI. The UI and these limitations are part of PR #120 / Issue #42.

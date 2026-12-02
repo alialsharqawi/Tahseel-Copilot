@@ -77,7 +77,12 @@ export default function CustomersPage() {
   return (
     <CustomerPageFrame title="customers.title">
       <div className="customer-directory">
-        <p className="customer-intro">{t("customers.directory.description")}</p>
+        <p className="customer-intro">
+          {t("customers.directory.description")}{" "}
+          <Link href="/customers/recall">
+            {t("customers.directory.memoryRecall")}
+          </Link>
+        </p>
         {customers.status === "loading" && (
           <section className="customer-state" role="status" aria-live="polite">
             {t("customers.directory.loading")}
