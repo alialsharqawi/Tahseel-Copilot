@@ -28,7 +28,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_constraint(
-        "ck_promises_to_pay_source_allowed_values",
+        op.f("ck_promises_to_pay_source_allowed_values"),
         "promises_to_pay",
         type_="check",
     )

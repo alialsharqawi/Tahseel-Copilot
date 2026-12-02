@@ -1050,6 +1050,26 @@ def test_promise_source_migration_preserves_legacy_rows_as_null() -> None:
     ) in sql
     assert "update promises_to_pay" not in sql
 
+    downgrade = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "downgrade",
+            "head:0006_customer_memory_soft_delete",
+            "--sql",
+        ],
+        cwd=BACKEND_DIR,
+        env=environment,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert downgrade.returncode == 0, downgrade.stderr
+    assert (
+        "DROP CONSTRAINT ck_promises_to_pay_source_allowed_values" in downgrade.stdout
+    )
+
 
 def test_customer_memory_migration_refuses_existing_active_duplicates() -> None:
     migration_path = (
