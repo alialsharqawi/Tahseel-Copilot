@@ -16,7 +16,7 @@ Tahseel reads the receivables data, scores each customer's risk and explains the
 
 ## Status
 
-The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. The `main` history includes PRs #111 (T-045 customer memory), #112 (T-014 risk scoring), and #113 (T-017 cash forecasting), along with authentication, tenant settings, receivables, and policy ingestion/retrieval. The Core vertical slice remains incomplete: priority, import, agent orchestration/tools, memory recall, drafts, approval, tasks, and key customer/queue screens remain. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
+The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. The `main` history includes PRs #111 (T-045 customer memory), #112 (T-014 risk scoring), #113 (T-017 cash forecasting), #114 (e2e tenant login), #115 (T-100 app shell wireframes), #116 (T-100 UI follow-up), #117 (T-021 demo seed), #118 (T-043 agent orchestration), #119 (T-030 import), #120 (T-064 customer profile), #121 (T-046 note recall), and #122 (Docker/runbook docs), along with authentication, tenant settings, receivables, and policy ingestion/retrieval. The Core vertical slice remains incomplete: priority (T-015), production agent tools (T-044), conversation memory, drafts, approval, tasks, and the queue screen remain. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
 
 ---
 
