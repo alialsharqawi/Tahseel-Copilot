@@ -73,3 +73,4 @@ Repository contribution evidence is based on merged pull requests and issue clos
 | Date | Member | Contribution |
 |---|---|---|
 | 1 December 2026 | Mariam Abd Elhady | T-064 customer directory/profile, bilingual enum labels, and focused accessibility/responsive tests; not merged and no PR submitted |
+| 2 December 2026 | Mariam Abd Elhady | T-015 collection priority queue: risk × exposure × urgency priority normalization, urgency actions, collection queue endpoint, and focused engine/API tests |

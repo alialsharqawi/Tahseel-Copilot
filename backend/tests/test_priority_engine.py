@@ -62,7 +62,44 @@ def test_equal_and_zero_raw_priorities_are_deterministic() -> None:
     )
 
     assert [result.priority for result in tied_results] == [100, 100]
-    assert [result.priority for result in zero_results] == [0]
+    assert [result.priority for result in zero_results] == [100]
+
+
+def test_all_zero_risk_queue_normalizes_to_equal_top_priority() -> None:
+    results = calculate_priorities(
+        [
+            PriorityCandidate(
+                customer_id="zero-a",
+                risk_score=0,
+                overdue_exposure=Decimal("400"),
+                urgency_multiplier=Decimal("2.0"),
+            ),
+            PriorityCandidate(
+                customer_id="zero-b",
+                risk_score=0,
+                overdue_exposure=Decimal("10"),
+                urgency_multiplier=Decimal("1.0"),
+            ),
+            PriorityCandidate(
+                customer_id="zero-c",
+                risk_score=0,
+                overdue_exposure=Decimal("100"),
+                urgency_multiplier=Decimal("1.5"),
+            ),
+        ]
+    )
+
+    # Every raw score is zero (risk 0 for every eligible customer), so
+    # dividing by the highest raw would divide by zero. The queue normalizes
+    # deterministically: all customers tie at the shared maximum and receive
+    # the top score, while raw priorities stay at zero.
+    assert [
+        (result.customer_id, result.raw_priority, result.priority) for result in results
+    ] == [
+        ("zero-a", Decimal("0"), 100),
+        ("zero-b", Decimal("0"), 100),
+        ("zero-c", Decimal("0"), 100),
+    ]
 
 
 @pytest.mark.parametrize(

@@ -527,7 +527,7 @@ Priority = normalize( Risk x Overdue Exposure x Urgency )
   For urgency, a broken promise's event date is `promise_date + promise_grace_days`
   (the D48 grace-boundary convention), and the promise must derive as broken at
   `report_date`.
-- **Normalization:** `raw = Risk x Exposure x Urgency`; `Priority = round(100 x raw / highest raw in the current queue)`. The top account scores 100.
+- **Normalization:** `raw = Risk x Exposure x Urgency`; `Priority = round(100 x raw / highest raw in the current queue)`. The top account scores 100. When every customer in the visible queue has a raw score of zero (for example every eligible customer has risk score 0), division by the highest raw would divide by zero; the queue then normalizes deterministically by treating every customer as tied at the shared maximum and assigning each the top score of 100. This edge is recorded in Decision Log D58.
 - **Not in the formula:** collection probability. It belongs to the forecast only (D34).
 - **Who is in the queue:** customers with overdue, non-disputed exposure. Disputed invoices appear in a separate list (D23).
 - The UI shows Risk, Overdue Exposure, Urgency, and the urgency reasons. If a few very large accounts dominate the ranking in tests, a logarithmic scale on exposure is the documented alternative; record any change in the Decision Log.

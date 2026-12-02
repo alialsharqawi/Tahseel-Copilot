@@ -97,8 +97,13 @@ def calculate_priorities(
 
     highest_raw = max((score for _customer_id, score in raw_scores), default=ZERO)
     if highest_raw == ZERO:
+        # Every candidate has a raw score of zero (for example, every eligible
+        # customer has risk score 0). Dividing by the highest raw would divide
+        # by zero, so the queue cannot be ranked by relative score. Normalize
+        # deterministically using exact Decimal comparison: every customer ties
+        # at the shared maximum and receives the top score of 100.
         return tuple(
-            PriorityResult(customer_id=customer_id, raw_priority=score, priority=0)
+            PriorityResult(customer_id=customer_id, raw_priority=score, priority=100)
             for customer_id, score in raw_scores
         )
 
