@@ -3,6 +3,21 @@
 **Last updated:** 2 December 2026
 **Phase:** P1 setup and data foundation is substantially complete; P2 is under way and the Core vertical slice is not yet complete. The checked-out `origin/main` history includes PR #111 (T-045 Customer Memory API), PR #112 (T-014 risk scoring), and PR #113 (T-017 cash forecasting). T-013 receivables, T-016 tenant settings, T-041 policy ingestion, and T-042 policy retrieval are also complete. D47 and the T-099/T-100 backlog rows merged in PR #104. The Core vertical slice still needs priority, import, agent orchestration/tools, memory recall, drafts, approval, tasks, and key customer/queue screens. **Final defense: Tuesday, 15 December 2026.**
 
+## T-046 acceptance verification (1 December 2026; `feat/T-046-note-recall`)
+
+- Verification hardening is committed on the feature branch. T-046 is **not declared complete**.
+- Customer-memory answers now use only verbatim notes returned by the scoped read-only tool and meeting the relevance threshold. The server validates note/customer/citation identity; the interface shows a link to each rendered cited note. Recall failures return a localized safe answer instead of model-generated claims.
+- Historical branch CI claim: Python 3.11.18 with the pinned PostgreSQL 17/pgvector 0.8.7 service: **485 backend tests passed, 26 warnings**. Node 24.22.3: ESLint passed, **135 frontend tests passed**, TypeScript checking passed, and the production build passed. Ruff lint and format checks passed. This historical count was not reproducible in the local virtualenv before dependency restoration.
+- Independent 2 December 2026 re-verification on the restored backend virtualenv: the full backend suite passed with **462 passed, 23 skipped, 2 warnings**; the 23 skips include PostgreSQL-dependent tests requiring `TEST_DATABASE_URL`. Ruff lint and format passed. Frontend verification passed: **20 test files, 135 tests**, TypeScript, ESLint, and production build. `git diff --check` passed. Memory Recall@3 scored 3/3 in the curated synthetic baseline. This is the reconciled local-observation count, not a claim of production accuracy.
+- Synthetic memory evaluation: **Recall@3 3/3** across English, Arabic, and mixed-language cases; all three relevant cases returned `no_relevant_memory_found=false`. This is a small curated baseline, not a production-quality claim.
+- Remaining verification limits: no live LLM-provider request or manual browser session was run. Legacy notes without vectors are handled safely (recent ones are context-only at relevance 0; older ones cannot be semantically found); there is no automatic backfill, and any backfill needs a separate reviewed design.
+- Files changed in this verification work: `backend/api/v1/customer_memory.py`, `backend/api/v1/schemas.py`, `backend/services/agent_orchestrator.py`, `backend/services/customer_memory.py`, `backend/services/memory_tool.py`, `backend/tests/test_agent_orchestrator.py`, `backend/tests/test_auth_and_roles.py`, `backend/tests/test_customer_memory.py`, `backend/tests/test_customer_memory_postgres.py`, `backend/tests/test_memory_tool.py`, `backend/tests/test_tenant_access.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Customer_Memory_Recall.md`, `docs/technical/Tahseel_AI_PRD.md`, `frontend/app/bff/customers/[customerId]/agent/ask/route.ts`, `frontend/app/bff/customers/[customerId]/agent/ask/route.test.ts`, `frontend/app/bff/customers/route.ts`, `frontend/app/bff/customers/route.test.ts`, `frontend/app/customers/page.tsx`, `frontend/app/customers/page.test.tsx`, `frontend/app/i18n/dictionaries.ts`, and `PROJECT_STATUS.md`.
+
+## 2 December 2026 T-046 branch integration
+
+- Integrated `origin/main` at `2df005d` into `feat/T-046-note-recall`; the T-046 acceptance record and the main-branch Docker operations record are both retained.
+- The `README.md` and `CONTRIBUTING.md` updates from `main` are preserved. PR #121 remains unmerged.
+
 ## 2 December 2026 local Docker operations
 
 - The original repository was rebuilt and recreated in Docker Compose, with no

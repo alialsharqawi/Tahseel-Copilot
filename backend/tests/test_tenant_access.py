@@ -466,8 +466,18 @@ def test_vector_search_filters_tenant_before_ordering_and_limiting(
             [1.0, 0.0],
             limit=1,
         )
-        notes_a = access_a.search_vectors(CustomerNote, [1.0, 0.0], limit=1)
-        notes_b = access_b.search_vectors(CustomerNote, [1.0, 0.0], limit=1)
+        notes_a = access_a.search_vectors(
+            CustomerNote,
+            [1.0, 0.0],
+            CustomerNote.customer_id == customer_a.id,
+            limit=1,
+        )
+        notes_b = access_b.search_vectors(
+            CustomerNote,
+            [1.0, 0.0],
+            CustomerNote.customer_id == customer_b.id,
+            limit=1,
+        )
     finally:
         event.remove(connection, "before_cursor_execute", capture_statement)
 
@@ -487,6 +497,9 @@ def test_vector_search_filters_tenant_before_ordering_and_limiting(
     for statement in vector_queries:
         where_position = statement.index("where")
         tenant_position = statement.index("tenant_id", where_position)
+        if "customer_notes" in statement:
+            customer_position = statement.index("customer_id", where_position)
+            assert tenant_position < customer_position
         order_position = statement.index("order by")
         limit_position = statement.index("limit")
         assert where_position < tenant_position < order_position < limit_position

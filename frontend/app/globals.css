@@ -525,6 +525,122 @@ button:disabled {
   min-inline-size: 0;
 }
 
+.memory-workspace {
+  max-inline-size: 56rem;
+  margin-inline: auto;
+  padding-block: 1.5rem 3rem;
+}
+
+.memory-ask-form,
+.memory-answer {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid #cfd8dc;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.memory-ask-form label {
+  display: grid;
+  gap: 0.45rem;
+  font-weight: 600;
+}
+
+.memory-ask-form select,
+.memory-ask-form textarea {
+  inline-size: 100%;
+  border: 1px solid #90a4ae;
+  border-radius: 5px;
+  padding: 0.7rem 0.8rem;
+  color: #222;
+  background: #fff;
+  font: inherit;
+}
+
+.memory-ask-form textarea {
+  min-block-size: 6rem;
+  resize: vertical;
+}
+
+.memory-ask-form button,
+.memory-workspace .dashboard-message button {
+  justify-self: start;
+  min-block-size: 2.6rem;
+  border: 1px solid #1976d2;
+  border-radius: 5px;
+  padding-inline: 1rem;
+  color: #fff;
+  background: #1976d2;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.memory-ask-form button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.memory-ask-form :focus-visible,
+.memory-workspace button:focus-visible {
+  outline: 3px solid #f9a825;
+  outline-offset: 2px;
+}
+
+.memory-answer {
+  margin-block-start: 1rem;
+  border-inline-start: 4px solid #1976d2;
+}
+
+.memory-answer h2,
+.memory-sources h3 {
+  margin: 0;
+  color: #263238;
+  font-size: 1rem;
+}
+
+.memory-answer-text {
+  margin: 0;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+
+.memory-sources {
+  padding-block-start: 0.9rem;
+  border-block-start: 1px solid #eceff1;
+}
+
+.memory-sources ul {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 0.75rem 0;
+  padding-inline-start: 1.25rem;
+}
+
+.memory-sources li {
+  padding: 0.85rem 1rem;
+  border-inline-start: 3px solid #f9a825;
+  background: #fffde7;
+}
+
+.memory-sources blockquote {
+  margin: 0;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.memory-sources li p {
+  margin-block: 0.6rem 0;
+  color: #607d8b;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.memory-citation {
+  unicode-bidi: plaintext;
+}
+
 @media (max-width: 64rem) {
   .dashboard-panels {
     grid-template-columns: minmax(0, 1fr);
@@ -591,5 +707,14 @@ button:disabled {
 
   .shell-content {
     padding-inline: 1rem;
+  }
+
+  .memory-workspace {
+    padding-block-start: 1rem;
+  }
+
+  .memory-ask-form,
+  .memory-answer {
+    padding: 1rem;
   }
 }

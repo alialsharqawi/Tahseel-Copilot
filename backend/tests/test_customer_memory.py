@@ -8,16 +8,19 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from db.models import PromiseToPay, TenantSettings
 from api.v1.schemas import (
     CallResultCreateRequest,
+    CustomerNoteCreateRequest,
     PromiseCreateRequest,
+    RetrievedMemoryResponse,
 )
+from db.models import CustomerNote, PromiseToPay, TenantSettings
 from services.customer_memory import (
     CustomerMemoryAmbiguityError,
     CustomerMemoryService,
     derive_promise_status,
 )
+from services.embeddings import EmbeddingError
 
 
 def _payment(payment_date: date, amount: str) -> SimpleNamespace:
@@ -25,6 +28,126 @@ def _payment(payment_date: date, amount: str) -> SimpleNamespace:
         payment_date=payment_date,
         amount=Decimal(amount),
     )
+
+
+def test_note_is_embedded_before_it_is_saved_and_audited() -> None:
+    tenant_id = uuid4()
+    customer_id = uuid4()
+    author_id = uuid4()
+    vector = [1.0] + [0.0] * 383
+    calls: list[list[str]] = []
+    inserted: list[dict[str, object]] = []
+
+    class FakeEmbeddings:
+        def embed_passages(self, passages: list[str]) -> list[list[float]]:
+            calls.append(passages)
+            return [vector]
+
+    class FakeAccess:
+        def __init__(self) -> None:
+            self.tenant_id = tenant_id
+
+        def insert(self, model, values):
+            if model is CustomerNote:
+                inserted.append(dict(values))
+                return CustomerNote(
+                    id=uuid4(),
+                    tenant_id=tenant_id,
+                    customer_id=customer_id,
+                    note_type=values["note_type"],
+                    text=values["text"],
+                    embedding=values["embedding"],
+                    author_id=author_id,
+                    source="ui",
+                    created_at=datetime.now(timezone.utc),
+                )
+            return SimpleNamespace()
+
+    service = CustomerMemoryService(FakeAccess(), object(), FakeEmbeddings())  # type: ignore[arg-type]
+    service.create_note(
+        customer_id=customer_id,
+        actor_id=author_id,
+        text="Agreed to pay on Friday.",
+        note_type="collector",
+    )
+
+    assert calls == [["Agreed to pay on Friday."]]
+    assert inserted[0]["embedding"] == vector
+
+
+def test_note_is_not_saved_when_embedding_generation_fails() -> None:
+    class FailingEmbeddings:
+        def embed_passages(self, _passages: list[str]) -> list[list[float]]:
+            raise EmbeddingError("synthetic embedding failure")
+
+    class FakeAccess:
+        tenant_id = uuid4()
+
+        def insert(self, *_args, **_kwargs):
+            raise AssertionError("memory must not be inserted without an embedding")
+
+    with pytest.raises(EmbeddingError, match="synthetic embedding failure"):
+        CustomerMemoryService(
+            FakeAccess(),
+            object(),
+            FailingEmbeddings(),  # type: ignore[arg-type]
+        ).create_note(
+            customer_id=uuid4(),
+            actor_id=uuid4(),
+            text="Agreed to pay on Friday.",
+            note_type="collector",
+        )
+
+
+def test_note_is_not_saved_when_embedding_batch_is_malformed() -> None:
+    class MalformedEmbeddings:
+        def embed_passages(self, _passages: list[str]) -> list[list[float]]:
+            return []
+
+    class FakeAccess:
+        tenant_id = uuid4()
+
+        def insert(self, *_args, **_kwargs):
+            raise AssertionError("memory must not be inserted without an embedding")
+
+    with pytest.raises(EmbeddingError, match="invalid batch"):
+        CustomerMemoryService(
+            FakeAccess(),
+            object(),
+            MalformedEmbeddings(),  # type: ignore[arg-type]
+        ).create_note(
+            customer_id=uuid4(),
+            actor_id=uuid4(),
+            text="A synthetic note",
+            note_type="collector",
+        )
+
+
+def test_customer_note_text_is_trimmed_and_empty_text_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        CustomerNoteCreateRequest.model_validate({"text": "   "})
+
+    request = CustomerNoteCreateRequest.model_validate({"text": "  agreed  "})
+    assert request.text == "agreed"
+
+
+def test_retrieved_memory_rejects_non_customer_note_citation() -> None:
+    note_id = uuid4()
+    with pytest.raises(ValidationError):
+        RetrievedMemoryResponse.model_validate(
+            {
+                "id": note_id,
+                "customer_id": uuid4(),
+                "text": "Synthetic note",
+                "note_type": "collector",
+                "author_id": uuid4(),
+                "source": "ui",
+                "created_at": datetime.now(timezone.utc),
+                "relevance": 0.9,
+                "is_recent": True,
+                "citation": {"type": "document_chunk", "note_id": note_id},
+            }
+        )
 
 
 def test_promise_pending_before_grace_deadline() -> None:
