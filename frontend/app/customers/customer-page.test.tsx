@@ -1,0 +1,662 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AuthProvider } from "../components/auth-provider";
+import { LocaleProvider } from "../i18n/locale-provider";
+import { customerErrorKey } from "./customer-api";
+import CustomersPage from "./page";
+import CustomerProfileRoute from "./[customerId]/page";
+
+const customerId = "62a0b0c1-3a4b-4c5d-8e9f-0123456789ab";
+const authenticatedUser = {
+  id: "c7444fd9-912c-4a56-9330-a3b6b323a893",
+  tenant_id: "9f1d7b49-9e82-4c59-a586-793c858b00c8",
+  name: "Test Collector",
+  email: "collector@example.com",
+  role: "COLLECTOR",
+  created_at: "2026-11-29T10:00:00Z",
+};
+
+const customer = {
+  id: customerId,
+  tenant_id: authenticatedUser.tenant_id,
+  name: "Northstar Supplies",
+  phone: "+201000000000",
+  email: "accounts@example.test",
+  credit_limit: "125000.00",
+  payment_terms: "30 days",
+  tier: "strategic",
+  sales_rep: "Mariam Hassan",
+  assigned_collector: authenticatedUser.id,
+  preferred_channel: "whatsapp",
+  contact_person: "Omar Ali",
+  status: "active",
+  created_at: "2026-01-03T08:30:00Z",
+};
+
+const risk = {
+  id: "df6d1bc8-5035-4db4-bf1a-6ad38b852b07",
+  tenant_id: authenticatedUser.tenant_id,
+  customer_id: customerId,
+  score: 42,
+  level: "MEDIUM",
+  factors: [
+    {
+      factor: "days_overdue",
+      points: 12,
+      detail: "oldest overdue invoice is 20 days overdue",
+    },
+    {
+      factor: "historical_delay",
+      points: 8,
+      detail: "historical average delay 11 days",
+    },
+  ],
+  calculated_at: "2026-11-29T10:00:00Z",
+};
+
+const note = {
+  id: "45d61b5b-ddb0-4b9d-9c9b-e6dc5c09ed71",
+  tenant_id: authenticatedUser.tenant_id,
+  customer_id: customerId,
+  note_type: "collector",
+  text: "Asked for an updated payment date.",
+  author_id: authenticatedUser.id,
+  source: "ui",
+  created_at: "2026-11-28T15:15:00Z",
+  deleted_at: null,
+};
+
+const callResult = {
+  ...note,
+  id: "8a320ac3-4f66-45a1-b3bf-ae2c6fa84165",
+  note_type: "call_outcome",
+  text: "Customer will confirm with finance.",
+};
+
+const promise = {
+  id: "61b81a37-3a85-420d-a6bf-6befa26c7aa8",
+  tenant_id: authenticatedUser.tenant_id,
+  customer_id: customerId,
+  invoice_id: "472ce490-3471-4f5f-87fd-76a519639e59",
+  promised_amount: "500.00",
+  promise_date: "2026-12-10",
+  status: "pending",
+  source: "ui",
+  recorded_by: authenticatedUser.id,
+  created_at: "2026-11-28T15:30:00Z",
+  resolved_at: null,
+  deleted_at: null,
+};
+
+const invoiceList = {
+  report_date: "2026-12-02",
+  total_outstanding: "750.00",
+  overdue_amount: "750.00",
+  invoices: [
+    {
+      id: "472ce490-3471-4f5f-87fd-76a519639e59",
+      invoice_number: "INV-1001",
+      amount: "1000.00",
+      paid_amount: "250.00",
+      balance: "750.00",
+      due_date: "2026-11-20",
+      status: "open",
+      days_overdue: 12,
+    },
+  ],
+};
+
+const paymentHistory = [
+  {
+    id: "a7aa9515-891a-416f-853e-28bd7a3a0012",
+    invoice_id: "472ce490-3471-4f5f-87fd-76a519639e59",
+    invoice_number: "INV-1001",
+    amount: "250.00",
+    payment_date: "2026-11-25",
+    method: "bank_transfer",
+  },
+];
+
+const csrfToken = "a".repeat(64);
+const fetchMock = vi.fn<typeof fetch>();
+const { mockUsePathname, mockUseParams } = vi.hoisted(() => ({
+  mockUsePathname: vi.fn(),
+  mockUseParams: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: mockUsePathname,
+  useParams: mockUseParams,
+}));
+
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+}
+
+function renderPage(page: "directory" | "profile" = "profile") {
+  return render(
+    <LocaleProvider>
+      <AuthProvider>
+        {page === "directory" ? <CustomersPage /> : <CustomerProfileRoute />}
+      </AuthProvider>
+    </LocaleProvider>,
+  );
+}
+
+function installProfileResponses(
+  options: {
+    customerValue?: unknown;
+    riskValue?: unknown;
+    riskStatus?: number;
+    notesValue?: unknown;
+    callsValue?: unknown;
+    promisesValue?: unknown;
+    invoicesValue?: unknown;
+    paymentsValue?: unknown;
+    createFailure?: { status: number; code?: string };
+  } = {},
+) {
+  fetchMock.mockImplementation((input, init) => {
+    const url = String(input);
+    if (url === "/bff/auth/me") {
+      return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+    }
+    if (url === "/bff/customers") {
+      return Promise.resolve(
+        jsonResponse([options.customerValue ?? customer]),
+      );
+    }
+    if (url === `/bff/customers/${customerId}`) {
+      return Promise.resolve(jsonResponse(options.customerValue ?? customer));
+    }
+    if (url === `/bff/customers/${customerId}/risk`) {
+      if (options.riskStatus) {
+        return Promise.resolve(
+          jsonResponse({ detail: "Not found" }, options.riskStatus),
+        );
+      }
+      return Promise.resolve(jsonResponse(options.riskValue ?? risk));
+    }
+    if (url === `/bff/customers/${customerId}/invoices`) {
+      return Promise.resolve(jsonResponse(options.invoicesValue ?? invoiceList));
+    }
+    if (url === `/bff/customers/${customerId}/payments`) {
+      return Promise.resolve(
+        jsonResponse(options.paymentsValue ?? paymentHistory),
+      );
+    }
+    if (url === `/bff/customers/${customerId}/notes`) {
+      if (init?.method === "POST") {
+        if (options.createFailure) {
+          const headers: Record<string, string> = {};
+          if (options.createFailure.code) {
+            headers["X-Tahseel-Error-Code"] = options.createFailure.code;
+          }
+          return Promise.resolve(
+            jsonResponse(
+              { detail: "Request rejected" },
+              options.createFailure.status,
+              headers,
+            ),
+          );
+        }
+        return Promise.resolve(jsonResponse(note));
+      }
+      return Promise.resolve(jsonResponse(options.notesValue ?? [note]));
+    }
+    if (url === `/bff/customers/${customerId}/call-results`) {
+      if (init?.method === "POST") {
+        if (options.createFailure) {
+          const headers: Record<string, string> = {};
+          if (options.createFailure.code) {
+            headers["X-Tahseel-Error-Code"] = options.createFailure.code;
+          }
+          return Promise.resolve(
+            jsonResponse(
+              { detail: "Request rejected" },
+              options.createFailure.status,
+              headers,
+            ),
+          );
+        }
+        return Promise.resolve(jsonResponse(callResult));
+      }
+      return Promise.resolve(jsonResponse(options.callsValue ?? [callResult]));
+    }
+    if (url === `/bff/customers/${customerId}/promises`) {
+      if (init?.method === "POST") {
+        return Promise.resolve(
+          jsonResponse({
+            ...promise,
+            id: "c1b33b8d-22d1-48cb-9f7d-e4d4fae0aa20",
+            source: "ui",
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse(options.promisesValue ?? [promise]));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
+  fetchMock.mockReset();
+  mockUsePathname.mockReturnValue(`/customers/${customerId}`);
+  mockUseParams.mockReturnValue({ customerId });
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
+  vi.unstubAllGlobals();
+});
+
+describe("customer directory and profile", () => {
+  it("shows loading and empty states in the customer directory", async () => {
+    let resolveCustomers!: (response: Response) => void;
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url === "/bff/customers") {
+        return new Promise((resolve) => {
+          resolveCustomers = resolve;
+        });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderPage("directory");
+    expect(await screen.findByText("Loading customers...")).toBeTruthy();
+    await waitFor(() =>
+      expect(typeof resolveCustomers).toBe("function"),
+    );
+
+    resolveCustomers(jsonResponse([]));
+    expect(
+      await screen.findByText("No customers are available for your account."),
+    ).toBeTruthy();
+  });
+
+  it("renders a scoped customer link from the customer list", async () => {
+    installProfileResponses();
+    renderPage("directory");
+
+    const customerLink = await screen.findByRole("link", {
+      name: /Northstar Supplies/,
+    });
+    expect(customerLink.getAttribute("href")).toBe(`/customers/${customerId}`);
+    expect(screen.getByText("Tier: Strategic")).toBeTruthy();
+  });
+
+  it("renders financial records, risk, promise history, and gated values", async () => {
+    installProfileResponses();
+    renderPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "Northstar Supplies" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Active")).toBeTruthy();
+    expect(screen.getByText("Strategic")).toBeTruthy();
+    expect(screen.getByText("WhatsApp")).toBeTruthy();
+    expect(screen.getByText(/^EGP 125/)).toBeTruthy();
+    expect(screen.getAllByText(/EGP\s?750\.00/)).toHaveLength(3);
+    expect(screen.getAllByText("INV-1001")).toHaveLength(4);
+    expect(screen.getByText("bank_transfer")).toBeTruthy();
+    expect(screen.getByText("Human entry")).toBeTruthy();
+    expect(screen.getByText("The oldest overdue invoice is 20 days overdue.")).toBeTruthy();
+    expect(screen.getByRole("meter", { name: "Days overdue: 12 points" })).toBeTruthy();
+    expect(screen.getAllByText("Test Collector").length).toBeGreaterThan(0);
+    expect(screen.getByText("Customer will confirm with finance.")).toBeTruthy();
+    expect(screen.getByText("Pending")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Priority remains unavailable until T-015 defines an approved contract.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Save promise" }),
+    ).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      `/bff/customers/${customerId}/risk/recalculate`,
+      expect.anything(),
+    );
+    expect(
+      screen.getByLabelText("Details").getAttribute("maxlength"),
+    ).toBe("5000");
+  });
+
+  it("records a promise against a selected invoice without client-supplied provenance", async () => {
+    installProfileResponses();
+    renderPage();
+
+    const formHeading = await screen.findByRole("heading", {
+      name: "Record a payment promise",
+    });
+    const form = formHeading.closest("form");
+    expect(form).toBeTruthy();
+    await screen.findByRole("option", { name: /INV-1001/ });
+    fireEvent.change(screen.getByLabelText("Invoice"), {
+      target: { value: invoiceList.invoices[0].id },
+    });
+    fireEvent.change(screen.getByLabelText("Promised amount"), {
+      target: { value: "500.00" },
+    });
+    fireEvent.change(screen.getByLabelText("Promise date"), {
+      target: { value: "2026-12-10" },
+    });
+    fireEvent.submit(form as HTMLFormElement);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/bff/customers/${customerId}/promises`,
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            invoice_id: invoiceList.invoices[0].id,
+            promised_amount: "500.00",
+            promise_date: "2026-12-10",
+          }),
+        }),
+      );
+    });
+    expect(await screen.findByText("Promise recorded.")).toBeTruthy();
+  });
+
+  it("shows empty history and an unavailable risk state without inventing values", async () => {
+    installProfileResponses({
+      riskStatus: 404,
+      notesValue: [],
+      callsValue: [],
+      promisesValue: [],
+      invoicesValue: {
+        ...invoiceList,
+        total_outstanding: "0.00",
+        overdue_amount: "0.00",
+        invoices: [],
+      },
+      paymentsValue: [],
+    });
+    renderPage();
+
+    expect(await screen.findByText("No risk score is currently recorded.")).toBeTruthy();
+    expect(
+      screen.getByText("No notes or call results have been recorded."),
+    ).toBeTruthy();
+    expect(screen.getByText("No promises to pay have been recorded.")).toBeTruthy();
+  });
+
+  it("submits a trimmed call result with CSRF and shows the returned memory", async () => {
+    installProfileResponses();
+    renderPage();
+
+    const select = await screen.findByLabelText("Entry type");
+    fireEvent.change(select, { target: { value: "call-result" } });
+    fireEvent.change(screen.getByLabelText("Details"), {
+      target: { value: "  Confirmed by finance  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
+
+    expect(await screen.findByText("Call result saved.")).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(([url, init]) => {
+        const headers = new Headers(init?.headers);
+        return (
+          String(url) === `/bff/customers/${customerId}/call-results` &&
+          init?.method === "POST" &&
+          headers.get("X-CSRF-Token") === csrfToken &&
+          init.body === JSON.stringify({ text: "Confirmed by finance" })
+        );
+      }),
+    ).toBe(true);
+    expect(screen.getByText("Customer will confirm with finance.")).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url) === `/bff/customers/${customerId}/promises` &&
+          init?.method === "POST",
+      ),
+    ).toBe(false);
+  });
+
+  it("reports CSRF rejection separately from customer-access permission failures", async () => {
+    installProfileResponses({
+      createFailure: { status: 403, code: "csrf_invalid" },
+    });
+    renderPage();
+
+    const textarea = await screen.findByLabelText("Details");
+    fireEvent.change(textarea, { target: { value: "A customer update" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
+
+    expect(
+      await screen.findByText(
+        "Your security token is missing or could not be verified. Refresh the page and try again.",
+      ),
+    ).toBeTruthy();
+    expect(customerErrorKey(403)).toBe("customers.error.forbidden");
+    expect(customerErrorKey(403, "csrf_invalid")).toBe(
+      "customers.form.error.csrf",
+    );
+  });
+
+  it("explains a missing CSRF cookie and does not send the memory write", async () => {
+    installProfileResponses();
+    renderPage();
+
+    const textarea = await screen.findByLabelText("Details");
+    document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
+    fireEvent.change(textarea, { target: { value: "A customer update" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
+
+    expect(
+      await screen.findByText(
+        "Your security token is missing or could not be verified. Refresh the page and try again.",
+      ),
+    ).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url) === `/bff/customers/${customerId}/notes` &&
+          init?.method === "POST",
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps profile actions tabbable and in a predictable keyboard order", async () => {
+    installProfileResponses();
+    renderPage();
+
+    const backLink = await screen.findByRole("link", {
+      name: "Back to customers",
+    });
+    const entryType = await screen.findByLabelText("Entry type");
+    const details = screen.getByLabelText("Details");
+    const saveButton = screen.getByRole("button", { name: "Save entry" });
+    const controls = [backLink, entryType, details, saveButton];
+
+    expect(controls.map((control) => control.tabIndex)).toEqual([
+      0, 0, 0, 0,
+    ]);
+    for (const control of controls) {
+      control.focus();
+      expect(document.activeElement).toBe(control);
+    }
+    for (let index = 0; index < controls.length - 1; index += 1) {
+      expect(
+        Boolean(
+          controls[index].compareDocumentPosition(controls[index + 1]) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("rejects whitespace-only entries and preserves text after an API failure", async () => {
+    installProfileResponses();
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url === `/bff/customers/${customerId}/notes` && init?.method === "POST") {
+        return Promise.resolve(jsonResponse({ detail: "Invalid entry" }, 422));
+      }
+      if (url === "/bff/customers") {
+        return Promise.resolve(jsonResponse([customer]));
+      }
+      if (url === `/bff/customers/${customerId}`) {
+        return Promise.resolve(jsonResponse(customer));
+      }
+      if (url === `/bff/customers/${customerId}/risk`) {
+        return Promise.resolve(jsonResponse(risk));
+      }
+      if (url === `/bff/customers/${customerId}/notes`) {
+        return Promise.resolve(jsonResponse([note]));
+      }
+      if (url === `/bff/customers/${customerId}/call-results`) {
+        return Promise.resolve(jsonResponse([callResult]));
+      }
+      if (url === `/bff/customers/${customerId}/promises`) {
+        return Promise.resolve(jsonResponse([promise]));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    renderPage();
+
+    const textarea = await screen.findByLabelText("Details");
+    const form = textarea.closest("form");
+    if (!form) {
+      throw new Error("Expected customer memory form");
+    }
+    fireEvent.change(textarea, { target: { value: "   " } });
+    fireEvent.submit(form);
+    expect(await screen.findByText("Enter details before saving.")).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url) === `/bff/customers/${customerId}/notes` &&
+          init?.method === "POST",
+      ),
+    ).toBe(false);
+
+    fireEvent.change(textarea, { target: { value: "Keep this after failure" } });
+    fireEvent.submit(form);
+    expect(
+      await screen.findByText(
+        "The request could not be validated. Check the information and try again.",
+      ),
+    ).toBeTruthy();
+    expect(textarea).toHaveProperty("value", "Keep this after failure");
+  });
+
+  it("prevents duplicate submissions while a note request is pending", async () => {
+    installProfileResponses();
+    let resolvePost!: (response: Response) => void;
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url === `/bff/customers/${customerId}/notes` && init?.method === "POST") {
+        return new Promise((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      if (url === "/bff/customers") {
+        return Promise.resolve(jsonResponse([customer]));
+      }
+      if (url === `/bff/customers/${customerId}`) {
+        return Promise.resolve(jsonResponse(customer));
+      }
+      if (url === `/bff/customers/${customerId}/risk`) {
+        return Promise.resolve(jsonResponse(risk));
+      }
+      if (url === `/bff/customers/${customerId}/notes`) {
+        return Promise.resolve(jsonResponse([note]));
+      }
+      if (url === `/bff/customers/${customerId}/call-results`) {
+        return Promise.resolve(jsonResponse([callResult]));
+      }
+      if (url === `/bff/customers/${customerId}/promises`) {
+        return Promise.resolve(jsonResponse([promise]));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    renderPage();
+
+    const textarea = await screen.findByLabelText("Details");
+    fireEvent.change(textarea, { target: { value: "Add a note" } });
+    const form = textarea.closest("form");
+    if (!form) {
+      throw new Error("Expected customer memory form");
+    }
+    fireEvent.submit(form);
+
+    const pendingButton = await screen.findByRole("button", {
+      name: "Saving...",
+    });
+    expect(pendingButton.hasAttribute("disabled")).toBe(true);
+    fireEvent.submit(form);
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) =>
+          String(url) === `/bff/customers/${customerId}/notes` &&
+          init?.method === "POST",
+      ),
+    ).toHaveLength(1);
+
+    resolvePost(jsonResponse(note));
+    expect(await screen.findByText("Note saved.")).toBeTruthy();
+  });
+
+  it("switches the profile to Arabic and RTL", async () => {
+    installProfileResponses();
+    renderPage();
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch language to Arabic" }),
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "ملف العميل" }),
+    ).toBeTruthy();
+    expect(screen.getByText("استراتيجي")).toBeTruthy();
+    expect(screen.getByText("نشط")).toBeTruthy();
+    expect(screen.getByText("واتساب")).toBeTruthy();
+    expect(screen.getAllByText("الفاتورة")).toHaveLength(4);
+    expect(screen.getByText("طريقة السداد")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("heading", { name: "ملف العميل" })
+        .closest(".app-shell")
+        ?.getAttribute("dir"),
+    ).toBe("rtl");
+    expect(
+      within(screen.getByRole("navigation", { name: "التنقل الرئيسي" }))
+        .getByRole("link", { name: "العملاء" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+  });
+});

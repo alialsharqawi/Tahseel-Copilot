@@ -1,12 +1,20 @@
+// @vitest-environment node
+
 import { describe, expect, it } from "vitest";
 
-import { formatCurrency, formatDate, formatNumber } from "./formatters";
+import {
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatNumber,
+} from "./formatters";
 
 describe("locale formatters", () => {
   it("uses Western digits for Arabic numbers, dates, and EGP currency", () => {
     const formattedValues = [
       formatNumber(1234567.89, "ar"),
       formatDate(new Date("2026-01-02T00:00:00.000Z"), "ar"),
+      formatDateTime(new Date("2026-01-02T12:30:00.000Z"), "ar"),
       formatCurrency(310000, "ar"),
     ];
 
@@ -25,6 +33,15 @@ describe("locale formatters", () => {
         numberingSystem: "latn",
         dateStyle: "medium",
       }).format(new Date("2026-01-02T00:00:00.000Z")),
+    );
+    expect(
+      formatDateTime(new Date("2026-01-02T12:30:00.000Z"), "en"),
+    ).toBe(
+      new Intl.DateTimeFormat("en-EG", {
+        numberingSystem: "latn",
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date("2026-01-02T12:30:00.000Z")),
     );
     expect(formatCurrency(310000, "ar")).toBe(
       new Intl.NumberFormat("ar-EG", {

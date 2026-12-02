@@ -67,3 +67,9 @@ Repository contribution evidence is based on merged pull requests and issue clos
 | 26 November 2026 | Mariam Abd Elhady | T-013: receivables engine implementation and edge-case review |
 | 28 November 2026 | Mariam Abd Elhady | T-013 merged with Decimal calculations and focused validation tests |
 | 28 November 2026 | Zainab Hazem | T-016: tenant settings and policy-rule services |
+
+### Work in progress (not merged)
+
+| Date | Member | Contribution |
+|---|---|---|
+| 1 December 2026 | Mariam Abd Elhady | T-064 customer directory/profile, bilingual enum labels, and focused accessibility/responsive tests; not merged and no PR submitted |

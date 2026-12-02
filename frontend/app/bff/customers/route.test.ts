@@ -47,6 +47,7 @@ describe("GET /bff/customers", () => {
 
     expect(response.status).toBe(200);
     expect(mockFetchBackend).toHaveBeenCalledWith("/api/v1/customers", {
+      method: "GET",
       headers: {
         Accept: "application/json",
         Authorization: "Bearer valid-token",

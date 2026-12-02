@@ -230,6 +230,39 @@ class CustomerSummaryResponse(BaseModel):
     created_at: datetime
 
 
+class CustomerInvoiceResponse(BaseModel):
+    """Invoice row and as-of receivables values for a customer profile."""
+
+    id: UUID
+    invoice_number: str
+    amount: DecimalString
+    paid_amount: DecimalString
+    balance: DecimalString | None
+    due_date: date
+    status: Literal["open", "paid", "disputed"]
+    days_overdue: int | None
+
+
+class CustomerInvoiceListResponse(BaseModel):
+    """Customer invoice rows plus T-013 totals as of the reported date."""
+
+    report_date: date
+    total_outstanding: DecimalString
+    overdue_amount: DecimalString
+    invoices: list[CustomerInvoiceResponse]
+
+
+class CustomerPaymentResponse(BaseModel):
+    """Payment history row linked to its tenant-scoped invoice."""
+
+    id: UUID
+    invoice_id: UUID
+    invoice_number: str
+    amount: DecimalString
+    payment_date: date
+    method: str
+
+
 class PolicyDocumentType(str, Enum):
     CREDIT_POLICY = "credit_policy"
     COLLECTION_POLICY = "collection_policy"
@@ -469,6 +502,7 @@ class PromiseResponse(MemoryStrictSchema):
     promised_amount: DecimalString
     promise_date: date
     status: Literal["pending", "kept", "broken"]
+    source: Literal["ui", "import"] | None
     recorded_by: UUID
     created_at: datetime
     resolved_at: datetime | None

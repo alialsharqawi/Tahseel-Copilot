@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import CustomersPage from "./page";
@@ -13,12 +13,6 @@ const user = {
   role: "COLLECTOR",
   created_at: "2026-12-01T10:00:00Z",
 };
-const customers = [
-  { id: "123e4567-e89b-12d3-a456-426614174001", name: "Customer One" },
-  { id: "123e4567-e89b-12d3-a456-426614174002", name: "Customer Two" },
-];
-const noteId = "223e4567-e89b-12d3-a456-426614174003";
-const csrfToken = "a".repeat(64);
 const fetchMock = vi.fn<typeof fetch>();
 const { mockUsePathname } = vi.hoisted(() => ({
   mockUsePathname: vi.fn(),
@@ -28,294 +22,49 @@ vi.mock("next/navigation", () => ({
   usePathname: mockUsePathname,
 }));
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
-    status,
+    status: 200,
     headers: { "Content-Type": "application/json" },
   });
 }
 
-function answer(customerId: string, text: string) {
-  return {
-    answer: `Relevant customer notes:\n- ${text}`,
-    status: "completed",
-    agent_run_id: "323e4567-e89b-12d3-a456-426614174004",
-    memories_used: [
-      {
-        id: noteId,
-        customer_id: customerId,
-        text,
-        note_type: "collector",
-        author_id: user.id,
-        source: "ui",
-        created_at: "2026-12-01T10:00:00Z",
-        relevance: 0.9,
-        is_recent: true,
-        citation: { type: "customer_note", note_id: noteId },
-      },
-    ],
-  };
-}
-
-function renderCustomersPage() {
-  return render(
-    <LocaleProvider>
-      <AuthProvider>
-        <CustomersPage />
-      </AuthProvider>
-    </LocaleProvider>,
-  );
-}
-
-function mockAuthenticatedCustomers(list: unknown = customers) {
+beforeEach(() => {
+  window.localStorage.clear();
+  fetchMock.mockReset();
+  mockUsePathname.mockReturnValue("/customers");
   fetchMock.mockImplementation((input) => {
     const url = String(input);
     if (url === "/bff/auth/me") {
       return Promise.resolve(jsonResponse({ user }));
     }
     if (url === "/bff/customers") {
-      return Promise.resolve(jsonResponse(list));
+      return Promise.resolve(jsonResponse([]));
     }
     return Promise.reject(new Error(`Unexpected request: ${url}`));
   });
-}
-
-beforeEach(() => {
-  window.localStorage.clear();
-  document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
-  document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
-  fetchMock.mockReset();
-  mockUsePathname.mockReturnValue("/customers");
   vi.stubGlobal("fetch", fetchMock);
 });
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
-  document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
   vi.unstubAllGlobals();
 });
 
 describe("CustomersPage", () => {
-  it("shows loading and empty states", async () => {
-    let resolveCustomers!: (response: Response) => void;
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ user }))
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveCustomers = resolve;
-          }),
-      );
+  it("links the customer directory to the preserved cited-memory workflow", async () => {
+    render(
+      <LocaleProvider>
+        <AuthProvider>
+          <CustomersPage />
+        </AuthProvider>
+      </LocaleProvider>,
+    );
 
-    renderCustomersPage();
-
-    expect(await screen.findByText("Loading your customers…")).toBeTruthy();
-    await waitFor(() => expect(resolveCustomers).toBeTypeOf("function"));
-    resolveCustomers(jsonResponse([]));
-    expect(await screen.findByText("No accessible customers are available.")).toBeTruthy();
+    const recallLink = await screen.findByRole("link", {
+      name: "Ask about a previous customer agreement.",
+    });
+    expect(recallLink.getAttribute("href")).toBe("/customers/recall");
   });
-
-  it("shows a customer-list error and retries successfully", async () => {
-    let customerRequests = 0;
-    fetchMock.mockImplementation((input) => {
-      const url = String(input);
-      if (url === "/bff/auth/me") return Promise.resolve(jsonResponse({ user }));
-      if (url === "/bff/customers") {
-        customerRequests += 1;
-        return Promise.resolve(
-          customerRequests === 1
-            ? jsonResponse({ detail: "Unavailable" }, 503)
-            : jsonResponse(customers),
-        );
-      }
-      return Promise.reject(new Error(`Unexpected request: ${url}`));
-    });
-
-    renderCustomersPage();
-
-    expect(await screen.findByText("Customers could not be loaded. Try again.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("option", { name: "Customer One" })).toBeTruthy();
-  });
-
-  it("asks the selected customer and displays only its valid cited memory", async () => {
-    let askCount = 0;
-    fetchMock.mockImplementation((input, init) => {
-      const url = String(input);
-      if (url === "/bff/auth/me") return Promise.resolve(jsonResponse({ user }));
-      if (url === "/bff/customers") {
-        return Promise.resolve(jsonResponse(customers));
-      }
-      if (url === `/bff/customers/${customers[1].id}/agent/ask`) {
-        askCount += 1;
-        expect(JSON.parse(String(init?.body))).toEqual({
-          query: "What did we agree?",
-          language: askCount === 1 ? "English" : "Arabic",
-        });
-        expect(new Headers(init?.headers).get("X-CSRF-Token")).toBe(csrfToken);
-        return Promise.resolve(
-          jsonResponse(answer(customers[1].id, "Agreed to pay on Friday.")),
-        );
-      }
-      return Promise.reject(new Error(`Unexpected request: ${url}`));
-    });
-
-    renderCustomersPage();
-    await screen.findByRole("option", { name: "Customer Two" });
-    expect(screen.getByRole("main").getAttribute("dir")).toBe("ltr");
-    fireEvent.change(screen.getByLabelText("Customer"), {
-      target: { value: customers[1].id },
-    });
-    fireEvent.change(screen.getByLabelText("Ask about a previous agreement"), {
-      target: { value: "What did we agree?" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Ask the agent" }));
-
-    await waitFor(() => {
-      expect(document.querySelector(".memory-answer-text")?.textContent).toContain(
-        "Agreed to pay on Friday.",
-      );
-    });
-    expect(document.querySelector(".memory-citation")?.textContent).toContain(noteId);
-    expect(
-      screen.getByRole("link", { name: `customer_note: ${noteId}` }).getAttribute("href"),
-    ).toBe(`#note-${noteId}`);
-
-    fireEvent.click(screen.getByRole("button", { name: "Switch language to Arabic" }));
-    await waitFor(() => {
-      expect(screen.getByRole("main").getAttribute("dir")).toBe("rtl");
-      expect(screen.getByRole("main").getAttribute("lang")).toBe("ar");
-    });
-    fireEvent.click(screen.getByRole("button", { name: "اسأل المساعد" }));
-    await waitFor(() => expect(askCount).toBe(2));
-  });
-
-  it("ignores an in-flight answer after switching customers", async () => {
-    let resolveFirst!: (response: Response) => void;
-    let resolveSecond!: (response: Response) => void;
-    const askSignals: AbortSignal[] = [];
-    fetchMock.mockImplementation((input, init) => {
-      const url = String(input);
-      if (url === "/bff/auth/me") return Promise.resolve(jsonResponse({ user }));
-      if (url === "/bff/customers") return Promise.resolve(jsonResponse(customers));
-      if (url.endsWith("/agent/ask")) {
-        askSignals.push(init?.signal as AbortSignal);
-        return new Promise((resolve) => {
-          if (url.includes(customers[0].id)) resolveFirst = resolve;
-          else resolveSecond = resolve;
-        });
-      }
-      return Promise.reject(new Error(`Unexpected request: ${url}`));
-    });
-
-    renderCustomersPage();
-    await screen.findByRole("option", { name: "Customer Two" });
-    fireEvent.change(screen.getByLabelText("Ask about a previous agreement"), {
-      target: { value: "What did we agree?" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Ask the agent" }));
-
-    fireEvent.change(screen.getByLabelText("Customer"), {
-      target: { value: customers[1].id },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Ask the agent" }));
-    expect(askSignals[0].aborted).toBe(true);
-
-    resolveSecond(jsonResponse(answer(customers[1].id, "Customer Two note.")));
-    await waitFor(() => {
-      expect(document.querySelector(".memory-answer-text")?.textContent).toContain(
-        "Customer Two note.",
-      );
-    });
-    resolveFirst(jsonResponse(answer(customers[0].id, "Stale Customer One note.")));
-    await waitFor(() => {
-      expect(document.querySelector(".memory-answer-text")?.textContent).not.toContain(
-        "Stale Customer One note.",
-      );
-    });
-  });
-
-  it("returns to the sign-in view after a customer request returns 401", async () => {
-    let sessionRequests = 0;
-    fetchMock.mockImplementation((input) => {
-      const url = String(input);
-      if (url === "/bff/auth/me") {
-        sessionRequests += 1;
-        return Promise.resolve(
-          sessionRequests === 1
-            ? jsonResponse({ user })
-            : jsonResponse({ detail: "Unauthorized" }, 401),
-        );
-      }
-      if (url === "/bff/customers") {
-        return Promise.resolve(jsonResponse({ detail: "Unauthorized" }, 401));
-      }
-      return Promise.reject(new Error(`Unexpected request: ${url}`));
-    });
-
-    renderCustomersPage();
-
-    expect(
-      await screen.findByText("Sign in to view the executive dashboard."),
-    ).toBeTruthy();
-  });
-
-  it("shows a clear authorization error when customer memory returns 403", async () => {
-    fetchMock.mockImplementation((input) => {
-      const url = String(input);
-      if (url === "/bff/auth/me") return Promise.resolve(jsonResponse({ user }));
-      if (url === "/bff/customers") return Promise.resolve(jsonResponse(customers));
-      if (url.endsWith("/agent/ask")) {
-        return Promise.resolve(jsonResponse({ detail: "Forbidden" }, 403));
-      }
-      return Promise.reject(new Error(`Unexpected request: ${url}`));
-    });
-
-    renderCustomersPage();
-    await screen.findByRole("option", { name: "Customer Two" });
-    fireEvent.change(screen.getByLabelText("Ask about a previous agreement"), {
-      target: { value: "What did we agree?" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Ask the agent" }));
-
-    expect(await screen.findByText("You do not have access to this customer.")).toBeTruthy();
-  });
-
-  it.each(["customer", "note"])(
-    "rejects citations for a different %s",
-    async (invalidPart) => {
-      mockAuthenticatedCustomers();
-      const forged = answer(customers[0].id, "Forged citation content.");
-      if (invalidPart === "customer") {
-        forged.memories_used[0].customer_id = customers[1].id;
-      } else {
-        forged.memories_used[0].citation.note_id =
-          "323e4567-e89b-12d3-a456-426614174005";
-      }
-      fetchMock.mockImplementation((input) => {
-        const url = String(input);
-        if (url === "/bff/auth/me") {
-          return Promise.resolve(jsonResponse({ user }));
-        }
-        if (url === "/bff/customers") {
-          return Promise.resolve(jsonResponse(customers));
-        }
-        if (url.endsWith("/agent/ask")) {
-          return Promise.resolve(jsonResponse(forged));
-        }
-        return Promise.reject(new Error(`Unexpected request: ${url}`));
-      });
-
-      renderCustomersPage();
-      await screen.findByRole("option", { name: "Customer Two" });
-      fireEvent.change(screen.getByLabelText("Ask about a previous agreement"), {
-        target: { value: "What did we agree?" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Ask the agent" }));
-
-      expect(await screen.findByRole("alert")).toBeTruthy();
-      expect(screen.queryByText("Forged citation content.")).toBeNull();
-    },
-  );
 });

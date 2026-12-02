@@ -239,6 +239,7 @@ class PromiseToPay(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "promises_to_pay"
     __table_args__ = (
         _enum_check("status", ("pending", "kept", "broken")),
+        _enum_check("source", ("ui", "import")),
         Index(
             "ix_promises_to_pay_tenant_customer_deleted",
             "tenant_id",
@@ -285,6 +286,7 @@ class PromiseToPay(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     )
     promise_date: Mapped[date] = mapped_column(Date, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)
     recorded_by: Mapped[UUID] = mapped_column(
         PostgreSQLUUID(as_uuid=True),
         ForeignKey("users.id"),

@@ -3,6 +3,15 @@
 **Last updated:** 2 December 2026
 **Phase:** P1 setup and data foundation is substantially complete; P2 is under way and the Core vertical slice is not yet complete. The checked-out `origin/main` history includes PR #111 (T-045 Customer Memory API), PR #112 (T-014 risk scoring), and PR #113 (T-017 cash forecasting). T-013 receivables, T-016 tenant settings, T-041 policy ingestion, and T-042 policy retrieval are also complete. D47 and the T-099/T-100 backlog rows merged in PR #104. The Core vertical slice still needs priority, import, agent orchestration/tools, memory recall, drafts, approval, tasks, and key customer/queue screens. **Final defense: Tuesday, 15 December 2026.**
 
+## T-064 PR #120 completion pass (2 December 2026)
+
+- T-100 (PR #115) is merged. The local `feat/T-064-customer-profile` branch is synced with `origin/main` at `1c500ee`; T-046 recall and embedding contracts are present.
+- D55 approves read-only, customer-scoped invoice and payment APIs. The invoice response uses T-013 for report-date totals, balances, paid amounts, and days overdue; no browser-side financial calculation is added.
+- D56 records the maintainer-confirmed promise source contract: `ui` for human UI/API entry, `import` for data import, and null for legacy records with no backfill. The migration and profile promise form assign/retain provenance by trusted write path; the request does not accept a client-selected source. Priority remains unavailable pending T-015 / Issue #44.
+- Invoice/payment APIs, bilingual ledger display, promise source response, and invoice-selected promise creation are implemented and covered. PR #120 remains a Draft; no PR metadata, remote branch, or merge state has been changed in this pass.
+- Validation: backend Ruff lint and format passed; full suite **466 passed, 23 skipped, 2 warnings** (PostgreSQL integration skips require `TEST_DATABASE_URL`). Focused migration/model/promise API tests: **6 passed**. Frontend customer/API tests: **3 files, 28 tests passed**; full suite: **24 files, 165 tests passed**; ESLint, `npx tsc --noEmit`, and production build passed. The frontend package has no `typecheck` script, so TypeScript was checked directly with `npx tsc --noEmit`. `git diff --check` passed. No changes were committed or pushed; PR #120 remains a Draft.
+- Completion-pass files changed: `backend/api/v1/customer_financials.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/api/v1/customer_memory.py`, `backend/db/models.py`, `backend/services/customer_memory.py`, migration `backend/alembic/versions/0007_promise_source_provenance.py`, backend API/model/memory/seed tests and `backend/scripts/seed_demo.py`; `frontend/app/bff/customers/[customerId]/[resource]/route.ts` and its test, `frontend/app/customers/[customerId]/page.tsx`, `frontend/app/customers/customer-data.ts` and tests, `frontend/app/customers/customer-page.test.tsx`, `frontend/app/globals.css` and tests, `frontend/app/i18n/dictionaries.ts`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
+
 ## T-046 acceptance verification (1 December 2026; `feat/T-046-note-recall`)
 
 - Verification hardening is committed on the feature branch. T-046 is **not declared complete**.
@@ -379,3 +388,43 @@ These came from a second AI critique (run against a stale `main`) and were re-ve
 - Remaining P1 work should follow issue dependencies: validate T-012 against PostgreSQL in CI, then continue with synthetic receivables data and the overdue/risk engine.
 - TEAM.md now records 21 merged pull requests and current contribution evidence across all five members.
 - SECURITY.md now distinguishes required security controls from controls that are not yet implemented or verified, including RBAC and tenant isolation.
+
+## T-064 customer profile implementation (2 December 2026)
+
+- Added the customer directory and profile within the existing T-100 shell. The UI uses the tenant/assignment-scoped customer and risk APIs, and T-045 notes, call-result, and promise-history endpoints through authenticated, no-store BFF routes.
+- Added human-submitted note and call-result forms with CSRF protection, validation, pending/success/error feedback, and visible author/source/timestamp data. Promise statuses are displayed as returned by the backend; the frontend does not recalculate them.
+- At the initial profile implementation, invoice/payment records and customer receivables totals were unavailable. The later completion pass adds scoped invoice/payment reads and T-013 report-date totals; purchases, dispute details, and customer-linked policies remain unavailable. Promise creation remains gated pending provenance clarification, and the AI recommendation panel remains outside this task's scope.
+- D54 records the T-064 boundaries and is amended by D55 for read-only invoice/payment access; D51 remains the T-043 orchestrator decision. Customer status, tier, and preferred-channel values use the backend enums and have English/Arabic labels. CSRF rejections are distinguished from customer-access permission failures in the BFF response and form feedback.
+- At initial profile implementation, FR-14/AC-009 promise source provenance was unresolved: `invoice_id` identified the associated invoice but not how it was captured. D56 now defines the channel semantics and the migration preserves legacy rows as null.
+- Validation: `npm test -- --maxWorkers=1` passed (**20 files, 145 tests**) under Node 24.15.0; `npm run lint`, `npx tsc --noEmit`, `npm run build`, and `git diff --check` passed. A default parallel `npm test` run hit a timing race in the unchanged `frontend/app/dashboard/page.test.tsx` pending-response test (`resolveDashboard` was not assigned when called); the full serial suite passes, and that unrelated test was not changed.
+- Files changed:
+  - `frontend/app/bff/customers/proxy.ts`
+  - `frontend/app/bff/customers/route.ts`
+  - `frontend/app/bff/customers/[customerId]/route.ts`
+  - `frontend/app/bff/customers/[customerId]/[resource]/route.ts`
+  - `frontend/app/bff/customers/[customerId]/[resource]/route.test.ts`
+  - `frontend/app/customers/customer-data.ts`
+  - `frontend/app/customers/customer-data.test.ts`
+  - `frontend/app/customers/customer-api.ts`
+  - `frontend/app/customers/customer-page-frame.tsx`
+  - `frontend/app/customers/page.tsx`
+  - `frontend/app/customers/customer-page.test.tsx`
+  - `frontend/app/customers/[customerId]/page.tsx`
+  - `frontend/app/globals.css`
+  - `frontend/app/globals.css.test.ts`
+  - `frontend/app/i18n/dictionaries.ts`
+  - `frontend/app/i18n/formatters.ts`
+  - `frontend/app/i18n/formatters.test.ts`
+  - `docs/governance/Tahseel_AI_Decision_Log.md`
+  - `TEAM.md`
+  - `PROJECT_STATUS.md`
+
+## T-064 pre-flight synchronization (2 December 2026; local feature branch)
+
+- Reconciled `origin/main` into `feat/T-064-customer-profile` locally, resolving the Decision Log and customer BFF/directory conflicts without discarding either branch's work. The T-064 customer directory remains at `/customers`; the existing T-046 cited-memory question workflow is retained at `/customers/recall` and linked from the directory.
+- Restored T-046's reviewed `memory_retrieval.py`, `memory_tool.py`, `/recall`, and `/agent/ask` contracts from `main`. Customer-memory note creation accepts an embedding service and writes note embeddings.
+- D54/D55 record the T-064 scope and approved read-only financial access; D56 resolves promise provenance and adds the nullable source column without a legacy backfill. `invoice_id` remains linkage, not provenance. Priority remains unavailable pending T-015 (Issue #44); the UI does not calculate it.
+- PR #120 remains a draft and partial implementation. The main-to-feature merge is resolved in the local worktree but remains uncommitted; no push or merge to `main` was performed. Review and maintainer clarification are still required.
+- Backend baseline on Python 3.11.15: `ruff check .` and `ruff format --check .` passed; `pytest tests -q` reported **462 passed, 23 skipped, 2 warnings**. All 23 skips explicitly require `TEST_DATABASE_URL` for PostgreSQL integration. The focused T-064/T-046/auth/tenant suites reported **71 passed, 15 skipped, 2 warnings**.
+- Frontend baseline on Node 24.22.3: serial tests reported **24 files, 160 tests passed**; ESLint, TypeScript, and production build passed. `git diff --check` passed.
+- Files changed in the local reconciliation: `CONTRIBUTING.md`, `README.md`, `PROJECT_STATUS.md`, `backend/api/v1/customer_memory.py`, `backend/api/v1/schemas.py`, `backend/db/tenant_access.py`, `backend/services/agent_orchestrator.py`, `backend/services/customer_memory.py`, `backend/services/memory_retrieval.py`, `backend/services/memory_tool.py`, `backend/tests/test_agent_orchestrator.py`, `backend/tests/test_auth_and_roles.py`, `backend/tests/test_customer_memory.py`, `backend/tests/test_customer_memory_postgres.py`, `backend/tests/test_memory_retrieval.py`, `backend/tests/test_memory_tool.py`, `backend/tests/test_tenant_access.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Customer_Memory_Recall.md`, `docs/technical/Tahseel_AI_PRD.md`, `evals/memory/README.md`, `evals/memory/evaluate_memory_retrieval.py`, `evals/memory/recall_quality_cases.json`, `frontend/app/bff/customers/route.ts`, `frontend/app/bff/customers/route.test.ts`, `frontend/app/bff/customers/[customerId]/agent/ask/route.ts`, `frontend/app/bff/customers/[customerId]/agent/ask/route.test.ts`, `frontend/app/customers/page.tsx`, `frontend/app/customers/page.test.tsx`, `frontend/app/customers/recall/page.tsx`, `frontend/app/customers/recall/page.test.tsx`, `frontend/app/globals.css`, and `frontend/app/i18n/dictionaries.ts`.

@@ -2,13 +2,13 @@
 
 **Purpose:** A record of every major fork we faced, what we chose, what we did not choose, and why. It can be turned directly into the "Design Decisions" section of the documentation.
 
-**Status:** Last updated 2 December 2026 (T-046 customer-memory recall governance; consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
+**Status:** Last updated 2 December 2026 (T-046 customer-memory recall governance; consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved; section O: D51 T-043 orchestration, section Q: D53 T-046 memory recall, and section R: D54/D55 T-064 profile boundaries and financial reads, D56 promise provenance). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
 
 **Final goals every decision serves**
 1. **Highest possible score on the capstone rubric:** System Architecture 20%, UI & Dashboard 15%, RAG & Memory 15%, Code Quality 15%, Presentation 15%, Real-World Value 10%, Team Collaboration 10%.
 2. **A project that can continue as a product and a service** without claims we cannot prove.
 
-**Origin tags:** `[Ali]` decided by Ali or taken from the PRD. `[Proposed]` proposed by Claude and accepted in discussion. `[Delegated]` Ali asked Claude to decide; Ali can override.
+**Origin tags:** `[Ali]` decided by Ali or taken from the PRD. `[Proposed]` proposed by Claude and accepted in discussion. `[Delegated]` Ali asked Claude to decide; Ali can override. `[User-confirmed]` explicitly confirmed by the user in the task conversation.
 
 **Companions:** `Tahseel_AI_Final_Concept.md` (scope), `Tahseel_AI_PRD.md` (detailed specification), `Tahseel_AI_Technical_Strength.md`, `Tahseel_AI_Business_Strength.md`, `Tahseel_AI_Final_Pitch.md`, `CONTRIBUTING.md` (how we work), `docs/team/` (team system and backlog), and `docs/lms/parts/` (submitted project documentation chapters). Which document owns which topic is defined in D35.
 
@@ -544,6 +544,8 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Why:** FR-19 requires every number in an answer to come from a tool result with a post-check; D13 requires a plain, fully logged loop; D27 requires honesty that provenance is not correctness; tenant isolation, authorization, append-only audit, and no-consequential-action rules are non-negotiable; numeric matching is exact and conservative so ambiguous values fail closed instead of being silently rewritten; audit privacy keeps sensitive values out of append-only records.
 - **Consequences:** `backend/services/number_check.py`, `backend/services/tool_registry.py`, `backend/services/tool_logging.py`, `backend/services/agent_orchestrator.py` implement T-043; FR-19 wording in `docs/lms/parts/03_Requirements_and_Stakeholders.md` and PRD sections 13 and 26 are synchronized; agent evaluation cases are added under `evals/agent/` and referenced in PRD section 26; draft `T043_*.md` artifacts are not requirements and their earlier "unresolved"/"not decided" notes on these points are superseded by this entry; retention/redaction policy, exact status-string vocabulary beyond recording, and per-tool output schemas remain per-tool/T-044 or operational decisions, not business rules.
 
+
+
 ## P. Import behavior
 
 ### D52. Existing invoice handling during import `[Ali-confirmed]`
@@ -559,3 +561,30 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Not chosen:** A model-written summary as the customer-memory answer, uncited recall, app-layer-only tenant filtering, recent low-relevance notes as citations, automatic note backfill, or any agent memory-writing tool.
 - **Why:** Customer memory is human-authored or rule-derived (D28). Verbatim extractive recall prevents invented agreements, while tenant SQL filters and assignment checks preserve isolation. Citation identity validation binds each source to the selected customer and original note.
 - **Consequences:** `Customer_Memory_Recall.md` and PRD memory-recall wording are the implementation owners. The evaluation is a small curated synthetic baseline, not a production-quality or measured-accuracy claim. PostgreSQL and live-provider verification remain completion gates; legacy notes without embeddings are recent context at relevance zero or are not found semantically until separately reviewed backfill design exists.
+
+## R. Customer profile
+
+### D54. T-064 customer profile boundaries `[User-confirmed]`
+- **Chosen:** PR #120 (Issue #42) uses the existing tenant-scoped customer, risk, and customer-memory contracts. Customer invoice and payment reads are now approved as scoped, read-only contracts under D55. Keep promise creation unavailable pending the required FR-14/AC-009 provenance clarification; an invoice selection alone does not establish promise-source provenance. Keep the AI recommendation panel in T-065. Preserve the T-046 cited-memory question workflow alongside the T-064 customer directory.
+- **Not chosen:** Inventing financial details or priority in the UI; accepting a manually entered invoice identifier; exposing financial records without tenant and customer-assignment checks; adding an unapproved priority endpoint; adding a provisional promise `source` field; or expanding T-064 into T-065.
+- **Why:** At D54, no customer invoice/payment API or priority contract existed. D55 approves the read-only financial reads without changing the unresolved priority or promise-provenance decisions. Promise creation requires a real invoice identifier, and FR-14/AC-009 require source provenance that the current promise contract does not provide. Unsupported values or inferred provenance would misrepresent the evidence.
+- **Consequences:** The profile reads customer invoices and payments through tenant- and assignment-scoped endpoints; T-013 owns their receivables calculations. T-064 remains partial against promise-creation acceptance criteria. `PromiseCreateRequest` contains `invoice_id`, `promised_amount`, and `promise_date`, but no `source`; `invoice_id` identifies the linked invoice, not how the promise was captured. Source semantics and the safe treatment of existing rows require maintainer clarification before any schema or migration change. The profile's Priority card remains unavailable pending T-015 (Issue #44); do not invent or calculate priority in the UI. The UI and these limitations are part of PR #120 / Issue #42.
+- **Amended by D55:** Read-only customer invoice/payment endpoints and the profile display are approved; the provenance and priority deferrals remain unchanged.
+- **Amended by D56:** Promise provenance semantics are resolved. New UI/API promises receive server-assigned `ui`; imported promises receive `import`; existing records remain null without backfill. The profile may now create promises against selected customer invoices.
+
+## S. Customer financial reads
+
+### D55. T-064 scoped invoice and payment reads `[User-confirmed]`
+- **Chosen:** Add `GET /api/v1/customers/{customer_id}/invoices` and `GET /api/v1/customers/{customer_id}/payments` as read-only profile contracts. Both first enforce `get_accessible_customer` and use `TenantScopedDataAccess` with the selected customer ID. Invoice responses include T-013 report-date totals and per-invoice paid amount, balance, due date, status, and days overdue. Payment responses include the linked invoice number, amount, date, and method. The customer profile renders both collections in English and Arabic.
+- **Not chosen:** Tenant-wide financial reads for the profile; financial writes; browser-side receivables arithmetic; using cached `Invoice.paid_amount` as a calculation input; adding a priority value; or enabling promise creation before provenance is clarified.
+- **Why:** Issue #42 explicitly includes invoices and payment history. The existing tenant-scoped models and tested T-013 calculation engine provide the source data without a migration or new business formula, while customer assignment checks preserve Collector restrictions.
+- **Consequences:** T-013 calculates report-date totals from payment rows, which remain the source of truth; malformed payment-to-customer links fail explicitly. `PromiseCreateRequest` and `CustomerSummaryResponse` remain unchanged. At D55, promise creation remained gated on FR-14/AC-009 maintainer clarification; priority remained unavailable pending T-015. D54 is amended only for these read-only endpoints and their presentation.
+- **Amended by D56:** The provenance gate is resolved and promise creation is enabled with server-assigned source.
+
+## T. Promise provenance
+
+### D56. Promise source records capture channel `[User-confirmed]`
+- **Chosen:** A promise's `source` records the channel through which it was recorded: `ui` for authenticated human UI/API entry and `import` for data import. New promises must have a source. The trusted UI/API route assigns `ui`; import code assigns `import` rather than accepting a client-supplied channel. The database and response allow `null` only for legacy promises predating provenance tracking. Keep those values null; do not infer or backfill provenance.
+- **Not chosen:** Treating `invoice_id`, note text, author identity, or model inference as source provenance; allowing a UI client to label its request as `import`; fabricating sources for old rows; or treating null legacy values as a known source.
+- **Why:** FR-14/AC-009 require provenance; channel-based values follow the established `CustomerNote.source` convention and distinguish human entry from imported records. Server-assigned source reflects the trusted write path, while nullable legacy rows preserve historical uncertainty.
+- **Consequences:** Add a nullable, constrained `source` column to `promises_to_pay`, expose `source` as nullable on existing promise responses, and set it on every new creation path. The human create endpoint writes `ui`; the demo-data seeder writes `import`, and future import writers must do the same. Customer-profile display distinguishes legacy unknown provenance from known UI/import sources. No historical data is backfilled.

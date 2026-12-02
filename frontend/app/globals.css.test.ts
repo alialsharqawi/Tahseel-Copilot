@@ -49,7 +49,7 @@ describe("directional layout styles", () => {
 
   it("stacks the shared shell and makes sidebar navigation horizontally scrollable on mobile", () => {
     const narrowScreenStyles =
-      stylesheets.split("@media (max-width: 48rem)").at(-1) ?? "";
+      stylesheets.split("@media (max-width: 48rem)").at(1) ?? "";
 
     expect(narrowScreenStyles).toMatch(
       /\.app-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
@@ -70,7 +70,7 @@ describe("directional layout styles", () => {
 
   it("allows the top bar to wrap on tablet widths and date inputs to shrink", () => {
     const tabletStyles =
-      stylesheets.split("@media (max-width: 64rem)").at(-1) ?? "";
+      stylesheets.split("@media (max-width: 64rem)").at(1) ?? "";
 
     expect(tabletStyles).toMatch(
       /\.shell-top\s*\{[^}]*flex-wrap:\s*wrap/,
@@ -106,6 +106,31 @@ describe("directional layout styles", () => {
     );
     expect(narrowSignInStyles).toMatch(
       /\.auth-form-panel\s*\{[^}]*padding:\s*1\.5rem 1rem/,
+    );
+  });
+
+  it("stacks customer profile panels and summary fields at narrow breakpoints", () => {
+    const tabletStyles =
+      stylesheets.split("@media (max-width: 64rem)").at(-1) ?? "";
+    const narrowStyles =
+      stylesheets.split("@media (max-width: 48rem)").at(-1) ?? "";
+    const phoneStyles =
+      stylesheets.split("@media (max-width: 32rem)").at(-1) ?? "";
+
+    expect(ruleStyles(".customer-summary-grid")).toMatch(
+      /grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/,
+    );
+    expect(tabletStyles).toMatch(
+      /\.customer-summary-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
+    );
+    expect(narrowStyles).toMatch(
+      /\.customer-panel-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    );
+    expect(phoneStyles).toMatch(
+      /\.customer-summary-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    );
+    expect(stylesheets).toMatch(
+      /\.customer-memory-form select:focus-visible,\s*\.customer-memory-form textarea:focus-visible\s*\{[^}]*outline:\s*3px solid/,
     );
   });
 });

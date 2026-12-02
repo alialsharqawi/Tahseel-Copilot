@@ -93,6 +93,7 @@ EXPECTED_COLUMNS = {
         "promised_amount",
         "promise_date",
         "status",
+        "source",
         "recorded_by",
         "created_at",
         "resolved_at",
@@ -526,7 +527,10 @@ EXPECTED_ENUMS = {
         "status": ("active", "inactive"),
     },
     "invoices": {"status": ("open", "paid", "disputed")},
-    "promises_to_pay": {"status": ("pending", "kept", "broken")},
+    "promises_to_pay": {
+        "status": ("pending", "kept", "broken"),
+        "source": ("ui", "import"),
+    },
     "customer_notes": {
         "note_type": ("collector", "sales_rep", "call_outcome"),
         "source": ("ui", "import"),
@@ -604,7 +608,7 @@ EXPECTED_NULLABLE_COLUMNS = {
         "contact_person",
     },
     "invoices": {"dispute_reason", "disputed_by", "disputed_at"},
-    "promises_to_pay": {"resolved_at", "deleted_at"},
+    "promises_to_pay": {"resolved_at", "deleted_at", "source"},
     "customer_notes": {"embedding", "deleted_at"},
     "agent_runs": {
         "output",
@@ -1013,6 +1017,57 @@ def test_initial_migration_renders_all_tables_and_unbounded_vectors() -> None:
     assert (
         "DROP INDEX uq_documents_tenant_name_type_null_effective_date"
         in downgrade.stdout
+    )
+
+
+def test_promise_source_migration_preserves_legacy_rows_as_null() -> None:
+    environment = os.environ.copy()
+    environment["DATABASE_URL"] = (
+        "postgresql+psycopg://postgres:postgres@localhost:5432/tahseel"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "upgrade",
+            "0006_customer_memory_soft_delete:head",
+            "--sql",
+        ],
+        cwd=BACKEND_DIR,
+        env=environment,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    sql = result.stdout.lower()
+    assert "alter table promises_to_pay add column source text" in sql
+    assert (
+        "add constraint ck_promises_to_pay_source_allowed_values "
+        "check (source in ('ui', 'import'))"
+    ) in sql
+    assert "update promises_to_pay" not in sql
+
+    downgrade = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "downgrade",
+            "head:0006_customer_memory_soft_delete",
+            "--sql",
+        ],
+        cwd=BACKEND_DIR,
+        env=environment,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert downgrade.returncode == 0, downgrade.stderr
+    assert (
+        "DROP CONSTRAINT ck_promises_to_pay_source_allowed_values" in downgrade.stdout
     )
 
 
