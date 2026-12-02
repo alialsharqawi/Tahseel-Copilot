@@ -524,7 +524,10 @@ Priority = normalize( Risk x Overdue Exposure x Urgency )
 | 1.0 | Otherwise |
 
   A recorded contact is a note or call outcome, or an approved message draft.
-- **Normalization:** `raw = Risk x Exposure x Urgency`; `Priority = round(100 x raw / highest raw in the current queue)`. The top account scores 100.
+  For urgency, a broken promise's event date is `promise_date + promise_grace_days`
+  (the D48 grace-boundary convention), and the promise must derive as broken at
+  `report_date`.
+- **Normalization:** `raw = Risk x Exposure x Urgency`; `Priority = round(100 x raw / highest raw in the current queue)`. The top account scores 100. When every customer in the visible queue has a raw score of zero (for example every eligible customer has risk score 0), division by the highest raw would divide by zero; the queue then normalizes deterministically by treating every customer as tied at the shared maximum and assigning each the top score of 100. This edge is recorded in Decision Log D58.
 - **Not in the formula:** collection probability. It belongs to the forecast only (D34).
 - **Who is in the queue:** customers with overdue, non-disputed exposure. Disputed invoices appear in a separate list (D23).
 - The UI shows Risk, Overdue Exposure, Urgency, and the urgency reasons. If a few very large accounts dominate the ranking in tests, a logarithmic scale on exposure is the documented alternative; record any change in the Decision Log.
@@ -534,13 +537,19 @@ Priority = normalize( Risk x Overdue Exposure x Urgency )
 The Collection Queue shows a suggested action computed by these default rules, evaluated in order (D36). Thresholds live in `policy_rules` and `tenant_settings`.
 
 1. The customer's tier is `strategic`: `TALK_TO_SALES_REP`.
-2. An escalation rule says the manager takes over (default: risk level CRITICAL, or 90 or more days overdue): `ESCALATE_TO_MANAGER`.
+2. Risk level is CRITICAL, or maximum non-disputed days overdue reaches the
+   highest configured `escalation_trigger_days` value (default 90): `ESCALATE_TO_MANAGER`.
 3. A promise to pay is pending and its date, plus the grace period, has not passed: `WAIT`.
 4. The customer has a preferred channel in customer memory: that channel (`CALL`, `WHATSAPP`, or `EMAIL`).
 5. Maximum days overdue is 7 or fewer and the risk level is LOW or MEDIUM: `WHATSAPP`.
 6. Otherwise: `CALL`.
 
-`requires_manager_review` is a separate flag set by a triggered policy rule (default: more than 30 days overdue). It does not change the action; it routes the approval to a Finance Manager or Owner.
+`requires_manager_review` is separate from the suggested action. The queue sets
+it when maximum non-disputed days overdue is greater than the lowest configured
+`escalation_trigger_days` value (default: more than 30 days). It routes approval
+to a Finance Manager or Owner and does not change the action. The queue uses
+these existing settings directly; it does not interpret `PolicyRule.outcome`
+values because no canonical action-outcome schema is defined.
 
 ---
 
@@ -1512,10 +1521,21 @@ the D46 availability contract and use null values with
 ### Collection Queue and Risk
 
 ```http
-GET /collection/queue
+GET /collection/queue?report_date=YYYY-MM-DD
 GET /customers/{id}/risk
 POST /customers/{id}/risk/recalculate
 ```
+
+The collection queue's optional `report_date` defaults to the current date. It
+returns a read-only, tenant-scoped list of customers with positive overdue,
+non-disputed exposure. Managers see all tenant customers; Collectors see only
+assigned customers. Priority is normalized within that visible queue. The
+response contains `report_date` and `items`; each item contains `customer_id`,
+`customer_name`, `tier`, `risk_score`, `risk_level`, decimal-string
+`overdue_exposure`, `max_days_overdue`, decimal-string `urgency_multiplier`,
+`urgency_reasons`, normalized `priority`, `suggested_action`, and
+`requires_manager_review`. An empty queue returns an empty `items` list. The
+endpoint creates no recommendation, collection task, or consequential action.
 
 The risk `GET` returns the latest saved score, or 404 if no score exists. Owner and
 Finance Manager may read any customer in their tenant; Collectors may read assigned

@@ -60,6 +60,8 @@ def calculate_customer_risk(
 
     payment_inputs: list[PaymentInput] = []
     for payment in access.list(Payment, Payment.customer_id == customer_id):
+        if payment.payment_date > report_date:
+            continue
         invoice = invoice_by_id.get(payment.invoice_id)
         if invoice is None or invoice.customer_id != payment.customer_id:
             raise RiskDataIntegrityError(

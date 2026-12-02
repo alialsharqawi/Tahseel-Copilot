@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from api.v1.auth import router as auth_router
+from api.v1.collection import router as collection_router
 from api.v1.configuration import router as configuration_router
 from api.v1.customers import router as customers_router
 from api.v1.customer_financials import router as customer_financials_router
@@ -16,6 +17,7 @@ from api.v1.imports import router as imports_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(auth_router)
+router.include_router(collection_router)
 router.include_router(users_router)
 router.include_router(customers_router)
 router.include_router(customer_financials_router)

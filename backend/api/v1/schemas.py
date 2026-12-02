@@ -374,6 +374,41 @@ class MemoryStrictSchema(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
+class CollectionQueueItemResponse(MemoryStrictSchema):
+    customer_id: UUID
+    customer_name: str
+    tier: Literal["strategic", "regular"]
+    risk_score: int = Field(ge=0, le=100)
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    overdue_exposure: DecimalString
+    max_days_overdue: int = Field(ge=1)
+    urgency_multiplier: DecimalString
+    urgency_reasons: list[
+        Literal[
+            "broken_promise_recent",
+            "escalation_trigger_crossed",
+            "promise_due_soon",
+            "follow_up_overdue",
+            "default",
+        ]
+    ]
+    priority: int = Field(ge=0, le=100)
+    suggested_action: Literal[
+        "CALL",
+        "WHATSAPP",
+        "EMAIL",
+        "WAIT",
+        "ESCALATE_TO_MANAGER",
+        "TALK_TO_SALES_REP",
+    ]
+    requires_manager_review: bool
+
+
+class CollectionQueueResponse(MemoryStrictSchema):
+    report_date: date
+    items: list[CollectionQueueItemResponse]
+
+
 class CustomerNoteCreateRequest(MemoryStrictSchema):
     text: str = Field(min_length=1, max_length=5000)
 
