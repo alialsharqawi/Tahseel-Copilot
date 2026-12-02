@@ -162,6 +162,7 @@ async def create_import_preview(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         **result,
+        "source_headers": headers,
         "suggested_mapping": proposed_mapping,
         "suggested_payments_mapping": (
             proposed_payment_mapping if payments_file is not None else None

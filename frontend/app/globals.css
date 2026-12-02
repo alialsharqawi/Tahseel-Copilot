@@ -1119,6 +1119,350 @@ button:disabled {
   line-height: 1.5;
 }
 
+.import-workspace {
+  display: grid;
+  width: min(100%, 88rem);
+  margin-inline: auto;
+  gap: 1rem;
+  text-align: start;
+}
+
+.import-description,
+.import-hint {
+  margin-block: 0;
+  color: #53675b;
+  line-height: 1.5;
+}
+
+.import-stepper ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  gap: 0.5rem;
+  list-style: none;
+}
+
+.import-stepper li {
+  min-inline-size: 0;
+  padding-block: 0.55rem;
+  padding-inline: 0.65rem;
+  border-radius: 0.375rem;
+  background: #eceff1;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.import-stepper li[aria-current="step"] {
+  background: #1976d2;
+  color: #fff;
+  font-weight: 600;
+}
+
+.import-step-title {
+  margin: 0;
+  color: #263238;
+  font-size: 1.2rem;
+}
+
+.import-step-title:focus {
+  outline: 3px solid #4fc3f7;
+  outline-offset: 3px;
+}
+
+.import-panel,
+.import-message {
+  min-inline-size: 0;
+  padding-block: 1rem;
+  padding-inline: 1rem;
+  border: 1px solid #cfd8dc;
+  border-radius: 0.5rem;
+  background: #fff;
+}
+
+.import-review-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  min-inline-size: 0;
+  align-items: start;
+  gap: 1rem;
+}
+
+.import-review-side {
+  display: grid;
+  min-inline-size: 0;
+  align-content: start;
+  gap: 1rem;
+}
+
+.import-file-name {
+  overflow-wrap: anywhere;
+}
+
+.import-upload {
+  display: grid;
+  max-inline-size: 46rem;
+  gap: 0.9rem;
+}
+
+.import-upload label {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.4rem;
+  font-weight: 600;
+}
+
+.import-upload input,
+.import-source-table select {
+  min-inline-size: 0;
+  min-block-size: 2.65rem;
+  padding-block: 0.45rem;
+  padding-inline: 0.65rem;
+  border: 1px solid #90a4ae;
+  border-radius: 0.3rem;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.import-upload input:focus-visible,
+.import-source-table select:focus-visible,
+.import-skip-row input:focus-visible,
+.import-workspace button:focus-visible {
+  outline: 3px solid #4fc3f7;
+  outline-offset: 2px;
+}
+
+.import-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.import-actions button {
+  min-block-size: 2.65rem;
+  font-weight: 600;
+}
+
+.import-actions .import-button-secondary {
+  border: 1px solid #37474f;
+  background: #fff;
+  color: #263238;
+}
+
+.import-table-scroll {
+  max-inline-size: 100%;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.import-table-scroll:focus-visible {
+  outline: 3px solid #4fc3f7;
+  outline-offset: 2px;
+}
+
+.import-source-table,
+.import-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.import-source-table {
+  min-inline-size: 38rem;
+  margin-block-start: 0.75rem;
+}
+
+.import-preview-table {
+  min-inline-size: 40rem;
+}
+
+.import-source-table th,
+.import-source-table td,
+.import-preview-table th,
+.import-preview-table td {
+  padding-block: 0.6rem;
+  padding-inline: 0.65rem;
+  border-block-end: 1px solid #eceff1;
+  text-align: start;
+  vertical-align: middle;
+}
+
+.import-source-table thead th,
+.import-preview-table thead th {
+  background: #f5f7f8;
+  color: #37474f;
+  font-weight: 600;
+}
+
+.import-source-table tbody th,
+.import-preview-table tbody th {
+  font-weight: 500;
+}
+
+.import-source-table select {
+  inline-size: min(100%, 19rem);
+}
+
+.import-suggestion {
+  display: inline-block;
+  padding-block: 0.15rem;
+  padding-inline: 0.45rem;
+  border-radius: 0.25rem;
+  background: #e3f2fd;
+  color: #0d47a1;
+  font-size: 0.82rem;
+}
+
+.import-validation {
+  margin-block-start: 1rem;
+}
+
+.import-validation h3,
+.import-confirmation h3 {
+  margin-block: 0 0.65rem;
+  color: #37474f;
+  font-size: 1rem;
+}
+
+.import-findings {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  gap: 0.55rem;
+  list-style: none;
+}
+
+.import-findings li {
+  display: flex;
+  min-inline-size: 0;
+  padding-block: 0.65rem;
+  padding-inline: 0.75rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  border-inline-start: 3px solid #f9a825;
+  background: #fff8df;
+}
+
+.import-findings li > div {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.25rem;
+}
+
+.import-skip-row {
+  display: inline-flex;
+  min-block-size: 2.5rem;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.import-error {
+  margin: 0;
+  padding-block: 0.75rem;
+  padding-inline: 0.85rem;
+  border-inline-start: 4px solid #c62828;
+  background: #ffebee;
+  color: #8a1f1f;
+  line-height: 1.5;
+}
+
+.import-success-note {
+  margin: 0;
+  padding-block: 0.75rem;
+  padding-inline: 0.85rem;
+  border-inline-start: 4px solid #2e7d32;
+  background: #e8f5e9;
+  color: #1b5e20;
+  line-height: 1.5;
+}
+
+.import-status {
+  margin: 0;
+  padding-block: 0.75rem;
+  padding-inline: 0.85rem;
+  border-inline-start: 4px solid #90a4ae;
+  background: #f5f7f8;
+  color: #37474f;
+  line-height: 1.5;
+}
+
+.import-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  margin: 0 0 1rem;
+  gap: 0.65rem;
+}
+
+.import-summary > div {
+  min-inline-size: 0;
+  padding-block: 0.65rem;
+  padding-inline: 0.75rem;
+  border-block-end: 1px solid #cfd8dc;
+}
+
+.import-summary dt {
+  color: #53675b;
+  font-size: 0.88rem;
+}
+
+.import-summary dd {
+  margin: 0.2rem 0 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.import-preview-table td[dir="auto"],
+.import-summary dd[dir="ltr"] {
+  unicode-bidi: plaintext;
+}
+
+.import-confirmation {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.import-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 48rem) {
+  .import-review-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 40rem) {
+  .import-stepper ol {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .import-panel {
+    padding-block: 0.85rem;
+    padding-inline: 0.75rem;
+  }
+
+  .import-actions {
+    justify-content: stretch;
+  }
+
+  .import-actions button {
+    flex: 1 1 9rem;
+  }
+}
+
 .customer-timeline {
   padding-inline-start: 0.9rem;
   border-inline-start: 2px solid #cfd8dc;

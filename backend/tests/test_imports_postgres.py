@@ -13,6 +13,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import HTTPException, UploadFile
+from openpyxl import Workbook
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -126,6 +127,149 @@ def seed_owner(
 
 def upload(filename: str, content: str) -> UploadFile:
     return UploadFile(filename=filename, file=BytesIO(content.encode("utf-8")))
+
+
+def upload_bytes(filename: str, content: bytes) -> UploadFile:
+    return UploadFile(filename=filename, file=BytesIO(content))
+
+
+def test_csv_preview_returns_original_headers_and_preserves_response_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "receivables.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount,Remarks\n"
+                "Synthetic Co,INV-HEADERS,2026-11-01,2026-12-01,1000,Review later\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            "",
+            None,
+            "",
+            EmptyAccess(),
+        )
+    )
+
+    assert result["source_headers"] == [
+        "Client",
+        "Invoice Number",
+        "Invoice Date",
+        "Due Date",
+        "Invoice Amount",
+        "Remarks",
+    ]
+    assert set(result) == {
+        "row_count",
+        "valid_rows",
+        "error_rows",
+        "errors",
+        "warnings",
+        "mapped_rows",
+        "summary",
+        "suggested_mapping",
+        "suggested_payments_mapping",
+        "preview_token",
+        "expires_in_seconds",
+        "source_headers",
+    }
+    assert result["row_count"] == 1
+    assert result["valid_rows"] == 1
+    assert result["error_rows"] == 0
+    assert result["errors"] == []
+    assert result["warnings"] == [
+        {"field": "columns", "reason": "Unmapped source column: Remarks"}
+    ]
+    assert result["mapped_rows"] == [
+        {
+            "row": 2,
+            "customer_name": "Synthetic Co",
+            "invoice_number": "INV-HEADERS",
+            "invoice_date": "2026-11-01",
+            "due_date": "2026-12-01",
+            "invoice_amount": "1000",
+        }
+    ]
+    assert result["summary"] == {
+        "customers": 1,
+        "invoices": 1,
+        "payments": 0,
+        "outstanding_balance": "1000",
+    }
+    assert result["suggested_mapping"] == {
+        "customer_name": "Client",
+        "invoice_number": "Invoice Number",
+        "invoice_date": "Invoice Date",
+        "due_date": "Due Date",
+        "invoice_amount": "Invoice Amount",
+    }
+    assert result["suggested_payments_mapping"] is None
+    assert isinstance(result["preview_token"], str)
+    assert result["preview_token"]
+    assert result["expires_in_seconds"] == 1800
+
+
+def test_xlsx_preview_returns_original_headers_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+    workbook = Workbook()
+    sheet = workbook.active
+    headers = [
+        "Client",
+        "Invoice Number",
+        "Invoice Date",
+        "Due Date",
+        "Invoice Amount",
+        "Remarks",
+    ]
+    sheet.append(headers)
+    sheet.append(
+        [
+            "Synthetic Co",
+            "INV-XLSX-HEADERS",
+            "2026-11-01",
+            "2026-12-01",
+            "1000",
+            "Review later",
+        ]
+    )
+    stream = BytesIO()
+    workbook.save(stream)
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    result = asyncio.run(
+        create_import_preview(
+            upload_bytes("receivables.xlsx", stream.getvalue()),
+            date(2026, 12, 1),
+            user,
+            "",
+            None,
+            "",
+            EmptyAccess(),
+        )
+    )
+
+    assert result["source_headers"] == headers
+    assert result["source_headers"][-1] == "Remarks"
+    assert result["suggested_mapping"]["invoice_amount"] == "Invoice Amount"
+    assert result["mapped_rows"][0]["invoice_number"] == "INV-XLSX-HEADERS"
 
 
 def test_postgres_preview_is_read_only_confirm_persists_and_replay_is_blocked(
