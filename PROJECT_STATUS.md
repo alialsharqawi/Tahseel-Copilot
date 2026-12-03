@@ -3,6 +3,13 @@
 **Last updated:** 3 December 2026
 **Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are all merged to `origin/main`. The Core vertical slice still needs production agent tools (T-044), conversation memory, drafts, the approval gate, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
 
+## T-031 LLM-assisted column mapping — implementation in progress (3 December 2026)
+
+- Provider requests use opaque column IDs, allowlisted generic header terms, and masked sample values; original header strings and cell values remain backend-only. Deterministic aliases win conflicts, and preview still requires explicit confirmation before import writes.
+- **Validation:** full backend suite: 529 passed, 24 skipped, 2 warnings; focused column-mapping/data-import/PostgreSQL-import suite: 51 passed, 5 skipped; import screen and API tests: 30 passed. Backend Ruff lint and format checks and `git diff --check` passed.
+- **PostgreSQL:** `TEST_DATABASE_URL` is not configured locally; the five PostgreSQL-dependent tests in `test_imports_postgres.py` were skipped. PostgreSQL persistence/integration is not verified locally.
+- **Changed files:** `backend/services/column_mapping.py`, `backend/services/data_import.py`, `backend/api/v1/imports.py`, `backend/tests/test_column_mapping.py`, `backend/tests/test_data_import.py`, `backend/tests/test_imports_postgres.py`, `backend/README.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
+
 ## T-015 implementation and verification (2 December 2026) — MERGED
 
 - PR #123 is merged to `origin/main`. T-015 priority queue: pure priority, urgency, and ordered suggested-action calculations plus the read-only `GET /api/v1/collection/queue` endpoint on `feat/T-015-priority-urgency-actions`. The endpoint reuses T-013 payment-derived receivables and T-014 risk scoring, tenant settings, and existing Collector assignment scoping. Disputed invoices are excluded from queue eligibility, exposure, urgency, and action decisions; T-014 risk behavior is otherwise preserved.

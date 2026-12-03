@@ -107,6 +107,50 @@ def test_mapping_reports_missing_required_and_unknown_headers() -> None:
     assert preview["warnings"]
 
 
+def test_mapping_rejects_duplicate_source_column_assignments() -> None:
+    preview = preview_records(
+        ["Client", "Amount"],
+        [{"Client": "Synthetic Co", "Amount": "100"}],
+        {
+            "customer_name": "Client",
+            "invoice_number": "Client",
+            "invoice_date": "missing",
+            "due_date": "missing",
+            "invoice_amount": "Amount",
+        },
+        date(2026, 12, 1),
+    )
+
+    global_errors = [error for error in preview["errors"] if error["row"] == 0]
+    assert any(
+        error["reason"] == "A source column cannot be mapped to multiple fields."
+        for error in global_errors
+    )
+    assert any(
+        error["reason"] == "Mapped source column is not present in the file."
+        for error in global_errors
+    )
+
+
+def test_payment_mapping_rejects_duplicate_source_column_assignments() -> None:
+    preview = preview_payment_file(
+        ["Reference", "Date"],
+        [],
+        {
+            "invoice_number": "Reference",
+            "payment_date": "Date",
+            "amount": "Date",
+        },
+        [],
+    )
+
+    assert any(
+        error["reason"]
+        == "A payment source column cannot be mapped to multiple fields."
+        for error in preview["errors"]
+    )
+
+
 def test_mapping_and_duplicate_due_date_amount_validation() -> None:
     headers = ["Client", "Reference", "Issued", "Due", "Value"]
     mapping = {

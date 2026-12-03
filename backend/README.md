@@ -41,10 +41,20 @@ preview or confirm imports. Failed persistence rolls back the transaction.
 Existing tenant invoice numbers are flagged during preview and rechecked during
 confirmation; confirming the same preview again therefore returns a conflict.
 
-If `mapping` is omitted, preview proposes a deterministic mapping for common
-header aliases and returns it as `suggested_mapping`; the caller can provide an
-edited mapping on the next preview. The API does not send file contents to an
-LLM.
+If `mapping` is omitted or empty, preview proposes a mapping using common
+header aliases and, when configured, the `column_mapping` LLM task. The model
+receives opaque column IDs, allowlisted generic header terms, and at most three
+sample rows whose values are replaced with type placeholders such as `<TEXT>`,
+`<DATE>`, `<NUMBER>`, `<EMAIL>`, and `<PHONE>`. Original headers and cell values
+are not included in the provider request. Unknown header terms are omitted.
+Opaque IDs in a model response are resolved to original headers only in the
+backend. Deterministic aliases take precedence; model suggestions that conflict
+with them are skipped, while duplicate or otherwise invalid model output is
+rejected. Configuration, provider, malformed-response, and invalid-mapping
+failures fall back to deterministic aliases. The caller reviews or edits the
+mapping, validates the preview, and explicitly confirms before any records are
+written. Optional payments files use the same privacy and conflict rules.
+Unknown or ambiguous columns may remain unmapped and require manual selection.
 
 ## LLM client (T-040)
 

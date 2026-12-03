@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date
 from decimal import Decimal
 from typing import Annotated
@@ -14,7 +15,9 @@ from auth.permissions import Permission
 from db.models import Customer, Invoice, Payment
 from db.session import get_db
 from db.tenant_access import TenantScopedDataAccess
+from services.column_mapping import merge_mapping_suggestions, propose_column_mapping
 from services.data_import import (
+    ALLOWED_FIELDS,
     MAX_IMPORT_BYTES,
     ImportFileError,
     decode_preview,
@@ -24,8 +27,109 @@ from services.data_import import (
     preview_records,
     suggest_mapping,
 )
+from services.llm_client import (
+    LLMClient,
+    LLMConfigurationError,
+    LLMRequestError,
+)
 
 router = APIRouter(prefix="/imports", tags=["imports"])
+logger = logging.getLogger(__name__)
+
+
+def _decode_mapping(value: str, field: str) -> dict[str, str]:
+    def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        decoded: dict[str, object] = {}
+        for key, item in pairs:
+            if key in decoded:
+                raise ValueError(f"{field} cannot contain duplicate target fields.")
+            decoded[key] = item
+        return decoded
+
+    try:
+        decoded = (
+            json.loads(value, object_pairs_hook=reject_duplicate_keys)
+            if value.strip()
+            else {}
+        )
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{field} must be a valid JSON object.") from exc
+    if not isinstance(decoded, dict) or not all(
+        isinstance(key, str) and isinstance(item, str) for key, item in decoded.items()
+    ):
+        raise ValueError(
+            f"{field} must be a JSON object of target fields to source headers."
+        )
+    return decoded
+
+
+async def _suggest_mapping(
+    *,
+    headers: list[str],
+    rows: list[dict[str, str]],
+    deterministic: dict[str, str],
+    allowed_fields: set[str],
+) -> dict[str, str]:
+    try:
+        async with LLMClient() as llm:
+            model_mapping = await propose_column_mapping(
+                llm,
+                headers=headers,
+                rows=rows,
+                allowed_fields=allowed_fields,
+            )
+    except (
+        LLMConfigurationError,
+        LLMRequestError,
+        json.JSONDecodeError,
+        ValueError,
+    ):
+        logger.warning(
+            "LLM column mapping failed validation or availability checks; "
+            "using deterministic aliases."
+        )
+        return deterministic
+    return merge_mapping_suggestions(
+        deterministic,
+        model_mapping,
+        headers=headers,
+        allowed_fields=allowed_fields,
+    )
+
+
+def _payment_target_mapping(suggested: dict[str, str]) -> dict[str, str]:
+    mapping = {
+        field: suggested[field]
+        for field in ("invoice_number", "payment_date")
+        if field in suggested
+    }
+    for amount_field in ("amount", "paid_amount", "invoice_amount"):
+        if amount_field in suggested:
+            mapping["amount"] = suggested[amount_field]
+            break
+    return mapping
+
+
+def _payment_response_mapping(
+    aliases: dict[str, str], canonical: dict[str, str]
+) -> dict[str, str]:
+    mapping = {
+        field: canonical[field]
+        for field in ("invoice_number", "payment_date")
+        if field in canonical
+    }
+    amount = canonical.get("amount")
+    if amount is not None:
+        deterministic_amount_field = next(
+            (
+                field
+                for field in ("paid_amount", "invoice_amount")
+                if aliases.get(field) == amount
+            ),
+            None,
+        )
+        mapping[deterministic_amount_field or "amount"] = amount
+    return mapping
 
 
 def _parse_skip_rows(value: str, field: str) -> set[int]:
@@ -57,18 +161,18 @@ async def create_import_preview(
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> dict:
     try:
-        decoded_mapping = json.loads(mapping) if mapping.strip() else {}
-        if not isinstance(decoded_mapping, dict) or not all(
-            isinstance(k, str) and isinstance(v, str)
-            for k, v in decoded_mapping.items()
-        ):
-            raise ValueError(
-                "Mapping must be a JSON object of target fields to source headers."
-            )
+        decoded_mapping = _decode_mapping(mapping, "Mapping")
         headers, rows = parse_upload(
             file.filename or "", await file.read(MAX_IMPORT_BYTES + 1)
         )
         proposed_mapping = suggest_mapping(headers)
+        if not decoded_mapping:
+            proposed_mapping = await _suggest_mapping(
+                headers=headers,
+                rows=rows,
+                deterministic=proposed_mapping,
+                allowed_fields=set(ALLOWED_FIELDS),
+            )
         decoded_mapping = decoded_mapping or proposed_mapping
         result = preview_records(headers, rows, decoded_mapping, report_date)
         existing_numbers = {invoice.invoice_number for invoice in access.list(Invoice)}
@@ -79,31 +183,22 @@ async def create_import_preview(
                 payments_file.filename or "",
                 await payments_file.read(MAX_IMPORT_BYTES + 1),
             )
-            decoded_payment_mapping = (
-                json.loads(payments_mapping) if payments_mapping.strip() else {}
+            decoded_payment_mapping = _decode_mapping(
+                payments_mapping, "Payments mapping"
             )
-            if not isinstance(decoded_payment_mapping, dict) or not all(
-                isinstance(k, str) and isinstance(v, str)
-                for k, v in decoded_payment_mapping.items()
-            ):
-                raise ValueError("Payments mapping must be a JSON object.")
-            proposed_payment_mapping = suggest_mapping(payment_headers)
-            decoded_payment_mapping = decoded_payment_mapping or {
-                **{
-                    field: proposed_payment_mapping[field]
-                    for field in ("invoice_number", "payment_date")
-                    if field in proposed_payment_mapping
-                },
-                **(
-                    {"amount": proposed_payment_mapping["paid_amount"]}
-                    if "paid_amount" in proposed_payment_mapping
-                    else (
-                        {"amount": proposed_payment_mapping["invoice_amount"]}
-                        if "invoice_amount" in proposed_payment_mapping
-                        else {}
-                    )
-                ),
-            }
+            payment_alias_mapping = suggest_mapping(payment_headers)
+            proposed_payment_mapping = payment_alias_mapping
+            if not decoded_payment_mapping:
+                canonical_payment_mapping = await _suggest_mapping(
+                    headers=payment_headers,
+                    rows=payment_rows,
+                    deterministic=_payment_target_mapping(payment_alias_mapping),
+                    allowed_fields={"invoice_number", "payment_date", "amount"},
+                )
+                proposed_payment_mapping = _payment_response_mapping(
+                    payment_alias_mapping, canonical_payment_mapping
+                )
+                decoded_payment_mapping = canonical_payment_mapping
             valid_invoice_rows = [
                 row
                 for row in result["mapped_rows"]

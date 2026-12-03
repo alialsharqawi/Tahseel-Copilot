@@ -206,11 +206,32 @@ def preview_records(
     customer_keys: dict[str, str] = {}
     sales_reps: dict[str, str] = {}
     conflict_customers: set[str] = set()
+    mapped_source_headers: set[str] = set()
     for field in mapping:
         if field not in ALLOWED_FIELDS:
             problems.append(
                 {"row": 0, "field": field, "reason": "Unknown target field."}
             )
+            continue
+        header = mapping[field]
+        if header not in headers:
+            problems.append(
+                {
+                    "row": 0,
+                    "field": field,
+                    "reason": "Mapped source column is not present in the file.",
+                }
+            )
+        elif header in mapped_source_headers:
+            problems.append(
+                {
+                    "row": 0,
+                    "field": field,
+                    "reason": "A source column cannot be mapped to multiple fields.",
+                }
+            )
+        else:
+            mapped_source_headers.add(header)
     for field in REQUIRED_FIELDS:
         if field not in mapping:
             problems.append(
@@ -374,6 +395,26 @@ def preview_payment_file(
                 "reason": "Only invoice_number, payment_date, and amount can be mapped from a payments file.",
             }
         )
+    mapped_source_headers: set[str] = set()
+    for field, header in mapping.items():
+        if header not in headers:
+            errors.append(
+                {
+                    "row": 0,
+                    "field": field,
+                    "reason": "Mapped payment column is not present in the file.",
+                }
+            )
+        elif header in mapped_source_headers:
+            errors.append(
+                {
+                    "row": 0,
+                    "field": field,
+                    "reason": "A payment source column cannot be mapped to multiple fields.",
+                }
+            )
+        else:
+            mapped_source_headers.add(header)
     invoices = {
         str(row.get("invoice_number", "")).strip(): row
         for row in invoice_rows

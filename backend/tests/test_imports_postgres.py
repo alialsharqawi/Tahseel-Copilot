@@ -103,6 +103,104 @@ def postgres_session(monkeypatch: pytest.MonkeyPatch):
         engine.dispose()
 
 
+def test_llm_mapping_is_used_only_as_a_preview_suggestion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    headers = [
+        "Customer: Fatma Example",
+        "Invoice Ref ID-778812",
+        "Issued Date: 2026-11-01",
+        "Due Date buyer@example.test",
+        "Invoice Amount Acme Holdings",
+    ]
+
+    class FakeLLM:
+        request = None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def complete(self, **kwargs):
+            self.request = kwargs
+            return type(
+                "Response",
+                (),
+                {
+                    "content": (
+                        '{"mapping":{"customer_name":"column_1",'
+                        '"invoice_number":"column_2",'
+                        '"invoice_date":"column_3",'
+                        '"due_date":"column_4",'
+                        '"invoice_amount":"column_5"}}'
+                    )
+                },
+            )()
+
+    fake_llm = FakeLLM()
+    monkeypatch.setattr("api.v1.imports.LLMClient", lambda: fake_llm)
+
+    class EmptyAccess:
+        inserts = 0
+
+        def list(self, model):
+            return []
+
+        def insert(self, *_args, **_kwargs):
+            self.inserts += 1
+            raise AssertionError("Preview must not write import records.")
+
+    access = EmptyAccess()
+    csv_content = (
+        ",".join(headers)
+        + "\n"
+        + "Synthetic Customer,INV-SYNTHETIC,2026-11-01,2026-12-01,1000\n"
+    )
+    result = asyncio.run(
+        create_import_preview(
+            upload("receivables.csv", csv_content),
+            date(2026, 12, 1),
+            user,
+            "",
+            None,
+            "",
+            access,
+        )
+    )
+
+    assert result["suggested_mapping"] == {
+        "customer_name": headers[0],
+        "invoice_number": headers[1],
+        "invoice_date": headers[2],
+        "due_date": headers[3],
+        "invoice_amount": headers[4],
+    }
+    assert result["valid_rows"] == 1
+    assert result["preview_token"]
+    assert access.inserts == 0
+    assert fake_llm.request is not None
+    provider_payload = json.dumps(fake_llm.request, ensure_ascii=True)
+    for private_value in (
+        *headers,
+        "Fatma Example",
+        "ID-778812",
+        "buyer@example.test",
+        "Acme Holdings",
+        "Synthetic Customer",
+        "INV-SYNTHETIC",
+        "1000",
+    ):
+        assert private_value not in provider_payload
+    assert "column_1" in provider_payload
+
+
 def seed_owner(
     session: Session, label: str
 ) -> tuple[AuthenticatedUser, TenantScopedDataAccess]:
