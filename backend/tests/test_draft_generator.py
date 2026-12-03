@@ -661,6 +661,32 @@ def test_missing_invoice_disputed_invoice_and_unassigned_collector_are_rejected(
     assert not access.inserted
 
 
+def test_collector_cannot_access_another_tenants_customer(draft_world) -> None:
+    client, access, _, role, _, _, llm, _, _customer_id, _invoice_id, user_id = (
+        draft_world
+    )
+    other_tenant_customer_id = uuid4()
+    access.records[Customer].append(
+        SimpleNamespace(
+            id=other_tenant_customer_id,
+            tenant_id=uuid4(),
+            name="Cross-Tenant Customer",
+            tier="regular",
+            assigned_collector=user_id,
+        )
+    )
+    role["value"] = Role.COLLECTOR
+
+    response = client.post(
+        f"/api/v1/customers/{other_tenant_customer_id}/drafts",
+        json={"invoice_id": str(uuid4()), "tone": "formal"},
+    )
+
+    assert response.status_code == 404
+    assert not llm.calls
+    assert not access.inserted
+
+
 def test_invoice_without_outstanding_balance_cannot_be_drafted(draft_world) -> None:
     client, access, _, _, _, _, llm, _, customer_id, invoice_id, _ = draft_world
     payment = access.records[Payment][0]
