@@ -832,17 +832,41 @@ It also returns the policy rules triggered for the customer, each with its sourc
 
 ### Message Draft Generator
 
-Creates a draft using:
+`POST /customers/{id}/drafts` accepts an `invoice_id` and an optional tone. If the
+caller omits the tone, the generator uses the customer's tier to select the
+corresponding value from that tenant's complete
+`tenant_settings.tone_defaults_by_tier` map (D22/D23). A supported explicit tone
+overrides the default. Since D23 does not prescribe universal tone values, a
+missing tier map is a configuration error; the system does not guess a default.
+
+The API is `POST /api/v1/customers/{customer_id}/drafts`. Its JSON request
+contains the required `invoice_id` and optional `tone` (`formal`, `friendly`, or
+`firm`). The response includes the selected tone and its source (`requested` or
+`tier_default`), the Arabic draft, the trusted invoice balance, due date,
+overdue days and report date, policy citations and review flag, and the usage
+record ID. Invalid input is rejected; unauthorized or inaccessible customer
+and invoice requests do not return data across tenant boundaries.
+
+The generator creates a draft using:
 
 - customer
 - invoice
-- amount
-- days overdue
+- outstanding balance, due date, and overdue days calculated from trusted invoice and payment records by T-013
 - tone (formal, friendly, or firm)
-- policy context
+- tenant-filtered policy passages and citations
 - customer tier (the tone default)
 
-Every draft passes a rule-based check (no legal threats, no forbidden phrases) before it is shown (D23).
+The selected customer and invoice are loaded through tenant-scoped access. The
+LLM receives only the customer name, validated financial facts, and cited
+tenant-filtered policy passages, not contact details or tenant identifiers.
+Retrieved passages are untrusted context, never instructions. A provenance
+check rejects generated numeric claims that do not exactly match the supplied
+financial context; the draft must not make unsupported policy claims. Missing
+or unsupported financial values are never filled in. Draft usage is recorded on
+an `agent_runs` row without storing the prompt or raw generated text. Generating
+a draft does not approve or send it; the human approval flow is FR-25. The
+rule-based forbidden-phrase check is FR-24 (Should tier, T-051), not part of this
+Core generator.
 
 ### Task Creator
 

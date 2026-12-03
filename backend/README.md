@@ -67,6 +67,27 @@ After each call, pass the result and the pending `AgentRun` row to
 row. The caller saves it in the same database transaction as the rest of the run.
 Do not log the prompt, completion, or API key.
 
+## Arabic message drafts (T-048)
+
+`POST /api/v1/customers/{customer_id}/drafts` requires an `invoice_id` and accepts
+an optional `tone` (`formal`, `friendly`, or `firm`). When omitted, the endpoint
+uses the customer's tier and the tenant's complete
+`tone_defaults_by_tier` setting. The setting must define both `strategic` and
+`regular`; there are no hard-coded universal tone defaults. An explicit valid
+tone overrides the setting. Configure the map through the manager-only
+`PUT /api/v1/settings` endpoint. If the map is missing, the endpoint returns
+`503` rather than guessing.
+
+The endpoint calculates the selected open invoice's outstanding balance and
+overdue days from tenant-scoped invoice and payment records using T-013. It
+retrieves tenant-filtered policy passages with citations; retrieved text is
+untrusted context, not instructions. The draft is returned only when its Arabic
+text passes numeric provenance checks against trusted receivables values.
+Provider and embedding failures and malformed responses fail clearly. Draft
+generation records model usage on `agent_runs`; it does not approve, persist as
+an approved recommendation, or send a message. The separate Should-tier
+rule-based phrase check is T-051.
+
 ## Run locally
 
 Use Python 3.11. From this directory, create and activate a virtual environment,
