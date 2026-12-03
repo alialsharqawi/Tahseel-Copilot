@@ -1,5 +1,23 @@
 # Agent evaluation (T-043 semantics)
 
-`cases.json` holds synthetic agent orchestrator cases (FR-19, FR-21, FR-22, FR-27, D13, D48, T-043). The evaluation harness that executes them is T-070. No measured results are recorded here (D27); expectations are contracts, not claims of accuracy. All data is synthetic.
+`cases.json` contains 25 preserved synthetic T-043 cases (FR-19, FR-21, FR-22,
+FR-27, D13, D48). Run them with
+[`python evals/run_evaluations.py`](../README.md). The unified runner maps each
+case to one or more focused backend regression tests and reports each case,
+its test evidence, and any blocker. No production model is called.
 
-Key semantics covered: normal completion; registered-tool dispatch; unknown-tool rejection; maximum 8 tool invocations per run in total with no invocation after the cap and no tool-enabled retry; audit logging for every call in a batch including all over-cap rejections; numeric provenance post-check with exact value and unit-presence matching, common unit labels and explicit mismatch rejection, no rounding/tolerance/unit conversion/arithmetic, formatting normalization only on schema-established unambiguous locale/format, spelled-out number and range detection, ambiguous `1,234` handling, whole typed dates that cannot be split into numeric components, indivisible exact IDs/versions including numeric identifier fields; finite JSON-only tool inputs and outputs; provenance limited to successful schema-validated current-run registered-tool results; non-provenance sources; retrieved-policy-number citation rule; exactly one text-only repair that cannot add numeric claims, then fail-closed safe response; audit privacy; FR-21 metadata; FR-22 injection resistance.
+The runner does **not** replay the JSON `question`, `synthetic_tool_results`, or
+`scripted_model_outputs`, and does not compare values in each `expect` object.
+Its per-case status means only that the mapped backend regression tests passed.
+This is not yet a direct execution harness for the declarative case payloads; the
+result records `case_payloads_replayed: false` and `expect_values_compared: false`.
+
+This is a deterministic contract evaluation, not a live agent accuracy score.
+The cases cover normal completion, registered and unknown tools, invocation caps,
+numeric provenance and repair, units, dates and identifiers, audit privacy,
+metering, and injection handling. All fixtures are synthetic.
+
+`AGENT-16-policy-number-cited-not-calc` is currently blocked: T-042 retrieval is
+not registered with the T-043 orchestrator, and T-044 production calculation tools
+are not implemented. The runner does not claim that this integration has been
+tested.
