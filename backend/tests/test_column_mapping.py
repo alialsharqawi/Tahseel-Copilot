@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from types import SimpleNamespace
 
 import httpx
@@ -288,6 +289,7 @@ def test_llm_failures_fall_back_to_deterministic_aliases(
     caplog: pytest.LogCaptureFixture,
     failure: Exception,
 ) -> None:
+    caplog.set_level(logging.WARNING, logger="api.v1.imports")
     headers = ["Client Name", "Invoice Ref"]
     deterministic = suggest_mapping(headers)
     llm = FakeLLM(error=failure)
@@ -334,6 +336,7 @@ def test_fallback_logs_never_include_uploaded_headers_or_values(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level(logging.WARNING, logger="api.v1.imports")
     header = "Customer Jane Example jane@example.test"
     value = "Synthetic Customer INV-PRIVATE-9081"
     monkeypatch.setattr("api.v1.imports.LLMClient", lambda: FakeLLM(content="not-json"))

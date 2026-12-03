@@ -6,8 +6,9 @@
 ## T-031 LLM-assisted column mapping — implementation in progress (3 December 2026)
 
 - Provider requests use opaque column IDs, allowlisted generic header terms, and masked sample values; original header strings and cell values remain backend-only. Deterministic aliases win conflicts, and preview still requires explicit confirmation before import writes.
-- **Validation:** full backend suite: 529 passed, 24 skipped, 2 warnings; focused column-mapping/data-import/PostgreSQL-import suite: 51 passed, 5 skipped; import screen and API tests: 30 passed. Backend Ruff lint and format checks and `git diff --check` passed.
-- **PostgreSQL:** `TEST_DATABASE_URL` is not configured locally; the five PostgreSQL-dependent tests in `test_imports_postgres.py` were skipped. PostgreSQL persistence/integration is not verified locally.
+- **CI follow-up:** the initial PR backend job exposed fallback-warning tests that relied on pytest's implicit log-capture level. The tests now explicitly capture warnings from `api.v1.imports`; they continue to assert deterministic fallback and absence of uploaded headers and sample values in logs.
+- **Validation:** focused column-mapping tests: 22 passed; full local backend suite: 529 passed, 24 skipped, 2 existing deprecation warnings. `ruff check backend`, `ruff format --check backend`, and `git diff --check` passed.
+- **PostgreSQL:** `TEST_DATABASE_URL` is not configured locally, so PostgreSQL-backed tests were skipped and persistence/integration was not verified locally. CI runs the backend suite with its PostgreSQL service.
 - **Changed files:** `backend/services/column_mapping.py`, `backend/services/data_import.py`, `backend/api/v1/imports.py`, `backend/tests/test_column_mapping.py`, `backend/tests/test_data_import.py`, `backend/tests/test_imports_postgres.py`, `backend/README.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
 
 ## T-015 implementation and verification (2 December 2026) — MERGED
