@@ -93,6 +93,15 @@ class TenantSettingsSchema(StrictSchema):
             raise ValueError("Grace periods must not be negative.")
         return values
 
+    @field_validator("tone_defaults_by_tier")
+    @classmethod
+    def validate_tone_defaults(
+        cls, values: dict[Literal["strategic", "regular"], Tone] | None
+    ) -> dict[Literal["strategic", "regular"], Tone] | None:
+        if values is not None and set(values) != {"strategic", "regular"}:
+            raise ValueError("Tone defaults must define both customer tiers.")
+        return values
+
 
 class PolicyRuleCreate(StrictSchema):
     name: str = Field(min_length=1)

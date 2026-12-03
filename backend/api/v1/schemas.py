@@ -252,6 +252,39 @@ class CustomerInvoiceListResponse(BaseModel):
     invoices: list[CustomerInvoiceResponse]
 
 
+class DraftGenerationRequest(BaseModel):
+    """Request a draft for one tenant-scoped invoice, optionally selecting a tone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    invoice_id: UUID
+    tone: Literal["formal", "friendly", "firm"] | None = None
+
+
+class PolicyCitationResponse(BaseModel):
+    document: str
+    section: str | None
+    page: int | None
+
+
+class DraftGenerationResponse(BaseModel):
+    """Arabic message draft and the trusted financial context used to create it."""
+
+    customer_id: UUID
+    invoice_id: UUID
+    invoice_number: str
+    tone: Literal["formal", "friendly", "firm"]
+    tone_source: Literal["requested", "tier_default"]
+    draft: str
+    balance: DecimalString
+    due_date: date
+    days_overdue: int | None
+    report_date: date
+    policy_citations: list[PolicyCitationResponse]
+    policy_review_required: bool
+    agent_run_id: UUID
+
+
 class CustomerPaymentResponse(BaseModel):
     """Payment history row linked to its tenant-scoped invoice."""
 
