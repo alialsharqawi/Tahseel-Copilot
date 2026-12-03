@@ -236,6 +236,8 @@ class InMemorySession:
             left = self._eval_expr(expr.left, row)
             right = self._eval_expr(expr.right, row)
             op = expr.operator
+            if getattr(op, "__name__", "") == "in_op":
+                return left in right
             if op is operator.eq or getattr(op, "__name__", "") == "is_":
                 return left == right
             if op is operator.ne or getattr(op, "__name__", "") == "is_not":

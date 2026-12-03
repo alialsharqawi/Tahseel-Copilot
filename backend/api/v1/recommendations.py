@@ -3,6 +3,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,7 @@ from auth.dependencies import (
     get_current_user,
     get_tenant_access,
 )
-from db.models import DraftVersion
+from db.models import DraftVersion, Recommendation
 from db.session import get_db
 from db.tenant_access import TenantScopedDataAccess
 from services.recommendations import (
@@ -38,21 +39,9 @@ def _service(
     return RecommendationService(access, db)
 
 
-def _draft_responses(
-    access: TenantScopedDataAccess,
-    recommendation_id: UUID,
-) -> list[RecommendationDraftResponse]:
-    drafts = access.list(
-        DraftVersion,
-        DraftVersion.recommendation_id == recommendation_id,
-        order_by=DraftVersion.created_at.desc(),
-    )
-    return [RecommendationDraftResponse.model_validate(draft) for draft in drafts]
-
-
 def _response(
-    recommendation: object,
-    access: TenantScopedDataAccess,
+    recommendation: Recommendation,
+    drafts: list[DraftVersion],
 ) -> RecommendationResponse:
     return RecommendationResponse(
         id=recommendation.id,
@@ -68,8 +57,46 @@ def _response(
         decided_at=recommendation.decided_at,
         decision_reason=recommendation.decision_reason,
         created_at=recommendation.created_at,
-        drafts=_draft_responses(access, recommendation.id),
+        drafts=[RecommendationDraftResponse.model_validate(draft) for draft in drafts],
     )
+
+
+def _responses(
+    recommendations: list[Recommendation],
+    access: TenantScopedDataAccess,
+) -> list[RecommendationResponse]:
+    if not recommendations:
+        return []
+    recommendation_ids = [record.id for record in recommendations]
+    drafts = access.list(
+        DraftVersion,
+        DraftVersion.recommendation_id.in_(recommendation_ids),
+        order_by=DraftVersion.created_at.desc(),
+    )
+    drafts_by_recommendation: dict[UUID, list[DraftVersion]] = {}
+    for draft in drafts:
+        drafts_by_recommendation.setdefault(draft.recommendation_id, []).append(draft)
+    return [
+        _response(record, drafts_by_recommendation.get(record.id, []))
+        for record in recommendations
+    ]
+
+
+def _commit_response(
+    record: Recommendation,
+    access: TenantScopedDataAccess,
+    db: Session,
+) -> RecommendationResponse:
+    try:
+        response = _responses([record], access)[0]
+        db.commit()
+    except (SQLAlchemyError, ValidationError) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="The recommendation decision could not be saved.",
+        ) from exc
+    return response
 
 
 @router.get("/recommendations", response_model=list[RecommendationResponse])
@@ -81,7 +108,7 @@ def list_recommendations(
     records = _service(access, db).list_recommendations(
         current_user=current_user,
     )
-    return [_response(record, access) for record in records]
+    return _responses(records, access)
 
 
 @router.post(
@@ -128,15 +155,7 @@ def approve_recommendation(
             detail="The recommendation decision could not be saved.",
         ) from exc
 
-    try:
-        db.commit()
-    except SQLAlchemyError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
-        ) from exc
-    return _response(record, access)
+    return _commit_response(record, access, db)
 
 
 @router.post(
@@ -177,12 +196,4 @@ def reject_recommendation(
             detail="The recommendation decision could not be saved.",
         ) from exc
 
-    try:
-        db.commit()
-    except SQLAlchemyError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="The recommendation decision could not be saved.",
-        ) from exc
-    return _response(record, access)
+    return _commit_response(record, access, db)

@@ -32,6 +32,16 @@ RecommendationAction = Literal[
     "ESCALATE_TO_MANAGER",
     "TALK_TO_SALES_REP",
 ]
+RECOMMENDATION_ACTIONS = frozenset(
+    {
+        "CALL",
+        "WHATSAPP",
+        "EMAIL",
+        "WAIT",
+        "ESCALATE_TO_MANAGER",
+        "TALK_TO_SALES_REP",
+    }
+)
 
 
 class RecommendationUnavailableError(ValueError):
@@ -70,12 +80,24 @@ class RecommendationService:
         citations: list[object],
         requires_manager_review: bool,
     ) -> Recommendation:
+        if not isinstance(action, str) or action not in RECOMMENDATION_ACTIONS:
+            raise RecommendationValidationError("Recommendation action is invalid.")
         agent_run = self.access.get(AgentRun, agent_run_id)
         if agent_run is None:
             raise RecommendationUnavailableError("Agent run not found.")
         if agent_run.user_id != actor_id:
             raise RecommendationUnavailableError(
                 "Agent run must belong to the authenticated actor."
+            )
+        if agent_run.run_type != "recommendation":
+            raise RecommendationUnavailableError(
+                "Agent run is not a recommendation run."
+            )
+        if not isinstance(agent_run.input, dict) or str(
+            agent_run.input.get("customer_id")
+        ) != str(customer_id):
+            raise RecommendationUnavailableError(
+                "Agent run must belong to the selected customer."
             )
         actor = self.access.get(User, actor_id)
         if actor is None:
@@ -139,11 +161,11 @@ class RecommendationService:
         customer_ids = [customer.id for customer in customers]
         if not customer_ids:
             return []
-        records = self.access.list(
+        return self.access.list(
             Recommendation,
+            Recommendation.customer_id.in_(customer_ids),
             order_by=Recommendation.created_at.desc(),
         )
-        return [record for record in records if record.customer_id in set(customer_ids)]
 
     def approve_recommendation(
         self,
@@ -168,11 +190,6 @@ class RecommendationService:
             normalized_text = None
 
         recommendation = self._locked_pending_recommendation(recommendation_id)
-        get_accessible_customer(
-            self.access,
-            current_user,
-            recommendation.customer_id,
-        )
         enforce_recommendation_approval_role(
             self.access,
             current_user,
@@ -227,10 +244,11 @@ class RecommendationService:
         if not normalized_reason:
             raise RecommendationValidationError("Rejection reason must not be empty.")
         recommendation = self._locked_pending_recommendation(recommendation_id)
-        get_accessible_customer(
+        enforce_recommendation_approval_role(
             self.access,
             current_user,
             recommendation.customer_id,
+            requires_manager_review=recommendation.requires_manager_review,
         )
         with self.db.begin_nested():
             before = self._recommendation_snapshot(recommendation)
@@ -308,6 +326,11 @@ class RecommendationService:
         snapshot: dict[str, object] = {
             "id": str(recommendation.id),
             "customer_id": str(recommendation.customer_id),
+            "agent_run_id": str(recommendation.agent_run_id),
+            "action": recommendation.action,
+            "reasons": recommendation.reasons,
+            "citations": recommendation.citations,
+            "requires_manager_review": recommendation.requires_manager_review,
             "status": recommendation.status,
             "decided_by": (
                 str(recommendation.decided_by)

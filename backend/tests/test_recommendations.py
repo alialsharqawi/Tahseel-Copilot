@@ -110,6 +110,76 @@ def test_new_recommendation_is_pending_and_decision_fields_are_null() -> None:
     assert created.decided_by is None
     assert created.decided_at is None
     assert created.decision_reason is None
+    audit = next(
+        entry
+        for entry in fake_db.tables[AuditLog]
+        if entry.entity_id == str(created.id)
+    )
+    assert audit.after["agent_run_id"] == str(created.agent_run_id)
+    assert audit.after["action"] == "CALL"
+    assert audit.after["reasons"] == ["reason"]
+    assert audit.after["citations"] == ["citation"]
+    assert audit.after["requires_manager_review"] is False
+
+
+def test_creation_requires_recommendation_run_for_selected_customer() -> None:
+    fake_db = InMemorySession()
+    data = _seed_two_tenants(fake_db)
+    _run, recommendation, actor = _seed_recommendation(fake_db, data)
+    access = TenantScopedDataAccess(
+        fake_db,
+        TenantContext(data["tenant_a"].id),
+    )
+    service = RecommendationService(access, fake_db)
+
+    with pytest.raises(RecommendationUnavailableError, match="selected customer"):
+        service.create_recommendation(
+            actor_id=actor.id,
+            customer_id=data["cust_a2"].id,
+            agent_run_id=recommendation.agent_run_id,
+            action="CALL",
+            reasons=["reason"],
+            citations=["citation"],
+            requires_manager_review=False,
+        )
+
+    _run, recommendation, actor = _seed_recommendation(fake_db, data)
+    run = access.get(AgentRun, recommendation.agent_run_id)
+    assert run is not None
+    run.run_type = "draft"
+    with pytest.raises(
+        RecommendationUnavailableError, match="not a recommendation run"
+    ):
+        service.create_recommendation(
+            actor_id=actor.id,
+            customer_id=data["cust_a1"].id,
+            agent_run_id=run.id,
+            action="CALL",
+            reasons=["reason"],
+            citations=["citation"],
+            requires_manager_review=False,
+        )
+
+
+def test_creation_rejects_action_outside_d36_vocabulary() -> None:
+    fake_db = InMemorySession()
+    data = _seed_two_tenants(fake_db)
+    _run, recommendation, actor = _seed_recommendation(fake_db, data)
+    access = TenantScopedDataAccess(
+        fake_db,
+        TenantContext(data["tenant_a"].id),
+    )
+
+    with pytest.raises(RecommendationValidationError, match="action is invalid"):
+        RecommendationService(access, fake_db).create_recommendation(
+            actor_id=actor.id,
+            customer_id=data["cust_a1"].id,
+            agent_run_id=recommendation.agent_run_id,
+            action="DELETE",  # type: ignore[arg-type]
+            reasons=["reason"],
+            citations=["citation"],
+            requires_manager_review=False,
+        )
 
 
 def test_collector_cannot_create_recommendation_for_unassigned_customer() -> None:
@@ -150,6 +220,11 @@ def test_listing_and_lookup_are_tenant_and_assignment_scoped() -> None:
     fake_db = InMemorySession()
     data = _seed_two_tenants(fake_db)
     _run_a, rec_a, _owner_a = _seed_recommendation(fake_db, data)
+    _run_a2, rec_a2, _owner_a2 = _seed_recommendation(
+        fake_db,
+        data,
+        customer_key="cust_a2",
+    )
     access_a = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
     access_b = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_b"].id))
     collector_a = _actor(data, "collector_a1")
@@ -158,6 +233,7 @@ def test_listing_and_lookup_are_tenant_and_assignment_scoped() -> None:
         current_user=collector_a,
     )
     assert [record.id for record in listed] == [rec_a.id]
+    assert rec_a2.id not in {record.id for record in listed}
 
     listed_b = RecommendationService(access_b, fake_db).list_recommendations(
         current_user=_actor(data, "owner_b"),
@@ -291,6 +367,30 @@ def test_rejection_requires_reason_and_persists_audit_event() -> None:
     ]
     assert audit
     assert audit[-1].action == "recommendation.rejected"
+
+
+def test_collector_cannot_reject_manager_flagged_recommendation() -> None:
+    fake_db = InMemorySession()
+    data = _seed_two_tenants(fake_db)
+    _run, recommendation, _owner = _seed_recommendation(
+        fake_db,
+        data,
+        requires_manager_review=True,
+    )
+    collector = _actor(data, "collector_a1")
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    audit_count = len(fake_db.tables[AuditLog])
+
+    with pytest.raises(HTTPException) as error:
+        RecommendationService(access, fake_db).reject_recommendation(
+            recommendation_id=recommendation.id,
+            current_user=collector,
+            reason="Reject flagged recommendation",
+        )
+
+    assert error.value.status_code == 403
+    assert recommendation.status == "pending"
+    assert len(fake_db.tables[AuditLog]) == audit_count
 
 
 @pytest.mark.parametrize("reason", ["", "   ", "\n\t"])
@@ -498,6 +598,21 @@ def test_approval_guard_rejects_cross_tenant_and_assignment() -> None:
         == recommendation.id
     )
 
+    _run, unassigned_recommendation, _owner = _seed_recommendation(
+        fake_db,
+        data,
+        customer_key="cust_a2",
+        status="approved",
+    )
+    with pytest.raises(HTTPException) as error:
+        require_approved_recommendation(
+            access_a,
+            collector,
+            unassigned_recommendation.id,
+            customer_id=data["cust_a2"].id,
+        )
+    assert error.value.status_code == 403
+
 
 @pytest.fixture
 def recommendation_api(
@@ -575,6 +690,93 @@ def test_api_approval_rejection_and_repeated_decision(
     assert edited.json()["drafts"][0]["original_text"] == "Original draft"
     assert edited.json()["drafts"][0]["edited_text"] == "Edited draft text"
     assert edited.json()["drafts"][0]["edit_reason"] == "Use a firmer tone"
+
+
+def test_api_listing_batches_drafts_for_recommendations(
+    recommendation_api: tuple[TestClient, InMemorySession, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, fake_db, data = recommendation_api
+    _run, assigned, owner = _seed_recommendation(fake_db, data)
+    _run, other, _owner = _seed_recommendation(
+        fake_db,
+        data,
+        customer_key="cust_a2",
+    )
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    app.dependency_overrides[get_current_user] = lambda: owner
+    app.dependency_overrides[get_tenant_access] = lambda: access
+    original_list = access.list
+    draft_queries = 0
+
+    def track_draft_list(model, *conditions, **kwargs):
+        nonlocal draft_queries
+        if model is DraftVersion:
+            draft_queries += 1
+        return original_list(model, *conditions, **kwargs)
+
+    monkeypatch.setattr(access, "list", track_draft_list)
+    response = client.get("/api/v1/collection/recommendations")
+
+    assert response.status_code == 200
+    items = {item["id"]: item for item in response.json()}
+    assert items[str(assigned.id)]["drafts"][0]["original_text"] == "Original draft"
+    assert items[str(other.id)]["drafts"][0]["original_text"] == "Original draft"
+    assert draft_queries == 1
+
+
+def test_api_approve_commit_failure_returns_generic_error(
+    recommendation_api: tuple[TestClient, InMemorySession, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, fake_db, data = recommendation_api
+    _run, recommendation, owner = _seed_recommendation(fake_db, data)
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    app.dependency_overrides[get_current_user] = lambda: owner
+    app.dependency_overrides[get_tenant_access] = lambda: access
+
+    def fail_commit() -> None:
+        raise SQLAlchemyError("secret database detail")
+
+    monkeypatch.setattr(fake_db, "commit", fail_commit)
+    response = client.post(
+        f"/api/v1/collection/recommendations/{recommendation.id}/approve",
+        json={},
+    )
+
+    assert response.status_code == 500
+    assert (
+        response.json()["detail"] == "The recommendation decision could not be saved."
+    )
+    assert "secret database detail" not in response.text
+    assert fake_db.rollbacks == 1
+
+
+def test_api_approve_response_validation_failure_rolls_back(
+    recommendation_api: tuple[TestClient, InMemorySession, dict[str, object]],
+) -> None:
+    client, fake_db, data = recommendation_api
+    _run, recommendation, owner = _seed_recommendation(fake_db, data)
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    app.dependency_overrides[get_current_user] = lambda: owner
+    app.dependency_overrides[get_tenant_access] = lambda: access
+    draft = access.list(
+        DraftVersion,
+        DraftVersion.recommendation_id == recommendation.id,
+    )[0]
+    draft.tone = "unrecognized"
+
+    response = client.post(
+        f"/api/v1/collection/recommendations/{recommendation.id}/approve",
+        json={},
+    )
+
+    assert response.status_code == 500
+    assert (
+        response.json()["detail"] == "The recommendation decision could not be saved."
+    )
+    assert fake_db.commits == 0
+    assert fake_db.rollbacks == 1
 
 
 @pytest.mark.parametrize("payload", [{"reason": ""}, {"reason": "   "}])
