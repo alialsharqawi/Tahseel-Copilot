@@ -230,6 +230,7 @@ Deadlines, the Team Leader, placeholders to fill, and other to-do items are trac
   - A human sets an invoice to `disputed`. The agent may flag a suspected dispute from collector notes (the MVP does not ingest customer replies). Disputed invoices leave the ranked queue, appear in a separate Disputed list, pause follow-up, and alert the manager (clarified 31 Oct 2026).
   - A configurable cap on reminders per customer per period; drafts beyond the cap need manager override. The cap counts approved drafts and logged contacts, because the system never sends anything itself (clarified 31 Oct 2026).
   - A rule-based check on drafts (no legal threats, no forbidden phrases), with tone driven by customer tier.
+  - Tone defaults are configured per tenant in `tenant_settings.tone_defaults_by_tier` (D22). The mapping must cover both `strategic` and `regular`; a requested supported tone overrides the tier default for that draft. D23 does not prescribe universal tone values, so draft generation fails clearly when the tenant has not configured the mapping rather than guessing.
   - The original and edited text of each draft, with the reason for edits or rejection, are stored as recommendation outcomes.
 - **Not chosen:** Automatic dispute detection that changes status without a human; legal claims about consumer-protection law; automatic learning from edits.
 - **Why:** Cheap to build, strong in the demo, and consistent with "customer memory stores only human-confirmed events".

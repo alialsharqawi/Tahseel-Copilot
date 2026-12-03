@@ -1,7 +1,16 @@
 # Project Status
 
 **Last updated:** 3 December 2026
-**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are all merged to `origin/main`. The Core vertical slice still needs production agent tools (T-044), conversation memory, drafts, the approval gate, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
+**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are all merged to `origin/main`. T-048 Arabic draft generation is implemented on its feature branch and ready for review. The Core vertical slice still needs production agent tools (T-044), conversation memory, the approval gate, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
+
+## T-048 Arabic Draft Generator — implementation ready for review (3 December 2026; `feat/T-048-draft-generator`)
+
+- Added the authenticated, tenant-scoped `POST /api/v1/customers/{customer_id}/drafts` endpoint. It reuses T-040's `LLMClient` and run-usage recording, T-013's payment-derived receivables calculation, T-016 tenant settings, policy retrieval, and the existing numeric provenance checker. The feature creates drafts only; it does not approve or send communications.
+- Supports formal, friendly, and firm Arabic drafts. D23 does not define universal tier-to-tone values, so omitted tones require a tenant-configured `tone_defaults_by_tier` map for both `strategic` and `regular`; explicit supported tones override that map. No default mapping is invented.
+- The provider receives only the customer name, trusted financial facts, and tenant-filtered cited policy passages. Retrieved text is untrusted. Non-Arabic-dominant output and numeric claims not grounded in invoice/payment-derived values fail closed. No prompt or raw generated text is stored in usage records.
+- **Validation:** full backend suite: 545 passed, 24 skipped, 2 warnings; focused draft and T-040 LLM regressions: 47 passed. Backend Ruff lint/format, compileall, and `git diff --check` passed. Skips are primarily PostgreSQL-dependent tests without `TEST_DATABASE_URL`; no live LLM-provider request was made.
+- **Remaining:** PR review and merge. The tenant tone map must be configured where a tier default is needed; Arabic content quality has not received a separate native-speaker review. No UI was added in this backend task.
+- **Changed files:** `backend/README.md`, `backend/api/v1/drafts.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/configuration/schemas.py`, `backend/services/draft_generator.py`, `backend/tests/test_draft_generator.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
 
 ## T-031 LLM-assisted column mapping — implementation in progress (3 December 2026)
 
@@ -137,7 +146,7 @@
 ## Next
 
 1. Close the remaining P1 dependency and integration gaps after T-021 passes review and PostgreSQL verification, before treating P1 as fully complete
-2. Continue P2 in dependency order: T-015 priority (merged via PR #123, 2 December 2026), then T-044 production agent tools. T-030 import, T-043 agent orchestration, T-046 note recall, T-064 customer profile, and T-015 priority queue are already merged. Then complete conversation memory, drafts, the approval gate, collection tasks, queue screen, and remaining dashboard integration.
+2. Continue P2 in dependency order: T-015 priority (merged via PR #123, 2 December 2026), then T-044 production agent tools. T-030 import, T-043 agent orchestration, T-046 note recall, T-064 customer profile, and T-015 priority queue are already merged; T-048 draft generation is implemented on its feature branch and ready for review. Then complete conversation memory, the approval gate, collection tasks, queue screen, and remaining dashboard integration.
 3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
 4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
 5. Add slides, demo video, and evaluation results from actual demo runs (updating the live Canva presentation link submitted on the LMS)
@@ -317,7 +326,7 @@
 
 ## Known gaps in the material
 
-- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, policy ingestion and retrieval, receivables, risk, forecast, the customer-memory API, note recall, agent orchestration, import, and the customer profile exist on `main`. Priority (T-015, merged via PR #123 on 2 December 2026), production agent tools (T-044), conversation memory, drafts, approval, tasks, and the queue screen remain to be built or integrated. Expected Cash is implemented; high-risk exposure remains unavailable pending T-014 integration.
+- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, policy ingestion and retrieval, receivables, risk, forecast, the customer-memory API, note recall, agent orchestration, import, and the customer profile exist on `main`. Priority (T-015, merged via PR #123 on 2 December 2026) is on `main`; production agent tools (T-044), conversation memory, approval, tasks, and the queue screen remain to be built or integrated. Draft generation (T-048) is implemented on its feature branch and is not yet on `main`. Expected Cash is implemented; high-risk exposure remains unavailable pending T-014 integration.
 - No evaluation results, slides, or demo video yet
 - The core business hypothesis (that a meaningful share of lateness comes from late follow-up, A8) is untested
 - Whether global collection tools offer policy citations or factor-level explanations is not verified
