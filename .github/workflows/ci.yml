@@ -58,6 +58,8 @@ jobs:
           ruff format --check backend
 
       - name: Run backend tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         working-directory: backend
         run: python -m pytest
 
