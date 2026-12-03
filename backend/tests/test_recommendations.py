@@ -112,6 +112,40 @@ def test_new_recommendation_is_pending_and_decision_fields_are_null() -> None:
     assert created.decision_reason is None
 
 
+def test_collector_cannot_create_recommendation_for_unassigned_customer() -> None:
+    fake_db = InMemorySession()
+    data = _seed_two_tenants(fake_db)
+    access = TenantScopedDataAccess(
+        fake_db,
+        TenantContext(data["tenant_a"].id),
+    )
+    collector = _actor(data, "collector_a1")
+    run = AgentRun(
+        tenant_id=data["tenant_a"].id,
+        user_id=collector.id,
+        run_type="recommendation",
+        input={"customer_id": str(data["cust_a2"].id)},
+        output={"answer": "Synthetic recommendation"},
+        tools_used=[],
+        status="completed",
+    )
+    fake_db.add(run)
+    fake_db.flush()
+    service = RecommendationService(access, fake_db)
+
+    with pytest.raises(HTTPException) as error:
+        service.create_recommendation(
+            actor_id=collector.id,
+            customer_id=data["cust_a2"].id,
+            agent_run_id=run.id,
+            action="CALL",
+            reasons=["reason"],
+            citations=["citation"],
+            requires_manager_review=False,
+        )
+    assert error.value.status_code == 403
+
+
 def test_listing_and_lookup_are_tenant_and_assignment_scoped() -> None:
     fake_db = InMemorySession()
     data = _seed_two_tenants(fake_db)
@@ -206,6 +240,20 @@ def test_approval_with_edit_preserves_original_and_repeated_decision_is_conflict
     assert edited.decided_by == owner.id
     assert edited.decided_at is not None
 
+    audit = [
+        record
+        for record in fake_db.tables[AuditLog]
+        if record.entity_id == str(recommendation.id)
+        and record.action == "recommendation.edited"
+    ]
+    assert audit
+    assert audit[-1].before["draft"]["original_text"] == "Original draft"
+    assert audit[-1].before["draft"]["edited_text"] is None
+    assert audit[-1].before["draft"]["edit_reason"] is None
+    assert audit[-1].after["draft"]["original_text"] == "Original draft"
+    assert audit[-1].after["draft"]["edited_text"] == "Edited draft"
+    assert audit[-1].after["draft"]["edit_reason"] == "Use a softer tone"
+
     with pytest.raises(RecommendationDecisionConflictError):
         service.approve_recommendation(
             recommendation_id=recommendation.id,
@@ -266,6 +314,23 @@ def test_rejection_rejects_invalid_reasons_before_mutation(reason: str) -> None:
     assert recommendation.decided_at is None
     assert recommendation.decision_reason is None
     assert len(fake_db.tables[AuditLog]) == audit_count
+
+
+def test_rejection_rejects_non_text_reason_before_mutation() -> None:
+    fake_db = InMemorySession()
+    data = _seed_two_tenants(fake_db)
+    _run, recommendation, owner = _seed_recommendation(fake_db, data)
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    service = RecommendationService(access, fake_db)
+
+    with pytest.raises(RecommendationValidationError):
+        service.reject_recommendation(
+            recommendation_id=recommendation.id,
+            current_user=owner,
+            reason=None,  # type: ignore[arg-type]
+        )
+
+    assert recommendation.status == "pending"
 
 
 def test_rejection_trims_valid_reason() -> None:
@@ -495,6 +560,21 @@ def test_api_approval_rejection_and_repeated_decision(
     assert rejected.status_code == 200, rejected.text
     assert rejected.json()["status"] == "rejected"
     assert rejected.json()["decision_reason"] == "Customer is disputed"
+
+    _run, editable, _owner = _seed_recommendation(fake_db, data)
+    edited = client.post(
+        f"/api/v1/collection/recommendations/{editable.id}/approve",
+        json={
+            "edited_text": "  Edited draft text  ",
+            "reason": "  Use a firmer tone  ",
+        },
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["status"] == "edited"
+    assert edited.json()["decision_reason"] == "Use a firmer tone"
+    assert edited.json()["drafts"][0]["original_text"] == "Original draft"
+    assert edited.json()["drafts"][0]["edited_text"] == "Edited draft text"
+    assert edited.json()["drafts"][0]["edit_reason"] == "Use a firmer tone"
 
 
 @pytest.mark.parametrize("payload", [{"reason": ""}, {"reason": "   "}])

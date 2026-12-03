@@ -11,6 +11,7 @@ from auth.dependencies import (
     enforce_recommendation_approval_role,
     get_accessible_customer,
 )
+from auth.permissions import Role
 from db.models import (
     AgentRun,
     AuditLog,
@@ -76,11 +77,27 @@ class RecommendationService:
             raise RecommendationUnavailableError(
                 "Agent run must belong to the authenticated actor."
             )
-        if self.access.get(User, actor_id) is None:
+        actor = self.access.get(User, actor_id)
+        if actor is None:
             raise RecommendationUnavailableError("Actor not found.")
+        try:
+            actor_role = Role(actor.role)
+        except ValueError as exc:
+            raise RecommendationUnavailableError("Actor role is invalid.") from exc
         customer = self.access.get(Customer, customer_id)
         if customer is None:
             raise RecommendationUnavailableError("Customer not found.")
+        get_accessible_customer(
+            self.access,
+            AuthenticatedUser(
+                id=actor.id,
+                tenant_id=actor.tenant_id,
+                name=actor.name,
+                email=actor.email,
+                role=actor_role,
+            ),
+            customer_id,
+        )
 
         with self.db.begin_nested():
             record = self.access.insert(
@@ -136,6 +153,8 @@ class RecommendationService:
         edited_text: str | None = None,
         reason: str | None = None,
     ) -> Recommendation:
+        if reason is not None and not isinstance(reason, str):
+            raise RecommendationValidationError("Approval reason must be text.")
         normalized_reason = reason.strip() if reason is not None else None
         if edited_text is not None and not normalized_reason:
             raise RecommendationValidationError(
@@ -162,17 +181,19 @@ class RecommendationService:
         )
 
         with self.db.begin_nested():
-            before = self._recommendation_snapshot(recommendation)
+            draft: DraftVersion | None = None
             if edited_text is not None:
                 draft = self._latest_draft(recommendation.id)
                 if draft is None:
                     raise RecommendationDraftUnavailableError(
                         "An existing draft is required before edited text can be saved."
                     )
+                before = self._recommendation_snapshot(recommendation, draft)
                 draft.edited_text = normalized_text
                 draft.edit_reason = normalized_reason
                 recommendation.status = "edited"
             else:
+                before = self._recommendation_snapshot(recommendation)
                 recommendation.status = "approved"
 
             recommendation.decided_by = current_user.id
@@ -188,6 +209,7 @@ class RecommendationService:
                 ),
                 recommendation=recommendation,
                 before=before,
+                draft=draft if edited_text is not None else None,
             )
             self.db.flush()
         return recommendation
@@ -199,6 +221,8 @@ class RecommendationService:
         current_user: AuthenticatedUser,
         reason: str,
     ) -> Recommendation:
+        if not isinstance(reason, str):
+            raise RecommendationValidationError("Rejection reason must be text.")
         normalized_reason = reason.strip()
         if not normalized_reason:
             raise RecommendationValidationError("Rejection reason must not be empty.")
@@ -262,6 +286,7 @@ class RecommendationService:
         action: str,
         recommendation: Recommendation,
         before: dict[str, object],
+        draft: DraftVersion | None = None,
     ) -> None:
         self.access.insert(
             AuditLog,
@@ -271,15 +296,16 @@ class RecommendationService:
                 "entity_type": "recommendation",
                 "entity_id": str(recommendation.id),
                 "before": before,
-                "after": self._recommendation_snapshot(recommendation),
+                "after": self._recommendation_snapshot(recommendation, draft),
             },
         )
 
     @staticmethod
     def _recommendation_snapshot(
         recommendation: Recommendation,
+        draft: DraftVersion | None = None,
     ) -> dict[str, object]:
-        return {
+        snapshot: dict[str, object] = {
             "id": str(recommendation.id),
             "customer_id": str(recommendation.customer_id),
             "status": recommendation.status,
@@ -295,6 +321,14 @@ class RecommendationService:
             ),
             "decision_reason": recommendation.decision_reason,
         }
+        if draft is not None:
+            snapshot["draft"] = {
+                "id": str(draft.id),
+                "original_text": draft.original_text,
+                "edited_text": draft.edited_text,
+                "edit_reason": draft.edit_reason,
+            }
+        return snapshot
 
 
 def require_approved_recommendation(
