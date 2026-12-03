@@ -312,6 +312,41 @@ def test_each_supported_tone_changes_prompt_guidance(
     assert guidance in llm.calls[0]["messages"][0]["content"]
 
 
+@pytest.mark.parametrize(
+    ("tone", "content"),
+    [
+        (
+            "formal",
+            "السادة المحترمون، نود تذكيركم بأن رصيد الفاتورة INV-1001 المستحق "
+            "هو 750.00 EGP، وتاريخ استحقاقها 2026-11-20.",
+        ),
+        (
+            "friendly",
+            "نرجو مراعاة السداد الودي لفاتورتكم INV-1001 بقيمة 750.00 EGP "
+            "قبل 2026-11-20.",
+        ),
+        (
+            "firm",
+            "يرجى سداد رصيد الفاتورة INV-1001 البالغ 750.00 EGP خلال أقرب "
+            "وقت؛ تاريخ الاستحقاق هو 2026-11-20.",
+        ),
+    ],
+)
+def test_realistic_synthetic_arabic_tone_examples_pass_financial_check(
+    draft_world, tone: str, content: str
+) -> None:
+    client, _, _, _, _, _, llm, _, customer_id, invoice_id, _ = draft_world
+    llm.content = content
+
+    response = client.post(
+        f"/api/v1/customers/{customer_id}/drafts",
+        json={"invoice_id": str(invoice_id), "tone": tone},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["draft"] == content
+
+
 def test_explicit_tone_overrides_tenant_tier_default(draft_world) -> None:
     client, _, _, _, _, _, _, _, customer_id, invoice_id, _ = draft_world
 
@@ -400,6 +435,8 @@ def test_unsupported_numeric_claim_is_rejected_and_failure_is_recorded(
         "تأخر السداد 13 يومًا.",
         "يرجى سداد 750.00 USD.",
         "Please pay this invoice, يرجى السداد.",
+        "نرجو سداد ٧٥٠٫٠٠ جنيه.",
+        "يرجى السداد قبل 2026/11/20.",
     ],
 )
 def test_changed_financial_values_dates_ids_or_units_are_rejected(
@@ -452,7 +489,8 @@ def test_tier_default_requires_complete_tenant_configuration(draft_world) -> Non
     )
 
     assert response.status_code == 503
-    assert "tone defaults are not configured" in response.json()["detail"]
+    assert "tone_defaults_by_tier" in response.json()["detail"]
+    assert "strategic and regular" in response.json()["detail"]
     assert not llm.calls
     assert not access.inserted
     assert session.rollbacks == 1
@@ -471,6 +509,45 @@ def test_tenant_setting_mapping_must_cover_both_tiers() -> None:
         TenantSettingsSchema.model_validate(
             {"tone_defaults_by_tier": {"regular": "friendly"}}
         )
+
+
+@pytest.mark.parametrize(
+    "tone_defaults",
+    [
+        {"strategic": "formal", "regular": "threatening"},
+        {"strategic": "formal", "regular": "friendly", "unknown": "firm"},
+    ],
+)
+def test_invalid_tenant_tier_tone_configuration_fails_closed(
+    draft_world, tone_defaults: dict[str, str]
+) -> None:
+    client, access, _, _, _, _, llm, _, customer_id, invoice_id, _ = draft_world
+    access.records[TenantSettings][0].settings["tone_defaults_by_tier"] = tone_defaults
+
+    response = client.post(
+        f"/api/v1/customers/{customer_id}/drafts",
+        json={"invoice_id": str(invoice_id)},
+    )
+
+    assert response.status_code == 503
+    assert "tone_defaults_by_tier" in response.json()["detail"]
+    assert not llm.calls
+
+
+def test_unknown_customer_tier_returns_actionable_configuration_error(
+    draft_world,
+) -> None:
+    client, _, _, _, customer, _, llm, _, customer_id, invoice_id, _ = draft_world
+    customer.tier = "vip"
+
+    response = client.post(
+        f"/api/v1/customers/{customer_id}/drafts",
+        json={"invoice_id": str(invoice_id)},
+    )
+
+    assert response.status_code == 503
+    assert "vip" in response.json()["detail"]
+    assert not llm.calls
 
 
 def test_retrieved_policy_is_untrusted_context_and_citations_are_returned(
@@ -598,6 +675,28 @@ def test_invoice_without_outstanding_balance_cannot_be_drafted(draft_world) -> N
     assert not llm.calls
 
 
+@pytest.mark.parametrize(
+    ("attribute", "missing_value"),
+    [
+        ("invoice_number", ""),
+        ("due_date", None),
+    ],
+)
+def test_missing_required_invoice_financial_identity_is_rejected(
+    draft_world, attribute: str, missing_value: object
+) -> None:
+    client, _, _, _, _, invoice, llm, _, customer_id, invoice_id, _ = draft_world
+    setattr(invoice, attribute, missing_value)
+
+    response = client.post(
+        f"/api/v1/customers/{customer_id}/drafts",
+        json={"invoice_id": str(invoice_id), "tone": "formal"},
+    )
+
+    assert response.status_code == 500
+    assert not llm.calls
+
+
 def test_draft_endpoint_requires_authentication(draft_world) -> None:
     client, _, _, _, _, _, llm, _, customer_id, invoice_id, _ = draft_world
     current_user = app.dependency_overrides.pop(get_current_user)
@@ -612,9 +711,18 @@ def test_draft_endpoint_requires_authentication(draft_world) -> None:
     assert not llm.calls
 
 
-def test_provider_failure_returns_service_unavailable(draft_world) -> None:
+@pytest.mark.parametrize(
+    "provider_error",
+    [
+        "synthetic provider failure",
+        "synthetic provider timeout",
+    ],
+)
+def test_provider_failure_returns_service_unavailable(
+    draft_world, provider_error: str
+) -> None:
     client, access, session, _, _, _, llm, _, customer_id, invoice_id, _ = draft_world
-    llm.error = LLMRequestError("synthetic provider failure")
+    llm.error = LLMRequestError(provider_error)
 
     response = client.post(
         f"/api/v1/customers/{customer_id}/drafts",

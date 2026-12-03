@@ -838,6 +838,9 @@ corresponding value from that tenant's complete
 `tenant_settings.tone_defaults_by_tier` map (D22/D23). A supported explicit tone
 overrides the default. Since D23 does not prescribe universal tone values, a
 missing tier map is a configuration error; the system does not guess a default.
+Invalid or partial tone maps, unsupported customer tiers, and missing required
+invoice identity or dates fail clearly rather than invoking the LLM. Explicit
+supported tones remain valid even while a tier default is unconfigured.
 
 The API is `POST /api/v1/customers/{customer_id}/drafts`. Its JSON request
 contains the required `invoice_id` and optional `tone` (`formal`, `friendly`, or

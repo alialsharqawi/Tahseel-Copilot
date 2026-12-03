@@ -69,7 +69,7 @@ async def generate_draft(
         db.rollback()
         raise HTTPException(
             status_code=503,
-            detail="Tier-based tone defaults are not configured for this tenant.",
+            detail=str(exc),
         ) from exc
     except LLMConfigurationError as exc:
         db.rollback()

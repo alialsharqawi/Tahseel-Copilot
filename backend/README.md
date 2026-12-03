@@ -83,6 +83,9 @@ overdue days from tenant-scoped invoice and payment records using T-013. It
 retrieves tenant-filtered policy passages with citations; retrieved text is
 untrusted context, not instructions. The draft is returned only when its Arabic
 text passes numeric provenance checks against trusted receivables values.
+Western digits and ISO dates are required for generated financial facts;
+Arabic-Indic digit formatting, changed units, unsupported invoice identities,
+and missing required invoice identity or dates fail closed.
 Provider and embedding failures and malformed responses fail clearly. Draft
 generation records model usage on `agent_runs`; it does not approve, persist as
 an approved recommendation, or send a message. The separate Should-tier

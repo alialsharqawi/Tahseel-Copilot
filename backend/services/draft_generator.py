@@ -43,6 +43,7 @@ DraftToneSource = Literal["requested", "tier_default"]
 
 _ARABIC_LETTER = re.compile(r"[\u0621-\u064a\u066e-\u06d3]")
 _LATIN_LETTER = re.compile(r"[A-Za-z]")
+_ARABIC_INDIC_DIGIT = re.compile(r"[\u0660-\u0669\u06f0-\u06f9]")
 _FACTS_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -143,18 +144,26 @@ def _resolve_tone(
 
     settings_record = access.get(TenantSettings, customer.tenant_id)
     if settings_record is None:
-        raise DraftConfigurationError
+        raise DraftConfigurationError(
+            "Configure tone_defaults_by_tier for both strategic and regular tiers."
+        )
     try:
         settings = TenantSettingsSchema.model_validate(settings_record.settings)
     except ValidationError as exc:
-        raise DraftConfigurationError from exc
+        raise DraftConfigurationError(
+            "Configure tone_defaults_by_tier with valid tones for strategic and regular."
+        ) from exc
 
     defaults = settings.tone_defaults_by_tier
     if defaults is None:
-        raise DraftConfigurationError
+        raise DraftConfigurationError(
+            "Configure tone_defaults_by_tier for both strategic and regular tiers."
+        )
     tone = defaults.get(customer.tier)
     if tone is None:
-        raise DraftConfigurationError
+        raise DraftConfigurationError(
+            f"Customer tier '{customer.tier}' has no configured tone default."
+        )
     return tone, "tier_default"
 
 
@@ -172,6 +181,19 @@ def _load_financial_facts(
         raise DraftUnavailableError("Draft generation is paused for disputed invoices.")
     if invoice.status != "open":
         raise DraftUnavailableError("Drafts require an open invoice.")
+    if (
+        not isinstance(invoice.invoice_number, str)
+        or not invoice.invoice_number.strip()
+    ):
+        raise DraftFinancialDataError(
+            "The selected invoice has no valid invoice number."
+        )
+    if not isinstance(invoice.invoice_date, date) or not isinstance(
+        invoice.due_date, date
+    ):
+        raise DraftFinancialDataError(
+            "The selected invoice has missing or invalid dates."
+        )
 
     payments = access.list(
         Payment,
@@ -420,7 +442,9 @@ async def generate_customer_draft(
         raise DraftContentError("The draft provider returned an empty response.")
 
     draft = draft.strip()
-    if len(_ARABIC_LETTER.findall(draft)) < len(_LATIN_LETTER.findall(draft)):
+    arabic_letter_count = len(_ARABIC_LETTER.findall(draft))
+    latin_letter_count = len(_LATIN_LETTER.findall(draft))
+    if arabic_letter_count == 0 or arabic_letter_count < latin_letter_count:
         _record_run(
             access=access,
             user=user,
@@ -433,6 +457,22 @@ async def generate_customer_draft(
             output={"reason": "non_arabic_response"},
         )
         raise DraftContentError("The draft provider did not return Arabic-first text.")
+
+    if _ARABIC_INDIC_DIGIT.search(draft):
+        _record_run(
+            access=access,
+            user=user,
+            customer=customer,
+            invoice_id=invoice_id,
+            tone=tone,
+            tone_source=tone_source,
+            response=response,
+            status="failed",
+            output={"reason": "unsupported_numeric_format"},
+        )
+        raise DraftContentError(
+            "The draft used unsupported Arabic-Indic numeric formatting."
+        )
 
     check = post_check(draft, _number_provenance(facts))
     if not check.passed:
