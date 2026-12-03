@@ -55,9 +55,18 @@ _FACTS_SCHEMA: dict[str, Any] = {
     },
 }
 _TONE_GUIDANCE: dict[Tone, str] = {
-    "formal": "Use a formal, courteous, professional business register.",
-    "friendly": "Use a warm, approachable, and professional register.",
-    "firm": "Be direct and clear while remaining respectful and non-threatening.",
+    "formal": (
+        "Use a formal, courteous, professional Egyptian business register "
+        "without overly ceremonial or translated wording."
+    ),
+    "friendly": (
+        "Use a warm, approachable, natural Egyptian business Arabic register "
+        "that is polite without being casual or overly formal."
+    ),
+    "firm": (
+        "Be direct and clear about the payment request while remaining respectful "
+        "and non-threatening; do not invent urgency, penalties, or consequences."
+    ),
 }
 
 
