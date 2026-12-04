@@ -1,7 +1,18 @@
 # Project Status
 
-**Last updated:** 3 December 2026
-**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are all merged to `origin/main`. T-048 Arabic draft generation is implemented on its feature branch and ready for review. The Core vertical slice still needs production agent tools (T-044), conversation memory, the approval gate, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
+**Last updated:** 4 December 2026
+**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are merged to `origin/main`. T-048 Arabic draft generation and T-049 recommendation approval are implemented on their feature branches and ready for review. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
+
+## T-049 Recommendations and Approval Gate — implementation ready for review (4 December 2026; PR #128)
+
+- Added tenant-scoped recommendation listing and approve/edit/reject API routes. Creation is available as a service operation; no creation endpoint or execution endpoint is exposed by this task.
+- Enforced Collector assignment for recommendation access and manager review for both approval and rejection of flagged recommendations. The service validates recommendation-run provenance, customer association, and the D36 action vocabulary.
+- Recommendation audit snapshots include the agent run, action, reasons, citations, manager-review flag, decision fields, and linked draft snapshots. Decision writes use savepoints; PostgreSQL tests cover rollback and concurrent row-lock serialization.
+- Collector listing filters customer assignments in the tenant-scoped SQL query; list responses load drafts in one batched query. The reusable approved-recommendation guard rejects pending/rejected records and is covered by negative tests.
+- **D59:** T-049 does not claim AC-005 execution-path enforcement complete. T-050 must call the guard from its execution endpoint and prove unapproved recommendations cannot execute. No communications are sent by T-049.
+- **Validation:** full backend suite with PostgreSQL integration enabled against `tahseel_test`: **607 passed, 28 warnings**. Focused recommendation/auth/PostgreSQL suites: **71 passed, 4 warnings**; the four T-049 PostgreSQL tests: **4 passed, 1 warning**. Ruff lint and format checks and `git diff --check` passed.
+- **Remaining:** PR review and merge; T-050 execution-path wiring and API-level negative test remain. No migration or dependency was added.
+- **Changed files:** `.github/workflows/ci.yml`, `backend/api/v1/recommendations.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/services/recommendations.py`, `backend/tests/test_auth_and_roles.py`, `backend/tests/test_recommendations.py`, `backend/tests/test_recommendations_postgres.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`, and `TEAM.md`.
 
 ## T-048 Arabic Draft Generator — implementation ready for review (3 December 2026; `feat/T-048-draft-generator`)
 

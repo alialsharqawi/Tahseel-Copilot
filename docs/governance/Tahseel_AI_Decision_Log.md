@@ -2,7 +2,7 @@
 
 **Purpose:** A record of every major fork we faced, what we chose, what we did not choose, and why. It can be turned directly into the "Design Decisions" section of the documentation.
 
-**Status:** Last updated 2 December 2026 (T-046 customer-memory recall governance; consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved; section O: D51 T-043 orchestration, section Q: D53 T-046 memory recall, and section R: D54/D55 T-064 profile boundaries and financial reads, D56 promise provenance). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
+**Status:** Last updated 4 December 2026 (T-049 approval decision workflow and T-050 execution-gate boundary; T-046 customer-memory recall governance; consolidation round: D28 to D36; team workflow: D37 and D38; review round 2: D26 amended for the real repository name; section I: D39 presentation voice; section J: D40 hard deadline, D41 skill-weighted full participation, and D42 team-lead review-load exception; section K: D43 to D45 receivables calculations; section L: D46 forecast method, range, confidence, backtest, and API contract approved; section O: D51 T-043 orchestration, section Q: D53 T-046 memory recall, and section R: D54/D55 T-064 profile boundaries and financial reads, D56 promise provenance). When a decision was changed later, its entry carries an "Amended by" line. A decision is only changed by editing or amending it here (see D35).
 
 **Final goals every decision serves**
 1. **Highest possible score on the capstone rubric:** System Architecture 20%, UI & Dashboard 15%, RAG & Memory 15%, Code Quality 15%, Presentation 15%, Real-World Value 10%, Team Collaboration 10%.
@@ -605,3 +605,12 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Why:** Equal raw scores must receive equal priority, and when all are tied at the shared maximum they all receive the top score, matching the existing tie behavior and the "top account scores 100" rule. `Decimal` keeps the zero detection exact.
 - **Origin:** PR #123 review fix during T-015 implementation on `feat/T-015-priority-urgency-actions` (2 December 2026).
 - **Consequences:** `backend/core/priority.py` `calculate_priorities` short-circuits the all-zero case and assigns priority 100 to every customer. Documented in PRD section 12 (Collection Priority) and verified by a queue-level test with all eligible customers at risk 0.
+
+## V. Recommendation approval and execution boundary
+
+### D59. T-049 approval decisions and T-050 execution gate `[User-confirmed]`
+- **Chosen:** T-049 implements tenant- and assignment-scoped recommendation listing, approval/edit/rejection decisions, manager review for flagged decisions, and a reusable guard that permits execution only for approved or edited recommendations. Creation and decisions are audited with the recommendation content and any linked draft snapshot. The guard must be called by every future execution endpoint.
+- **Not chosen:** Claiming that AC-005's execution-time API enforcement is complete when T-049 exposes no execution endpoint; allowing a Collector to approve or reject a manager-flagged recommendation; or adding an execution endpoint to T-049.
+- **Why:** The T-049 API contract contains only list, approve, and reject routes. Execution is separate follow-up work; the approval guard provides the required enforcement boundary without inventing an endpoint or implying communications are sent.
+- **Origin:** User-confirmed review follow-up for PR #128 (4 December 2026).
+- **Consequences:** T-050 must wire `require_approved_recommendation` into its execution endpoint and add a negative API test proving pending/rejected recommendations are rejected before execution. Until then, the API records decisions but does not execute or send communications. This records a deferral; it does not mark AC-005's execution-path test complete.
