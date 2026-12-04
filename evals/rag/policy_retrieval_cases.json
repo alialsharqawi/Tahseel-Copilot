@@ -5,61 +5,112 @@
       "id": "AR-001",
       "language": "ar",
       "query": "ما هي مهلة السماح المقررة بعد تاريخ الاستحقاق؟",
-      "relevant_document_ids": ["SD-004"]
+      "relevant_document_ids": ["SD-004", "SD-005"],
+      "expected_citations": [
+        {"document_id": "SD-004", "section": "§4.1"},
+        {"document_id": "SD-005", "section": "§5.1"}
+      ],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": true,
+      "expected_conflict_document_ids": ["SD-004", "SD-005"]
     },
     {
       "id": "AR-002",
       "language": "ar",
       "query": "ما الإجراء عند تحديد فاتورة على أنها محل نزاع؟",
-      "relevant_document_ids": ["SD-008"]
+      "relevant_document_ids": ["SD-008"],
+      "expected_citations": [{"document_id": "SD-008", "section": "§8.1"}],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": false
     },
     {
       "id": "AR-003",
       "language": "ar",
       "query": "ما المعلومات التي يسجلها المحصل عند تسجيل وعد بالسداد؟",
-      "relevant_document_ids": ["SD-013"]
+      "relevant_document_ids": ["SD-013"],
+      "expected_citations": [{"document_id": "SD-013", "section": "§13.1"}],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": false
     },
     {
       "id": "MIX-001",
       "language": "mixed",
       "query": "هل يرسل النظام رسائل WhatsApp أو بريد إلكتروني تلقائيًا؟",
-      "relevant_document_ids": ["SD-012"]
+      "relevant_document_ids": ["SD-012"],
+      "expected_citations": [{"document_id": "SD-012", "section": "§12.1"}],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": false
     },
     {
       "id": "EN-001",
       "language": "en",
       "query": "How often can collectors contact a customer? What is the contact cadence?",
-      "relevant_document_ids": ["SD-010", "SD-011"]
+      "relevant_document_ids": ["SD-010", "SD-011"],
+      "expected_citations": [
+        {"document_id": "SD-010", "section": "§10.1"},
+        {"document_id": "SD-011", "section": "§11.1"}
+      ],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": true,
+      "expected_conflict_document_ids": ["SD-010", "SD-011"]
     },
     {
       "id": "EN-002",
       "language": "en",
       "query": "What happens when a payment is returned?",
-      "relevant_document_ids": ["SD-016"]
+      "relevant_document_ids": ["SD-016"],
+      "expected_citations": [{"document_id": "SD-016", "section": "§16.1"}],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": false
     },
     {
       "id": "MIX-002",
       "language": "mixed",
       "query": "ما الحد المالي الذي يستوجب مراجعة Finance Manager؟",
-      "relevant_document_ids": ["SD-014", "SD-015"]
+      "relevant_document_ids": ["SD-014", "SD-015"],
+      "expected_citations": [
+        {"document_id": "SD-014", "section": "§14.1"},
+        {"document_id": "SD-015", "section": "§15.1"}
+      ],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": true,
+      "expected_conflict_document_ids": ["SD-014", "SD-015"]
     },
     {
       "id": "AR-004",
       "language": "ar",
       "query": "كيف يتم التعامل مع الدفعات الجزئية؟",
-      "relevant_document_ids": ["SD-006"]
+      "relevant_document_ids": ["SD-006"],
+      "expected_citations": [{"document_id": "SD-006", "section": "§6.1"}],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": false
     },
     {
       "id": "EN-003",
       "language": "en",
       "query": "How are payments allocated to invoices?",
-      "relevant_document_ids": ["SD-007"]
+      "relevant_document_ids": ["SD-007"],
+      "expected_citations": [{"document_id": "SD-007", "section": "§7.1"}],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": false
     },
     {
       "id": "AR-005",
       "language": "ar",
       "query": "ما هي شروط الدفع القياسية للحساب؟",
-      "relevant_document_ids": ["SD-001"]
+      "relevant_document_ids": ["SD-001"],
+      "expected_citations": [{"document_id": "SD-001", "section": "§1.1"}],
+      "expect_no_relevant_policy": false,
+      "expect_conflict": false
+    },
+    {
+      "id": "NP-001",
+      "language": "en",
+      "query": "May we charge a late-payment fee, and how is it calculated?",
+      "relevant_document_ids": [],
+      "expected_citations": [],
+      "expect_no_relevant_policy": true,
+      "expect_conflict": false
     }
   ]
 }

@@ -403,3 +403,18 @@ def test_unit_on_amount_property_schema_conflict_and_unitless() -> None:
     assert post_check("100.00 EGP.", prov).passed
     # A claim must preserve the unit declared on its source field.
     assert not post_check("100.00.", prov).passed
+
+
+def test_unrecognized_kg_unit_is_rejected_against_amount_schema_unit() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"amount": {"type": "number", "unit": "EGP"}},
+    }
+    provenance = _prov({"amount": 100}, schema)
+
+    result = post_check("The amount is 100 kg.", provenance)
+
+    assert not result.passed
+    assert result.unmatched_count == 1
+    assert result.checked[0].unit == "kg"
+    assert not result.checked[0].matched
