@@ -1,5 +1,11 @@
 export type QueueRiskLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 export type QueueTier = "strategic" | "regular";
+export type QueueUrgencyReason =
+  | "broken_promise_recent"
+  | "escalation_trigger_crossed"
+  | "promise_due_soon"
+  | "follow_up_overdue"
+  | "default";
 
 export const queueSuggestedActions = [
   "CALL",
@@ -18,6 +24,14 @@ export const queueRiskLevels = [
   "CRITICAL",
 ] as const satisfies readonly QueueRiskLevel[];
 
+export const queueUrgencyReasons = [
+  "broken_promise_recent",
+  "escalation_trigger_crossed",
+  "promise_due_soon",
+  "follow_up_overdue",
+  "default",
+] as const satisfies readonly QueueUrgencyReason[];
+
 export type QueueItem = {
   customer_id: string;
   customer_name: string;
@@ -26,6 +40,8 @@ export type QueueItem = {
   risk_level: QueueRiskLevel;
   overdue_exposure: string;
   max_days_overdue: number;
+  urgency_multiplier: string;
+  urgency_reasons: QueueUrgencyReason[];
   priority: number;
   suggested_action: QueueSuggestedAction;
   requires_manager_review: boolean;
@@ -76,9 +92,39 @@ function isSuggestedAction(value: unknown): value is QueueSuggestedAction {
   return (queueSuggestedActions as readonly unknown[]).includes(value);
 }
 
+function isUrgencyReason(value: unknown): value is QueueUrgencyReason {
+  return (queueUrgencyReasons as readonly unknown[]).includes(value);
+}
+
+function hasExactKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
+  return (
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => Object.hasOwn(value, key))
+  );
+}
+
+const queueItemKeys = [
+  "customer_id",
+  "customer_name",
+  "tier",
+  "risk_score",
+  "risk_level",
+  "overdue_exposure",
+  "max_days_overdue",
+  "urgency_multiplier",
+  "urgency_reasons",
+  "priority",
+  "suggested_action",
+  "requires_manager_review",
+] as const;
+
 function parseQueueItem(value: unknown): QueueItem | null {
   if (
     !isRecord(value) ||
+    !hasExactKeys(value, queueItemKeys) ||
     typeof value.customer_id !== "string" ||
     value.customer_id.length === 0 ||
     typeof value.customer_name !== "string" ||
@@ -88,6 +134,10 @@ function parseQueueItem(value: unknown): QueueItem | null {
     !isRiskLevel(value.risk_level) ||
     !isDecimalString(value.overdue_exposure) ||
     !isBoundedInteger(value.max_days_overdue, 1, Number.MAX_SAFE_INTEGER) ||
+    !isDecimalString(value.urgency_multiplier) ||
+    !/[1-9]/.test(value.urgency_multiplier.replace(/\D/g, "")) ||
+    !Array.isArray(value.urgency_reasons) ||
+    !value.urgency_reasons.every(isUrgencyReason) ||
     !isBoundedInteger(value.priority, 0, 100) ||
     !isSuggestedAction(value.suggested_action) ||
     typeof value.requires_manager_review !== "boolean"
@@ -103,6 +153,8 @@ function parseQueueItem(value: unknown): QueueItem | null {
     risk_level: value.risk_level,
     overdue_exposure: value.overdue_exposure,
     max_days_overdue: value.max_days_overdue,
+    urgency_multiplier: value.urgency_multiplier,
+    urgency_reasons: value.urgency_reasons,
     priority: value.priority,
     suggested_action: value.suggested_action,
     requires_manager_review: value.requires_manager_review,
@@ -113,6 +165,7 @@ function parseQueueItem(value: unknown): QueueItem | null {
 export function parseCollectionQueue(value: unknown): CollectionQueue | null {
   if (
     !isRecord(value) ||
+    !hasExactKeys(value, ["report_date", "items"]) ||
     !isIsoDate(value.report_date) ||
     !Array.isArray(value.items)
   ) {

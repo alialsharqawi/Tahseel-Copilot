@@ -10,7 +10,7 @@ import {
   requestCustomerJson,
 } from "../customers/customer-api";
 import { CustomerPageFrame } from "../customers/customer-page-frame";
-import { parseCustomerList, type LoadState } from "../customers/customer-data";
+import type { LoadState } from "../customers/customer-data";
 import { formatMoneyCompact } from "../dashboard/formatters";
 import type { TranslationKey } from "../i18n/dictionaries";
 import { formatDate, formatNumber } from "../i18n/formatters";
@@ -23,6 +23,7 @@ import {
   type QueueItem,
   type QueueRiskLevel,
   type QueueSuggestedAction,
+  type QueueUrgencyReason,
 } from "./queue-data";
 
 const riskLevelKeys: Record<QueueRiskLevel, TranslationKey> = {
@@ -41,8 +42,15 @@ const actionKeys: Record<QueueSuggestedAction, TranslationKey> = {
   TALK_TO_SALES_REP: "queue.action.TALK_TO_SALES_REP",
 };
 
+const urgencyReasonKeys: Record<QueueUrgencyReason, TranslationKey> = {
+  broken_promise_recent: "queue.urgency.reason.brokenPromiseRecent",
+  escalation_trigger_crossed: "queue.urgency.reason.escalationTriggerCrossed",
+  promise_due_soon: "queue.urgency.reason.promiseDueSoon",
+  follow_up_overdue: "queue.urgency.reason.followUpOverdue",
+  default: "queue.urgency.reason.default",
+};
+
 type Filters = {
-  assignedToMe: boolean;
   risk: QueueRiskLevel | "all";
   tier: QueueItem["tier"] | "all";
   action: QueueSuggestedAction | "all";
@@ -50,25 +58,18 @@ type Filters = {
 };
 
 const emptyFilters: Filters = {
-  assignedToMe: false,
   risk: "all",
   tier: "all",
   action: "all",
   search: "",
 };
 
-// null means the assignment data is not available: the toggle is then shown disabled.
-type AssignedIds = ReadonlySet<string> | null;
-
 function matchesFilters(
   item: QueueItem,
   filters: Filters,
-  assignedIds: AssignedIds,
 ): boolean {
   const search = filters.search.trim().toLocaleLowerCase();
   return (
-    (!filters.assignedToMe ||
-      (assignedIds !== null && assignedIds.has(item.customer_id))) &&
     (filters.risk === "all" || item.risk_level === filters.risk) &&
     (filters.tier === "all" || item.tier === filters.tier) &&
     (filters.action === "all" || item.suggested_action === filters.action) &&
@@ -84,8 +85,6 @@ export default function CollectionQueuePage() {
   });
   const [retryCount, setRetryCount] = useState(0);
   const [filters, setFilters] = useState<Filters>(emptyFilters);
-  const [assignedIds, setAssignedIds] = useState<AssignedIds>(null);
-  const userId = user?.id ?? null;
   const isCollector = user?.role === "collector";
 
   useEffect(() => {
@@ -126,44 +125,6 @@ export default function CollectionQueuePage() {
     return () => controller.abort();
   }, [authStatus, refreshSession, retryCount]);
 
-  // Collectors already receive only their assigned customers from the backend, so
-  // the toggle is for managers, who receive every customer in their tenant. The
-  // assignment comes from the existing customer list and the signed-in user's id
-  // (from the verified session), never from a value typed or supplied by the client.
-  useEffect(() => {
-    if (authStatus !== "authenticated" || !userId || isCollector) {
-      return;
-    }
-
-    const controller = new AbortController();
-
-    async function loadAssignments() {
-      try {
-        const data = await requestCustomerJson("/bff/customers", {
-          method: "GET",
-          signal: controller.signal,
-        });
-        const customers = parseCustomerList(data);
-        setAssignedIds(
-          customers
-            ? new Set(
-                customers
-                  .filter((customer) => customer.assigned_collector === userId)
-                  .map((customer) => customer.id),
-              )
-            : null,
-        );
-      } catch {
-        if (!controller.signal.aborted) {
-          setAssignedIds(null);
-        }
-      }
-    }
-
-    void loadAssignments();
-    return () => controller.abort();
-  }, [authStatus, userId, isCollector, retryCount]);
-
   const retry = useCallback(() => {
     setQueue({ status: "loading" });
     setRetryCount((count) => count + 1);
@@ -177,11 +138,10 @@ export default function CollectionQueuePage() {
     [queue],
   );
   const visible = useMemo(
-    () => ranked.filter(({ item }) => matchesFilters(item, filters, assignedIds)),
-    [ranked, filters, assignedIds],
+    () => ranked.filter(({ item }) => matchesFilters(item, filters)),
+    [ranked, filters],
   );
   const filtersActive =
-    filters.assignedToMe ||
     filters.risk !== "all" ||
     filters.tier !== "all" ||
     filters.action !== "all" ||
@@ -289,26 +249,6 @@ export default function CollectionQueuePage() {
                   }
                 />
               </label>
-              {!isCollector && (
-                <label className="queue-filter-check">
-                  <input
-                    type="checkbox"
-                    checked={filters.assignedToMe}
-                    disabled={assignedIds === null}
-                    onChange={(event) =>
-                      setFilters({
-                        ...filters,
-                        assignedToMe: event.target.checked,
-                      })
-                    }
-                  />
-                  <span>
-                    {t("queue.filter.assignedToMe")}
-                    {assignedIds === null &&
-                      ` (${t("queue.filter.assignedUnavailable")})`}
-                  </span>
-                </label>
-              )}
               {filtersActive && (
                 <button
                   type="button"
@@ -352,6 +292,7 @@ export default function CollectionQueuePage() {
                     <th scope="col">{t("queue.column.oldest")}</th>
                     <th scope="col">{t("queue.column.risk")}</th>
                     <th scope="col">{t("queue.column.priority")}</th>
+                    <th scope="col">{t("queue.column.urgency")}</th>
                     <th scope="col">{t("queue.column.action")}</th>
                     <th scope="col">
                       <span className="queue-visually-hidden">
@@ -397,6 +338,19 @@ export default function CollectionQueuePage() {
                         className="queue-priority"
                       >
                         {formatNumber(item.priority, locale)}
+                      </td>
+                      <td
+                        data-label={t("queue.column.urgency")}
+                        className="queue-urgency"
+                      >
+                        <span className="queue-urgency-multiplier" dir="ltr">
+                          ×{item.urgency_multiplier}
+                        </span>
+                        <ul className="queue-urgency-reasons">
+                          {item.urgency_reasons.map((reason) => (
+                            <li key={reason}>{t(urgencyReasonKeys[reason])}</li>
+                          ))}
+                        </ul>
                       </td>
                       <td data-label={t("queue.column.action")}>
                         <span>{t(actionKeys[item.suggested_action])}</span>

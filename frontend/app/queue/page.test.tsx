@@ -54,6 +54,26 @@ const queueBody = {
       max_days_overdue: 20,
       priority: 9,
       suggested_action: "TALK_TO_SALES_REP",
+      urgency_multiplier: "1.5",
+      urgency_reasons: ["promise_due_soon"],
+    },
+    {
+      ...baseItem,
+      customer_id: "33333333-3333-4333-8333-333333333333",
+      customer_name: "Delta Parts",
+      risk_score: 82,
+      risk_level: "CRITICAL",
+      overdue_exposure: "85000.00",
+      max_days_overdue: 91,
+      urgency_multiplier: "2.0",
+      urgency_reasons: [
+        "broken_promise_recent",
+        "escalation_trigger_crossed",
+        "follow_up_overdue",
+      ],
+      priority: 64,
+      suggested_action: "ESCALATE_TO_MANAGER",
+      requires_manager_review: true,
     },
   ],
 };
@@ -67,10 +87,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function mockQueue(
   queueResponse: () => Response,
-  options: {
-    role?: string;
-    customers?: () => Response;
-  } = {},
+  options: { role?: string } = {},
 ) {
   fetchMock.mockImplementation((input) => {
     const url = String(input);
@@ -78,11 +95,6 @@ function mockQueue(
       return Promise.resolve(
         jsonResponse({ user: { ...user, role: options.role ?? user.role } }),
       );
-    }
-    if (url === "/bff/customers") {
-      return options.customers
-        ? Promise.resolve(options.customers())
-        : Promise.reject(new Error("Unexpected customers request"));
     }
     if (url === "/bff/collection/queue") {
       return Promise.resolve(queueResponse());
@@ -123,13 +135,15 @@ describe("CollectionQueuePage", () => {
       name: "Collection queue, ranked by priority",
     });
     const rows = within(table).getAllByRole("row");
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
 
     const first = within(rows[1]);
     expect(first.getByText("Synthetic Trading")).toBeTruthy();
     expect(first.getByText("EGP 310.0K")).toBeTruthy();
     expect(first.getByText(/High\s*·\s*70/)).toBeTruthy();
     expect(first.getByText("100")).toBeTruthy();
+    expect(first.getByText("×1.0")).toBeTruthy();
+    expect(first.getByText("Standard urgency")).toBeTruthy();
     expect(first.getByText("Call")).toBeTruthy();
     expect(first.getByText("Manager review")).toBeTruthy();
     expect(
@@ -140,8 +154,16 @@ describe("CollectionQueuePage", () => {
 
     const second = within(rows[2]);
     expect(second.getByText("Strategic")).toBeTruthy();
+    expect(second.getByText("×1.5")).toBeTruthy();
+    expect(second.getByText("Promise due within 3 days")).toBeTruthy();
     expect(second.getByText("Talk to the sales rep first")).toBeTruthy();
     expect(second.queryByText("Manager review")).toBeNull();
+
+    const third = within(rows[3]);
+    expect(third.getByText("×2.0")).toBeTruthy();
+    expect(third.getByText("Broken promise in the last 7 days")).toBeTruthy();
+    expect(third.getByText("Escalation threshold crossed recently")).toBeTruthy();
+    expect(third.getByText("Follow-up overdue")).toBeTruthy();
   });
 
   it("explains that the disputed list is unavailable instead of linking to a missing page", async () => {
@@ -172,69 +194,19 @@ describe("CollectionQueuePage", () => {
     ).toBe(false);
   });
 
-  it("lets managers filter by customers assigned to the signed-in user", async () => {
+  it("shows the manager's tenant-wide queue without an assigned-to-me filter", async () => {
     mockQueue(() => jsonResponse(queueBody), {
       role: "FINANCE_MANAGER",
-      customers: () =>
-        jsonResponse([
-          {
-            id: "11111111-1111-4111-8111-111111111111",
-            name: "Synthetic Trading",
-            phone: null,
-            email: null,
-            credit_limit: null,
-            payment_terms: "net_30",
-            tier: "regular",
-            sales_rep: null,
-            assigned_collector: "someone-else",
-            preferred_channel: null,
-            contact_person: null,
-            status: "active",
-            created_at: "2026-12-01T10:00:00Z",
-          },
-          {
-            id: "22222222-2222-4222-8222-222222222222",
-            name: "Sample Medical",
-            phone: null,
-            email: null,
-            credit_limit: null,
-            payment_terms: "net_30",
-            tier: "strategic",
-            sales_rep: null,
-            assigned_collector: user.id,
-            preferred_channel: null,
-            contact_person: null,
-            status: "active",
-            created_at: "2026-12-01T10:00:00Z",
-          },
-        ]),
     });
     renderPage();
-    await screen.findByRole("table");
-
-    const toggle = (await screen.findByLabelText("Assigned to me")) as HTMLInputElement;
-    await vi.waitFor(() => expect(toggle.disabled).toBe(false));
-    fireEvent.click(toggle);
-
-    const table = screen.getByRole("table");
-    expect(within(table).queryByText("Synthetic Trading")).toBeNull();
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(4);
+    expect(within(table).getByText("Synthetic Trading")).toBeTruthy();
     expect(within(table).getByText("Sample Medical")).toBeTruthy();
-    expect(screen.queryByText("Showing the customers assigned to you.")).toBeNull();
-  });
-
-  it("disables the managers' assigned filter when assignment data cannot be loaded", async () => {
-    mockQueue(() => jsonResponse(queueBody), {
-      role: "OWNER",
-      customers: () => jsonResponse({ detail: "down" }, 502),
-    });
-    renderPage();
-    await screen.findByRole("table");
-
-    const toggle = (await screen.findByLabelText(
-      "Assigned to me (unavailable)",
-    )) as HTMLInputElement;
-    expect(toggle.disabled).toBe(true);
-    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
+    expect(screen.queryByLabelText(/Assigned to me/)).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === "/bff/customers"),
+    ).toBe(false);
   });
 
   it("refreshes the session and shows the sign-in message when the queue returns 401", async () => {
@@ -283,7 +255,7 @@ describe("CollectionQueuePage", () => {
     expect(screen.getByText("No customers match these filters.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(4);
   });
 
   it("shows an explicit empty state", async () => {
@@ -336,6 +308,9 @@ describe("CollectionQueuePage", () => {
     expect(table.closest("[dir='rtl']")).not.toBeNull();
     expect(within(table).getByText(/مرتفعة\s*·\s*70/)).toBeTruthy();
     expect(within(table).getByText("تحدّث مع مندوب المبيعات أولًا")).toBeTruthy();
+    expect(within(table).getByText("درجة الاستعجال")).toBeTruthy();
+    expect(within(table).getByText("درجة الاستعجال المعتادة")).toBeTruthy();
+    expect(within(table).getByText("موعد السداد الموعود خلال 3 أيام")).toBeTruthy();
     expect(table.textContent).not.toMatch(/[٠-٩]/);
   });
 });

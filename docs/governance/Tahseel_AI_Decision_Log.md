@@ -507,6 +507,10 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Why:** A shared visual reference keeps screens consistent, while role-based navigation reflects the permission matrix. Existing requirements do not define a disputed-invoices destination or dedicated endpoint.
 - **Alternatives rejected:** A `/users` page; Tasks in the sidebar; screen-specific layouts or colors; inventing a disputed-invoices route or endpoint.
 - **Consequences:** T-099 adds user management inside Settings for Owners only. T-100 supplies the shared shell and dashboard before the dependent screens are built. Unspecified routes continue to return 404.
+- **T-063 scope clarification `[User-confirmed]` (4 December 2026):**
+  - **Chosen:** Defer Issue #55's disputed-list-link criterion for T-063. Keep the explicit unavailable-state card; add no link, count, or route. A separate task must define the tenant-scoped read contract, role visibility, and destination before a link is added.
+  - **Not chosen:** Inventing a disputed-invoices destination or endpoint to satisfy the issue wording.
+  - **Why:** D47 leaves the destination and endpoint unspecified and says dead links stay 404. The user confirmed the deferral. T-100 is merged, so its former dependency gate is cleared.
 
 ---
 ## N. Risk engine clarifications (30 November 2026)

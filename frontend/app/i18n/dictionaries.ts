@@ -453,7 +453,15 @@
     "queue.column.oldest": "Oldest overdue (days)",
     "queue.column.risk": "Risk score",
     "queue.column.priority": "Priority",
+    "queue.column.urgency": "Urgency",
     "queue.column.action": "Suggested action (rules)",
+    "queue.urgency.reason.brokenPromiseRecent":
+      "Broken promise in the last 7 days",
+    "queue.urgency.reason.escalationTriggerCrossed":
+      "Escalation threshold crossed recently",
+    "queue.urgency.reason.promiseDueSoon": "Promise due within 3 days",
+    "queue.urgency.reason.followUpOverdue": "Follow-up overdue",
+    "queue.urgency.reason.default": "Standard urgency",
     "queue.open": "Open",
     "queue.managerReview": "Manager review",
     "queue.action.CALL": "Call",
@@ -469,8 +477,6 @@
     "queue.disputed.body":
       "Disputed invoices are not ranked. Follow-up is paused and the manager is alerted.",
     "queue.disputed.unavailable": "The disputed invoices list is not available yet.",
-    "queue.filter.assignedToMe": "Assigned to me",
-    "queue.filter.assignedUnavailable": "unavailable",
     "queue.scope.collector": "Showing the customers assigned to you.",
   },
   ar: {
@@ -915,7 +921,15 @@
     "queue.column.oldest": "أقدم تأخير (بالأيام)",
     "queue.column.risk": "درجة المخاطر",
     "queue.column.priority": "الأولوية",
+    "queue.column.urgency": "درجة الاستعجال",
     "queue.column.action": "الإجراء المقترح (بالقواعد)",
+    "queue.urgency.reason.brokenPromiseRecent":
+      "إخلال بوعد السداد خلال آخر 7 أيام",
+    "queue.urgency.reason.escalationTriggerCrossed":
+      "تم تجاوز حدّ التصعيد مؤخرًا",
+    "queue.urgency.reason.promiseDueSoon": "موعد السداد الموعود خلال 3 أيام",
+    "queue.urgency.reason.followUpOverdue": "موعد المتابعة متأخر",
+    "queue.urgency.reason.default": "درجة الاستعجال المعتادة",
     "queue.open": "فتح",
     "queue.managerReview": "مراجعة المدير",
     "queue.action.CALL": "اتصال",
@@ -931,8 +945,6 @@
     "queue.disputed.body":
       "الفواتير محل النزاع لا تُرتَّب في القائمة. تتوقف المتابعة ويُنبَّه المدير.",
     "queue.disputed.unavailable": "قائمة الفواتير محل النزاع غير متاحة بعد.",
-    "queue.filter.assignedToMe": "المسندة لي",
-    "queue.filter.assignedUnavailable": "غير متاح",
     "queue.scope.collector": "يتم عرض العملاء المسندين إليك.",
   },
 } as const;
