@@ -58,6 +58,18 @@ mapping, validates the preview, and explicitly confirms before any records are
 written. Optional payments files use the same privacy and conflict rules.
 Unknown or ambiguous columns may remain unmapped and require manual selection.
 
+## Receivables health report (T-032)
+
+`GET /api/v1/receivables/health-report?report_date=YYYY-MM-DD` returns the
+tenant-scoped receivables report for an optional as-of date (the server date when
+omitted). Only Owners and Finance Managers can access it.
+
+The response uses T-013 payment-derived balances and D43 aging buckets, includes
+disputed unpaid balances in every bucket total and separately in each disputed
+subtotal, reports the existing T-014 risk-category account distribution, ranks up
+to 20 collection accounts through T-015, and includes T-017 7-day and 30-day
+expected-cash windows. No report value is calculated by an LLM.
+
 ## LLM client (T-040)
 
 `services.llm_client.LLMClient` is the shared async OpenRouter chat-completions

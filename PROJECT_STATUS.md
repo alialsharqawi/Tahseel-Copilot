@@ -3,6 +3,15 @@
 **Last updated:** 4 December 2026
 **Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
 
+## T-032 Receivables Health Report — in review (4 December 2026)
+
+- Added the authenticated, tenant-scoped `GET /api/v1/receivables/health-report` endpoint for Owners and Finance Managers.
+- Reuses T-013 for D43 aging and payment-derived balances, T-014 for the account risk distribution, T-015 for the top-20 priority ranking, and T-017 for 7-day and 30-day expected cash.
+- D43 disputed handling is explicit: disputed unpaid balances remain inside their aging bucket totals and are also returned as a separate subtotal.
+- The report handles empty data, fewer than 20 chase accounts, tenant isolation, role denial, and payment relationships without duplicate counting.
+- Validation: focused T-032, T-013, T-014, T-015, and T-017 API/engine suite passed with **206 tests**; Ruff lint and formatting passed for changed files.
+- No migration or new dependency was added.
+
 ## T-049 Recommendations and Approval Gate — merged (4 December 2026; PR #128)
 
 - Added tenant-scoped recommendation listing and approve/edit/reject API routes. Creation is available as a service operation; no creation endpoint or execution endpoint is exposed by this task.

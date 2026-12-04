@@ -76,6 +76,7 @@ Repository contribution evidence is based on merged pull requests and issue clos
 
 | Date | Member | Contribution |
 |---|---|---|
+| 4 December 2026 | Fatma Eissa | T-032 receivables health report: D43 aging, disputed subtotals, T-014 risk distribution, T-015 top-20 ranking, T-017 expected cash, tenant/RBAC coverage, and focused API tests |
 | 3 December 2026 | Fatma Eissa | T-048 Arabic tier-aware collection draft generator: formal/friendly/firm tones, tenant tone configuration, trusted financial provenance, and focused API tests |
 | 3 December 2026 | Mariam Abd Elhady | T-061 import screen: optional separate payments-file mapping and validation, skipped payment-row forwarding, bilingual EGP/date formatting, and focused UI/BFF/backend contract tests |
 | 4 December 2026 | Mariam Abd Elhady | T-063 Collection Queue screen: urgency factors and translated reasons, strict queue parsing, server-enforced Collector scope, deferred disputed-list link per D47, and bilingual responsive screenshots/tests |
