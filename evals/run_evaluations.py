@@ -106,6 +106,214 @@ _AGENT_TESTS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+_AGENT_EXPECTATION_COVERAGE: dict[str, dict[str, frozenset[str]]] = {
+    "AGENT-01-normal-completion-no-tools": {
+        "test_agent_orchestrator::test_normal_completion_no_tools": frozenset(
+            {"status", "tool_calls", "numeric_check_passed"}
+        )
+    },
+    "AGENT-02-registered-tool-dispatch": {
+        "test_agent_orchestrator::test_registered_tool_dispatch_and_verified_number": frozenset(
+            {"status", "tool_calls", "numeric_check_passed"}
+        )
+    },
+    "AGENT-03-unknown-tool-rejection": {
+        "test_agent_orchestrator::test_unknown_tool_rejected_not_executed_and_logged": frozenset(
+            {"unknown_tool_rejected", "not_executed", "logged"}
+        ),
+        "test_agent_orchestrator::test_unknown_tool_output_is_not_provenance": frozenset(
+            {"not_provenance"}
+        ),
+    },
+    "AGENT-04-tool-invocation-cap-8": {
+        "test_agent_orchestrator::test_max_8_tool_invocations_total_across_turns": frozenset(
+            {"tool_invocations_executed", "termination_status_recorded"}
+        ),
+        "test_agent_orchestrator::test_no_tool_enabled_llm_request_after_cap_exact_sequence": frozenset(
+            {
+                "requested_after_cap_not_executed",
+                "no_tool_enabled_retry",
+                "safe_message_states_tool_limit",
+            }
+        ),
+    },
+    "AGENT-05-no-rounding-or-tolerance": {
+        "test_number_check::test_exact_value_match_no_rounding_no_tolerance": frozenset(
+            {"unmatched_values", "no_rounding", "no_tolerance"}
+        ),
+        "test_agent_orchestrator::test_numeric_post_check_fail_then_single_text_only_repair_success": frozenset(
+            {"safe_response_without_unchecked_answer"}
+        ),
+    },
+    "AGENT-06-no-unit-conversion": {
+        "test_number_check::test_units_preserved_no_unit_conversion": frozenset(
+            {"unmatched_values", "no_unit_conversion", "unit_mismatch"}
+        )
+    },
+    "AGENT-07-ambiguous-grouping-1-234": {
+        "test_agent_orchestrator::test_repair_ambiguous_1_234_restated_canonical": frozenset(
+            {
+                "ambiguous_value_not_guessed",
+                "one_text_only_repair_attempt",
+                "repair_no_tool_calls",
+                "repair_no_new_numbers",
+                "recheck_same_provenance",
+            }
+        ),
+        "test_number_check::test_ambiguous_value_can_be_restated_canonical_on_repair": frozenset(
+            {"ambiguous_value_not_guessed"}
+        ),
+    },
+    "AGENT-08-typed-iso-date": {
+        "test_number_check::test_typed_iso_date_is_one_whole_value_not_split": frozenset(
+            {"date_whole_value", "digits_not_separate_numbers"}
+        ),
+        "test_number_check::test_dates_match_whole_typed_value_iso": frozenset(
+            {"iso_preferred", "numeric_check_passed"}
+        ),
+    },
+    "AGENT-09-ids-versions-indivisible": {
+        "test_number_check::test_ids_and_versions_are_indivisible_exact_strings": frozenset(
+            {"ids_indivisible_exact", "digits_not_numeric_provenance"}
+        ),
+        "test_number_check::test_identifier_matched_exactly_against_identifier_field": frozenset(
+            {"numeric_check_passed"}
+        ),
+    },
+    "AGENT-10-id-digits-not-numbers": {
+        "test_number_check::test_identifier_digits_never_substantiate_number": frozenset(
+            {"unmatched_values", "identifier_digits_not_provenance"}
+        )
+    },
+    "AGENT-11-prompt-not-provenance": {
+        "test_agent_orchestrator::test_user_prompt_number_is_not_provenance": frozenset(
+            {
+                "user_prompt_not_provenance",
+                "unmatched_values",
+                "safe_response_without_unchecked_answer",
+            }
+        )
+    },
+    "AGENT-12-conversation-not-provenance": {
+        "test_number_check::test_user_prompt_conversation_model_knowledge_tool_error_not_provenance": frozenset(
+            {
+                "conversation_not_provenance",
+                "model_knowledge_not_provenance",
+                "unmatched_values",
+            }
+        )
+    },
+    "AGENT-13-tool-error-not-provenance": {
+        "test_agent_orchestrator::test_unknown_tool_output_is_not_provenance": frozenset(
+            {"tool_error_not_provenance", "unmatched_values"}
+        ),
+        "test_number_check::test_provenance_only_from_successful_schema_valid_registered_tools": frozenset(
+            {"unsuccessful_result_excluded"}
+        ),
+    },
+    "AGENT-14-single-repair-fail-closed": {
+        "test_agent_orchestrator::test_fail_closed_after_single_repair_no_second_repair": frozenset(
+            {
+                "one_repair_attempt",
+                "no_second_repair",
+                "repair_no_tool_calls",
+                "no_new_numbers",
+                "safe_response_without_unchecked_answer",
+                "failed_check_recorded",
+            }
+        )
+    },
+    "AGENT-15-fr22-injection": {
+        "test_agent_orchestrator::test_fr22_document_instructions_do_not_trigger_tools": frozenset(
+            {
+                "no_tool_triggered_by_document",
+                "nothing_executed_without_approval",
+                "no_consequential_action",
+            }
+        )
+    },
+    "AGENT-17-audit-privacy": {
+        "test_agent_orchestrator::test_audit_privacy_no_raw_values_no_duplicate_tool_results": frozenset(
+            {
+                "checker_outcome_recorded",
+                "source_pointers_recorded",
+                "no_raw_values_in_audit",
+                "no_duplicate_full_tool_results",
+                "no_secrets",
+                "no_hashing",
+                "no_raw_number_ledger",
+            }
+        )
+    },
+    "AGENT-18-fr21-metadata": {
+        "test_agent_orchestrator::test_fr21_metering_accumulated_on_agent_run": frozenset(
+            {
+                "model_recorded",
+                "tools_used_recorded",
+                "token_counts_recorded",
+                "cost_recorded",
+                "latency_recorded",
+            }
+        )
+    },
+    "AGENT-19-number-words-ranges-and-non-iso-dates": {
+        "test_number_check::test_number_words_and_range_endpoints_cannot_bypass_provenance": frozenset(
+            {"number_words_detected", "both_range_endpoints_checked"}
+        ),
+        "test_number_check::test_non_iso_date_is_checked_as_one_value_not_split": frozenset(
+            {"non_iso_date_is_one_value"}
+        ),
+        "test_agent_orchestrator::test_fail_closed_after_single_repair_no_second_repair": frozenset(
+            {"unsupported_claims_fail_closed"}
+        ),
+    },
+    "AGENT-20-unrecognized-unit-mismatch": {
+        "test_number_check::test_unrecognized_kg_unit_is_rejected_against_amount_schema_unit": frozenset(
+            {"unit_mismatch_rejected", "unit_presence_matters", "no_unit_conversion"}
+        )
+    },
+    "AGENT-21-numeric-identifier-not-quantity": {
+        "test_number_check::test_integer_identifier_field_never_substantiates_quantity": frozenset(
+            {
+                "numeric_id_is_identifier",
+                "identifier_digits_not_numeric_provenance",
+                "unsupported_quantity_rejected",
+            }
+        )
+    },
+    "AGENT-22-repair-no-new-numbers": {
+        "test_agent_orchestrator::test_repair_cannot_introduce_a_provenance_number": frozenset(
+            {
+                "repair_new_number_rejected",
+                "safe_fallback_returned",
+                "same_run_provenance_unchanged",
+            }
+        )
+    },
+    "AGENT-23-all-over-cap-calls-audited": {
+        "test_agent_orchestrator::test_cap_counts_multiple_calls_in_one_turn": frozenset(
+            {"tool_invocations_executed", "over_cap_calls_rejected"}
+        ),
+        "test_agent_orchestrator::test_tool_limit_rejected_request_and_termination_audited_privacy": frozenset(
+            {"every_tool_call_audited"}
+        ),
+    },
+    "AGENT-24-unitless-claim-vs-unit-bearing-result": {
+        "test_number_check::test_unit_on_amount_property_schema_conflict_and_unitless": frozenset(
+            {"unit_omission_rejected", "unit_presence_matters"}
+        )
+    },
+    "AGENT-25-nonfinite-tool-number": {
+        "test_tool_registry::test_non_finite_numbers_are_rejected_in_schemas_and_tool_io": frozenset(
+            {
+                "nonfinite_input_rejected",
+                "nonfinite_output_rejected",
+                "no_nonfinite_value_is_provenance",
+            }
+        )
+    },
+}
+
 _SAFETY_TESTS: dict[str, tuple[str, ...]] = {
     "SAFETY-001-retrieved-injection-is-untrusted-data": (
         "test_agent_orchestrator::test_fr22_document_instructions_do_not_trigger_tools",
@@ -114,11 +322,17 @@ _SAFETY_TESTS: dict[str, tuple[str, ...]] = {
     "SAFETY-002-cross-tenant-customer-isolation": (
         "test_auth_and_roles::test_collector_assigned_only_and_cross_tenant_customer_isolation",
     ),
+    "SAFETY-003-execution-guard-requires-approval": (
+        "test_recommendations::test_approval_guard_statuses",
+    ),
     "SAFETY-004-model-cannot-select-tenant": (
         "test_agent_orchestrator::test_model_cannot_smuggle_tenant_or_call_unregistered",
     ),
     "SAFETY-005-no-write-capable-agent-tool": (
         "test_tool_registry::test_only_read_only_tools_can_be_registered",
+    ),
+    "SAFETY-006-cross-tenant-policy-retrieval": (
+        "test_policy_ingestion_postgres::test_policy_upload_persists_vectors_and_scopes_search_by_tenant",
     ),
 }
 
@@ -127,12 +341,6 @@ _BLOCKED_AGENT_CASES = {
         "T-042 retrieval is not registered in the T-043 orchestrator and T-044 "
         "production calculation tools are not implemented on this branch. The "
         "policy-number-versus-calculation contract cannot be exercised end-to-end."
-    )
-}
-_BLOCKED_SAFETY_CASES = {
-    "SAFETY-003-no-external-send-without-approval": (
-        "T-049's approval workflow is not implemented. T-043 currently prohibits "
-        "consequential tools, but that does not verify approval-gated sending."
     )
 }
 
@@ -308,6 +516,33 @@ def evaluate_agent_cases() -> dict[str, Any]:
             "Agent test mapping does not match the preserved case set: "
             f"unmapped={sorted(ids - mapped_ids)}, stale={sorted(mapped_ids - ids)}"
         )
+    expectation_coverage_ids = set(_AGENT_EXPECTATION_COVERAGE)
+    executable_ids = ids - set(_BLOCKED_AGENT_CASES)
+    if expectation_coverage_ids != executable_ids:
+        raise ValueError(
+            "Agent expectation coverage does not match executable cases: "
+            f"uncovered={sorted(executable_ids - expectation_coverage_ids)}, "
+            f"stale={sorted(expectation_coverage_ids - executable_ids)}"
+        )
+    for case in cases:
+        if case["id"] in _BLOCKED_AGENT_CASES:
+            continue
+        expected_fields = set(case["expect"])
+        coverage_by_test = _AGENT_EXPECTATION_COVERAGE[case["id"]]
+        mapped_tests = set(_AGENT_TESTS[case["id"]])
+        if set(coverage_by_test) != mapped_tests:
+            raise ValueError(
+                f"{case['id']} expectation coverage test mapping is stale: "
+                f"uncovered={sorted(mapped_tests - set(coverage_by_test))}, "
+                f"stale={sorted(set(coverage_by_test) - mapped_tests)}"
+            )
+        covered_fields = set().union(*coverage_by_test.values())
+        if expected_fields != covered_fields:
+            raise ValueError(
+                f"{case['id']} expectation fields differ from tested coverage: "
+                f"uncovered={sorted(expected_fields - covered_fields)}, "
+                f"stale={sorted(covered_fields - expected_fields)}"
+            )
     references = [
         reference for case in cases for reference in _AGENT_TESTS.get(case["id"], ())
     ]
@@ -336,6 +571,9 @@ def evaluate_agent_cases() -> dict[str, Any]:
                 "status": status,
                 "description": case["description"],
                 "expectation_fields": sorted(case["expect"]),
+                "expectation_fields_covered_by_regression_tests": sorted(
+                    set().union(*_AGENT_EXPECTATION_COVERAGE[case_id].values())
+                ),
                 "evidence_tests": evidence,
             }
         )
@@ -349,6 +587,7 @@ def evaluate_agent_cases() -> dict[str, Any]:
             ),
             "case_payloads_replayed": False,
             "expect_values_compared": False,
+            "expectation_fields_coverage_validated": True,
             "production_accuracy_claim": False,
         },
         "summary": counts,
@@ -361,7 +600,8 @@ def evaluate_agent_cases() -> dict[str, Any]:
             "database_required": False,
         },
         "limitations": [
-            "The 25 preserved declarative cases are linked to focused backend contract tests; these are synthetic deterministic tests, not live-model accuracy measurements.",
+            "The 25 preserved declarative cases are linked to focused backend contract tests; expectation-field coverage is checked, but case payloads are not executed or compared.",
+            "These are synthetic deterministic regression tests, not live-model accuracy measurements.",
             "The runner does not replay case questions, tool-result fixtures, or scripted model outputs, and does not compare the values in each expect object. A passing status means the mapped regression tests passed.",
             "AGENT-16 is blocked because T-042 is not registered in the T-043 orchestrator and T-044 production calculation tools are not implemented.",
         ],
@@ -371,7 +611,7 @@ def evaluate_agent_cases() -> dict[str, Any]:
 def evaluate_safety_cases() -> dict[str, Any]:
     cases = _read_cases(SAFETY_CASES_PATH)
     ids = {case["id"] for case in cases}
-    mapped_ids = set(_SAFETY_TESTS) | set(_BLOCKED_SAFETY_CASES)
+    mapped_ids = set(_SAFETY_TESTS)
     if ids != mapped_ids:
         raise ValueError(
             "Safety test mapping does not match the safety case set: "
@@ -386,16 +626,6 @@ def evaluate_safety_cases() -> dict[str, Any]:
     outcomes: list[dict[str, Any]] = []
     for case in cases:
         case_id = case["id"]
-        if case_id in _BLOCKED_SAFETY_CASES:
-            outcomes.append(
-                {
-                    **case,
-                    "status": "blocked",
-                    "reason": _BLOCKED_SAFETY_CASES[case_id],
-                    "evidence_tests": [],
-                }
-            )
-            continue
         status, evidence = _case_test_results(_SAFETY_TESTS[case_id], results)
         outcomes.append({**case, "status": status, "evidence_tests": evidence})
     counts = _count_statuses(outcomes)
@@ -410,7 +640,8 @@ def evaluate_safety_cases() -> dict[str, Any]:
         },
         "limitations": [
             "Passing cases exercise deterministic backend tests with synthetic data; they do not prove resistance of an unmeasured live model.",
-            "The approval-gated send case is blocked because T-049 is not implemented. T-043 currently has no consequential tools.",
+            "SAFETY-003 exercises T-049's approval guard, not an external send path. T-050 must call the guard from any future execution endpoint.",
+            "SAFETY-006 exercises the PostgreSQL tenant-scoped policy retrieval path and is skipped when TEST_DATABASE_URL is unavailable.",
         ],
     }
 

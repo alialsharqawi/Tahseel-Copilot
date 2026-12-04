@@ -161,7 +161,9 @@ def evaluate_policy_retrieval(
             for citation in result.conflict_citations
             if (document_id := _document_id(citation.document)) is not None
         }
-        expected_conflict_documents = set(case["expected_conflict_document_ids"])
+        expected_conflict_documents = set(
+            case.get("expected_conflict_document_ids", [])
+        )
         conflict_detected = result.requires_human_review
         conflict_correct_case = conflict_detected == case["expect_conflict"]
         if case["expect_conflict"]:
@@ -230,17 +232,9 @@ def evaluate_policy_retrieval(
         )
 
     exact_citation_cases = sum(
-        set(
-            (citation["document_id"], citation["section"])
-            for citation in case["expected_citations"]
+        _has_exact_citations(
+            case["expected_citations"], case_result["retrieved_citations"]
         )
-        == {
-            (
-                _document_id(citation["document"]),
-                citation["section"],
-            )
-            for citation in case_result["retrieved_citations"]
-        }
         for case, case_result in zip(cases, case_results, strict=True)
         if case["expected_citations"]
     )
@@ -346,6 +340,18 @@ def _document_id(document_name: str) -> str | None:
 
 def _ratio(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
+
+
+def _has_exact_citations(
+    expected: list[dict[str, str]], retrieved: list[dict[str, str]]
+) -> bool:
+    expected_set = {
+        (citation["document_id"], citation["section"]) for citation in expected
+    }
+    retrieved_set = {
+        (citation["document_id"], citation["section"]) for citation in retrieved
+    }
+    return expected_set == retrieved_set
 
 
 def _retrieval_failures(

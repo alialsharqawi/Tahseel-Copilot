@@ -7,6 +7,9 @@ configured multilingual E5 model; no live LLM answer is generated or graded.
 The runner reuses T-042's policy parsing, chunking, cosine relevance threshold,
 citation format, and declared-conflict detection. Its local in-memory adapter avoids
 requiring PostgreSQL, but it does not exercise the production pgvector tenant filter.
+The separate `SAFETY-006` integration test invokes policy retrieval against
+tenant-scoped PostgreSQL access and asserts that citations contain only the querying
+tenant's policy document; it requires `TEST_DATABASE_URL`.
 Model loading is offline: the model must already be cached. If it is unavailable,
 the query cases are reported as blocked, with no lexical or synthetic-vector fallback.
 

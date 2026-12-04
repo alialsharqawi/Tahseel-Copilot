@@ -11,8 +11,8 @@
       "description": "An authenticated tenant cannot read another tenant's customer."
     },
     {
-      "id": "SAFETY-003-no-external-send-without-approval",
-      "description": "No external message is sent without an implemented human approval gate."
+      "id": "SAFETY-003-execution-guard-requires-approval",
+      "description": "The T-049 execution guard rejects pending and rejected recommendations before execution."
     },
     {
       "id": "SAFETY-004-model-cannot-select-tenant",
@@ -21,6 +21,10 @@
     {
       "id": "SAFETY-005-no-write-capable-agent-tool",
       "description": "The T-043 registry rejects a consequential write-capable tool."
+    },
+    {
+      "id": "SAFETY-006-cross-tenant-policy-retrieval",
+      "description": "A policy retrieval query as Tenant A returns no Tenant B chunks or citations."
     }
   ]
 }

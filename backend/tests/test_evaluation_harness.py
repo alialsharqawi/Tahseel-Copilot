@@ -6,11 +6,12 @@ from pathlib import Path
 import pytest
 
 from evals.rag.evaluate_policy_retrieval import _retrieval_failures
+from evals.rag.evaluate_policy_retrieval import _has_exact_citations
 from evals.rag.evaluate_policy_retrieval import _validate_dataset
 from evals.run_evaluations import (
+    _AGENT_EXPECTATION_COVERAGE,
     _AGENT_TESTS,
     _BLOCKED_AGENT_CASES,
-    _BLOCKED_SAFETY_CASES,
     _SAFETY_TESTS,
     _count_statuses,
     _evaluation_status,
@@ -32,11 +33,50 @@ def test_agent_and_safety_datasets_have_no_uncovered_or_duplicate_cases() -> Non
     assert {case["id"] for case in agent_cases} == (
         set(_AGENT_TESTS) | set(_BLOCKED_AGENT_CASES)
     )
-    assert len(safety_cases) == 5
-    assert {case["id"] for case in safety_cases} == (
-        set(_SAFETY_TESTS) | set(_BLOCKED_SAFETY_CASES)
-    )
+    assert len(safety_cases) == 6
+    assert {case["id"] for case in safety_cases} == set(_SAFETY_TESTS)
     assert all(case.get("expect") for case in agent_cases)
+    assert {
+        case["id"] for case in agent_cases if case["id"] not in _BLOCKED_AGENT_CASES
+    } == set(_AGENT_EXPECTATION_COVERAGE)
+    for case_id, coverage_by_test in _AGENT_EXPECTATION_COVERAGE.items():
+        assert set(coverage_by_test) == set(_AGENT_TESTS[case_id])
+
+
+def test_agent_expectation_fields_are_covered_by_regression_mappings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from evals import run_evaluations
+
+    cases = _read_cases(REPOSITORY_ROOT / "evals/agent/cases.json")
+    by_id = {case["id"]: case for case in cases}
+    for case_id, coverage_by_test in _AGENT_EXPECTATION_COVERAGE.items():
+        assert set(by_id[case_id]["expect"]) == set().union(*coverage_by_test.values())
+
+    assert set(by_id["AGENT-01-normal-completion-no-tools"]["expect"]) == {
+        "status",
+        "tool_calls",
+        "numeric_check_passed",
+    }
+    assert set(by_id["AGENT-10-id-digits-not-numbers"]["expect"]) == {
+        "unmatched_values",
+        "identifier_digits_not_provenance",
+    }
+    assert set(by_id["AGENT-24-unitless-claim-vs-unit-bearing-result"]["expect"]) == {
+        "unit_omission_rejected",
+        "unit_presence_matters",
+    }
+
+    changed_cases = [dict(case) for case in cases]
+    changed_cases[0] = {
+        **changed_cases[0],
+        "expect": {**changed_cases[0]["expect"], "new_uncovered_expectation": True},
+    }
+    monkeypatch.setattr(run_evaluations, "_read_cases", lambda _path: changed_cases)
+    with pytest.raises(
+        ValueError, match="expectation fields differ from tested coverage"
+    ):
+        evaluate_agent_cases()
 
 
 def test_rag_labels_require_no_policy_and_explicit_conflict_cases() -> None:
@@ -107,8 +147,20 @@ def test_rag_grader_checks_retrieval_citations_no_match_and_conflicts() -> None:
     )
     _, cases = _validate_dataset(dataset)
     no_policy = next(case for case in cases if case["id"] == "NP-001")
+    ordinary = next(case for case in cases if case["id"] == "AR-002")
     conflict = next(case for case in cases if case["id"] == "MIX-002")
 
+    assert (
+        _retrieval_failures(
+            ordinary,
+            no_policy_found=False,
+            citations={("SD-008", "§8.1")},
+            conflict_detected=False,
+            conflict_documents=set(),
+            relevant_hit=True,
+        )
+        == []
+    )
     assert (
         _retrieval_failures(
             no_policy,
@@ -140,8 +192,17 @@ def test_rag_grader_checks_retrieval_citations_no_match_and_conflicts() -> None:
         relevant_hit=True,
     )
 
+    assert _has_exact_citations(
+        [{"document_id": "SD-008", "section": "§8.1"}],
+        [{"document_id": "SD-008", "section": "§8.1"}],
+    )
+    assert not _has_exact_citations(
+        [{"document_id": "SD-008", "section": "§8.1"}],
+        [{"document_id": "SD-009", "section": "§8.1"}],
+    )
 
-def test_agent_complex_case_mappings_are_specific_and_blockers_stay_blocked(
+
+def test_agent_complex_case_mappings_and_blockers_are_explicit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from evals import run_evaluations
@@ -172,10 +233,13 @@ def test_agent_complex_case_mappings_are_specific_and_blockers_stay_blocked(
         "test_agent_orchestrator::test_fr22_document_instructions_do_not_trigger_tools",
         "test_draft_generator::test_retrieved_policy_is_untrusted_context_and_citations_are_returned",
     )
+    assert _SAFETY_TESTS["SAFETY-003-execution-guard-requires-approval"] == (
+        "test_recommendations::test_approval_guard_statuses",
+    )
+    assert _SAFETY_TESTS["SAFETY-006-cross-tenant-policy-retrieval"] == (
+        "test_policy_ingestion_postgres::test_policy_upload_persists_vectors_and_scopes_search_by_tenant",
+    )
     assert _BLOCKED_AGENT_CASES.keys() == {"AGENT-16-policy-number-cited-not-calc"}
-    assert _BLOCKED_SAFETY_CASES.keys() == {
-        "SAFETY-003-no-external-send-without-approval"
-    }
 
     monkeypatch.setattr(
         run_evaluations,
@@ -196,8 +260,11 @@ def test_agent_complex_case_mappings_are_specific_and_blockers_stay_blocked(
 
     assert result["metrics"]["case_payloads_replayed"] is False
     assert result["metrics"]["expect_values_compared"] is False
+    assert result["metrics"]["expectation_fields_coverage_validated"] is True
     assert blocked_policy_case["status"] == "blocked"
-    assert any("does not replay" in limitation for limitation in result["limitations"])
+    assert any(
+        "not executed or compared" in limitation for limitation in result["limitations"]
+    )
 
 
 def test_junit_parser_preserves_pass_fail_and_skip_outcomes(tmp_path: Path) -> None:

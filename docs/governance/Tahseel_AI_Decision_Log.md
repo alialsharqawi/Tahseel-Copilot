@@ -614,3 +614,12 @@ The roadmap is kept in one place: `Tahseel_AI_Final_Concept.md`, section 12.
 - **Why:** The T-049 API contract contains only list, approve, and reject routes. Execution is separate follow-up work; the approval guard provides the required enforcement boundary without inventing an endpoint or implying communications are sent.
 - **Origin:** User-confirmed review follow-up for PR #128 (4 December 2026).
 - **Consequences:** T-050 must wire `require_approved_recommendation` into its execution endpoint and add a negative API test proving pending/rejected recommendations are rejected before execution. Until then, the API records decisions but does not execute or send communications. This records a deferral; it does not mark AC-005's execution-path test complete.
+
+## VI. Evaluation scope and follow-ups
+
+### D60. T-070 remains a Core acceptance `[User-confirmed]`
+- **Chosen:** Keep T-070's acceptance criteria as written in D11, D29, and PRD §26: agent scenarios, measured policy RAG, safety tests (including cross-tenant retrieval and the approval boundary), and the LLM-only versus tool-grounded ablation. The PR #130 harness foundation and mapped backend regression results are useful evidence, but do not complete T-070. Track the remaining work explicitly: T-070 stays incomplete; T-071 owns the ablation; T-072 remains a separate safety task whose work complements, but does not replace, T-070's basic safety cases. Direct case replay and measured RAG remain T-070 completion work unless separately assigned by the team.
+- **Not chosen:** Redefining T-070 as mapped regression evidence alone, marking it done while required evaluations are blocked, or treating customer-access isolation as proof of vector retrieval isolation.
+- **Why:** D29 makes the basic eval a never-cut Core capability, and PRD §26 specifies the measurements. Honest blocker reporting is necessary but is not a substitute for the required evaluation.
+- **Origin:** User-confirmed scope decision during PR #130 follow-up (4 December 2026).
+- **Consequences:** PROJECT_STATUS.md must describe PR #130 as a partial harness foundation and list the unmet acceptance explicitly. T-049's merged approval guard can be tested by SAFETY-003, but no send/execution endpoint exists; T-050 remains responsible for wiring the guard into any future execution path (D59). SAFETY-006 covers a tenant-scoped PostgreSQL retrieval query, while the synthetic RAG metric run remains separately dependent on the configured model being cached.
