@@ -92,6 +92,31 @@ def test_model_loading_failures_are_reported_as_embedding_errors(
     embeddings_module._load_model.cache_clear()
 
 
+def test_model_loading_uses_configured_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embeddings_module._load_model.cache_clear()
+    monkeypatch.setenv("EMBEDDING_MODEL_REVISION", "synthetic-commit")
+    monkeypatch.setenv("EMBEDDING_MODEL", "intfloat/multilingual-e5-small")
+    model = SimpleNamespace(
+        get_embedding_dimension=lambda: EMBEDDING_DIMENSION,
+        max_seq_length=None,
+    )
+    constructor = Mock(return_value=model)
+    monkeypatch.setattr(embeddings_module, "SentenceTransformer", constructor)
+
+    try:
+        assert embeddings_module._load_model() is model
+    finally:
+        embeddings_module._load_model.cache_clear()
+
+    constructor.assert_called_once_with(
+        "intfloat/multilingual-e5-small",
+        device="cpu",
+        revision="synthetic-commit",
+    )
+
+
 def test_empty_embedding_inputs_are_rejected_or_returned_without_model_calls() -> None:
     encoder = FakeEncoder()
     service = MultilingualEmbeddingService(encoder)

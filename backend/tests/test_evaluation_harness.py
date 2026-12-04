@@ -16,6 +16,7 @@ from evals.run_evaluations import (
     _SAFETY_TESTS,
     _agent_replay_reference,
     _count_statuses,
+    _evaluation_environment,
     _evaluation_status,
     _parse_junit,
     _read_cases,
@@ -25,6 +26,22 @@ from evals.run_evaluations import (
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_result_metadata_records_source_and_embedding_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_SHA", "synthetic-source-commit")
+    monkeypatch.setenv("EMBEDDING_MODEL", "synthetic/model")
+    monkeypatch.setenv("EMBEDDING_MODEL_REVISION", "synthetic-model-commit")
+
+    assert _evaluation_environment() == {
+        "source_revision": "synthetic-source-commit",
+        "embedding_model": {
+            "id": "synthetic/model",
+            "revision": "synthetic-model-commit",
+        },
+    }
 
 
 def test_agent_and_safety_datasets_have_no_uncovered_or_duplicate_cases() -> None:

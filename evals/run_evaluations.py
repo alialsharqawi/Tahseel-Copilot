@@ -836,6 +836,7 @@ def build_result() -> dict[str, Any]:
     return {
         "run_timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "suite_version": SUITE_VERSION,
+        **_evaluation_environment(),
         "status": status,
         "exit_code": exit_code_for_status(status),
         "summary": {
@@ -848,6 +849,18 @@ def build_result() -> dict[str, Any]:
             "database_required": False,
         },
         "evaluations": evaluations,
+    }
+
+
+def _evaluation_environment() -> dict[str, Any]:
+    from core.config import get_embedding_model_name, get_embedding_model_revision
+
+    return {
+        "source_revision": os.getenv("GITHUB_SHA"),
+        "embedding_model": {
+            "id": get_embedding_model_name(),
+            "revision": get_embedding_model_revision(),
+        },
     }
 
 

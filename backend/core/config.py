@@ -65,3 +65,9 @@ def get_embedding_model_name() -> str:
     """Return the configured multilingual embedding model name."""
     model_name = os.getenv("EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip()
     return model_name or DEFAULT_EMBEDDING_MODEL
+
+
+def get_embedding_model_revision() -> str | None:
+    """Return an optional immutable revision for the configured embedding model."""
+    revision = os.getenv("EMBEDDING_MODEL_REVISION", "").strip()
+    return revision or None
