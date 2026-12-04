@@ -116,7 +116,7 @@ def test_complete_uses_fallback_for_timeout_after_retries() -> None:
         return httpx.Response(200, json=completion(model))
 
     client = LLMClient(
-        settings(retries=2),
+        settings(retries=2, column_mapping_model="provider/primary"),
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
     result = asyncio.run(client.complete(task="column_mapping", messages=[]))
@@ -148,10 +148,14 @@ def test_complete_raises_on_bad_response_without_retrying() -> None:
 
 
 def test_model_selection_and_run_usage_accumulation() -> None:
-    configured = settings(agent_model="provider/strong", draft_model="provider/cheap")
+    configured = settings(
+        agent_model="provider/strong",
+        draft_model="provider/cheap",
+        column_mapping_model="provider/column-map",
+    )
     assert configured.model_for_task("agent") == "provider/strong"
     assert configured.model_for_task("draft") == "provider/cheap"
-    assert configured.model_for_task("column_mapping") == "provider/primary"
+    assert configured.model_for_task("column_mapping") == "provider/column-map"
     with pytest.raises(ValueError, match="Unknown LLM task"):
         configured.model_for_task("unknown")
 

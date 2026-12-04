@@ -35,6 +35,13 @@ def test_parse_valid_excel() -> None:
     assert rows[0]["Ref"] == "INV-1"
 
 
+def test_parse_csv_rejects_more_than_maximum_columns() -> None:
+    headers = ",".join(f"Column {index}" for index in range(101))
+
+    with pytest.raises(ImportFileError, match="100-column limit"):
+        parse_upload("wide.csv", f"{headers}\n".encode())
+
+
 def test_parse_csv_rejects_duplicate_headers_before_rows_are_mapped() -> None:
     with pytest.raises(ImportFileError) as error:
         parse_upload(

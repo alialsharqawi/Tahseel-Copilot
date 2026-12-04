@@ -42,7 +42,9 @@ Existing tenant invoice numbers are flagged during preview and rechecked during
 confirmation; confirming the same preview again therefore returns a conflict.
 
 If `mapping` is omitted or empty, preview proposes a mapping using common
-header aliases and, when configured, the `column_mapping` LLM task. The model
+header aliases and, when `OPENROUTER_MODEL_COLUMN_MAPPING` is configured, the
+optional `column_mapping` LLM task. Previews skip the provider when all required
+fields are already covered by deterministic aliases. The model
 receives opaque column IDs, allowlisted generic header terms, and at most three
 sample rows whose values are replaced with type placeholders such as `<TEXT>`,
 `<DATE>`, `<NUMBER>`, `<EMAIL>`, and `<PHONE>`. Original headers and cell values
@@ -65,9 +67,10 @@ then attempts `OPENROUTER_FALLBACK_MODEL`. Each result includes the actual model
 prompt and completion tokens, OpenRouter's reported cost when available, and
 request latency. The client requests usage metadata from OpenRouter.
 
-Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. `OPENROUTER_MODEL_AGENT`,
-`OPENROUTER_MODEL_DRAFT`, and `OPENROUTER_MODEL_COLUMN_MAPPING` are optional
-overrides and default to `OPENROUTER_MODEL`. `OPENROUTER_FALLBACK_MODEL` is
+Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. `OPENROUTER_MODEL_AGENT`
+and `OPENROUTER_MODEL_DRAFT` are optional overrides and default to
+`OPENROUTER_MODEL`. `OPENROUTER_MODEL_COLUMN_MAPPING` is opt-in: leave it unset
+to disable the column-mapping provider call completely. `OPENROUTER_FALLBACK_MODEL` is
 optional. `LLM_TIMEOUT_SECONDS` defaults to 30, `LLM_RETRIES` to 2 retries per
 model, and `LLM_RETRY_BACKOFF_SECONDS` to 0.25 seconds before exponential
 backoff. These settings are listed in the root `.env.example`.

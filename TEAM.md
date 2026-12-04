@@ -47,6 +47,7 @@ Repository contribution evidence is based on merged pull requests and issue clos
 
 | Date | Member | Contribution |
 |---|---|---|
+| 4 December 2026 | Fatma Eissa | T-031 privacy-safe LLM-assisted import column mapping, opt-in provider configuration, deterministic fast path, canonical payments mapping, and focused privacy/API/PostgreSQL tests |
 | 21 November 2026 | Mariam | Added the Mariam skills matrix entry |
 | 21 November 2026 | Fatma Eissa | Added the Fatma skills matrix entry |
 | 21 November 2026 | Zainab Hazem | Added the Zainab skills matrix entry |

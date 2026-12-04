@@ -20,6 +20,7 @@ from services.data_import import (
     ALLOWED_FIELDS,
     MAX_IMPORT_BYTES,
     ImportFileError,
+    REQUIRED_FIELDS,
     decode_preview,
     encode_preview,
     parse_upload,
@@ -69,7 +70,10 @@ async def _suggest_mapping(
     rows: list[dict[str, str]],
     deterministic: dict[str, str],
     allowed_fields: set[str],
+    required_fields: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, str]:
+    if required_fields and required_fields.issubset(deterministic):
+        return deterministic
     try:
         async with LLMClient() as llm:
             model_mapping = await propose_column_mapping(
@@ -120,15 +124,7 @@ def _payment_response_mapping(
     }
     amount = canonical.get("amount")
     if amount is not None:
-        deterministic_amount_field = next(
-            (
-                field
-                for field in ("paid_amount", "invoice_amount")
-                if aliases.get(field) == amount
-            ),
-            None,
-        )
-        mapping[deterministic_amount_field or "amount"] = amount
+        mapping["amount"] = amount
     return mapping
 
 
@@ -172,6 +168,7 @@ async def create_import_preview(
                 rows=rows,
                 deterministic=proposed_mapping,
                 allowed_fields=set(ALLOWED_FIELDS),
+                required_fields=frozenset(REQUIRED_FIELDS),
             )
         decoded_mapping = decoded_mapping or proposed_mapping
         result = preview_records(headers, rows, decoded_mapping, report_date)
@@ -186,6 +183,14 @@ async def create_import_preview(
             decoded_payment_mapping = _decode_mapping(
                 payments_mapping, "Payments mapping"
             )
+            if "paid_amount" in decoded_payment_mapping:
+                decoded_payment_mapping["amount"] = decoded_payment_mapping.pop(
+                    "paid_amount"
+                )
+            if "invoice_amount" in decoded_payment_mapping:
+                decoded_payment_mapping["amount"] = decoded_payment_mapping.pop(
+                    "invoice_amount"
+                )
             payment_alias_mapping = suggest_mapping(payment_headers)
             proposed_payment_mapping = payment_alias_mapping
             if not decoded_payment_mapping:
@@ -194,6 +199,9 @@ async def create_import_preview(
                     rows=payment_rows,
                     deterministic=_payment_target_mapping(payment_alias_mapping),
                     allowed_fields={"invoice_number", "payment_date", "amount"},
+                    required_fields=frozenset(
+                        {"invoice_number", "payment_date", "amount"}
+                    ),
                 )
                 proposed_payment_mapping = _payment_response_mapping(
                     payment_alias_mapping, canonical_payment_mapping

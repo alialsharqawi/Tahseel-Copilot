@@ -22,7 +22,9 @@ _DATE_RE = re.compile(
 _NUMBER_RE = re.compile(
     r"^(?:[+-]?(?:\d{1,3}(?:,\d{3})*|\d+)(?:\.\d+)?%?|\(\d+(?:\.\d+)?\))$"
 )
-_HEADER_TOKEN_RE = re.compile(r"[a-z]+")
+MAX_PROVIDER_COLUMNS = 100
+_HEADER_TOKEN_RE = re.compile(r"[A-Za-z]+")
+_CAMEL_CASE_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _SAFE_HEADER_TERMS = frozenset(
     {
         "account",
@@ -64,9 +66,10 @@ def _column_ids(headers: list[str]) -> list[str]:
 
 
 def _safe_header_description(header: str) -> str:
+    split_header = _CAMEL_CASE_BOUNDARY_RE.sub(" ", header)
     terms = [
         token
-        for token in _HEADER_TOKEN_RE.findall(header.casefold())
+        for token in _HEADER_TOKEN_RE.findall(split_header.casefold())
         if token in _SAFE_HEADER_TERMS
     ]
     return " ".join(terms) or MASK_UNKNOWN_HEADER
@@ -197,6 +200,10 @@ async def propose_column_mapping(
     allowed_fields: set[str],
 ) -> dict[str, str]:
     """Propose a canonical mapping without disclosing original headers or cells."""
+    if len(headers) > MAX_PROVIDER_COLUMNS:
+        raise ValueError(
+            f"Column-mapping provider payload exceeds the {MAX_PROVIDER_COLUMNS}-column limit."
+        )
     identifiers = _column_ids(headers)
     descriptions = {
         identifier: _safe_header_description(header)

@@ -195,6 +195,55 @@ def test_ambiguous_headers_are_described_only_with_safe_terms() -> None:
     ]
 
 
+def test_camel_case_and_arabic_headers_have_only_safe_payload_descriptions() -> None:
+    llm = FakeLLM('{"mapping":{}}')
+    headers = ["invoiceDate", "اسم العميل", "InvoiceRef"]
+    rows = [
+        {
+            "invoiceDate": "2026-11-01",
+            "اسم العميل": "Synthetic",
+            "InvoiceRef": "INV-001",
+        }
+    ]
+
+    asyncio.run(
+        propose_column_mapping(
+            llm,
+            headers=headers,
+            rows=rows,
+            allowed_fields={"customer_name", "invoice_date", "invoice_number"},
+        )
+    )
+
+    payload = json.dumps(llm.request, ensure_ascii=True)
+    assert "invoiceDate" not in payload
+    assert "اسم العميل" not in payload
+    assert "InvoiceRef" not in payload
+    assert "2026-11-01" not in payload
+    assert _user_payload(llm)["source_columns"] == [
+        {"id": "column_1", "description": "invoice date"},
+        {"id": "column_2", "description": MASK_UNKNOWN_HEADER},
+        {"id": "column_3", "description": "invoice ref"},
+    ]
+
+
+def test_provider_payload_rejects_wide_file_before_prompt_building() -> None:
+    llm = FakeLLM('{"mapping":{}}')
+    headers = [f"Extra Column {index}" for index in range(101)]
+
+    with pytest.raises(ValueError, match="100-column limit"):
+        asyncio.run(
+            propose_column_mapping(
+                llm,
+                headers=headers,
+                rows=[dict.fromkeys(headers, "private-value")],
+                allowed_fields={"customer_name"},
+            )
+        )
+
+    assert llm.request is None
+
+
 def test_deterministic_aliases_win_and_conflicting_model_additions_are_skipped() -> (
     None
 ):
@@ -238,7 +287,7 @@ def test_payment_amount_target_is_resolved_without_losing_the_model_mapping() ->
     assert _payment_response_mapping(aliases, canonical) == {
         "invoice_number": "Invoice Ref",
         "payment_date": "Received",
-        "invoice_amount": "Paid Amount",
+        "amount": "Paid Amount",
     }
 
 
@@ -266,6 +315,22 @@ def test_model_only_payment_amount_is_returned_as_canonical_amount() -> None:
         "payment_date": "Received",
         "amount": "Cash In",
     }
+
+
+def test_column_mapping_never_uses_default_model_without_task_override() -> None:
+    settings = LLMSettings(
+        api_key="synthetic-key",
+        base_url="https://openrouter.test",
+        default_model="provider/default",
+        fallback_model=None,
+        column_mapping_model=None,
+    )
+
+    with pytest.raises(
+        LLMConfigurationError,
+        match="OPENROUTER_MODEL_COLUMN_MAPPING",
+    ):
+        settings.model_for_task("column_mapping")
 
 
 def test_user_mapping_json_rejects_duplicate_target_keys() -> None:
@@ -326,6 +391,58 @@ def test_missing_llm_configuration_falls_back_to_deterministic_aliases(
             rows=[],
             deterministic=deterministic,
             allowed_fields={"customer_name", "invoice_number"},
+        )
+    )
+
+    assert result == deterministic
+
+
+def test_complete_required_deterministic_mapping_makes_zero_provider_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class UnexpectedLLM:
+        async def __aenter__(self) -> UnexpectedLLM:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def complete(self, **kwargs: object) -> None:
+            raise AssertionError("Provider call was not expected.")
+
+    monkeypatch.setattr("api.v1.imports.LLMClient", UnexpectedLLM)
+    headers = [
+        "Client",
+        "Invoice Number",
+        "Invoice Date",
+        "Due Date",
+        "Invoice Amount",
+    ]
+    deterministic = suggest_mapping(headers)
+
+    result = asyncio.run(
+        _suggest_mapping(
+            headers=headers,
+            rows=[],
+            deterministic=deterministic,
+            allowed_fields=set(
+                {
+                    "customer_name",
+                    "invoice_number",
+                    "invoice_date",
+                    "due_date",
+                    "invoice_amount",
+                }
+            ),
+            required_fields=frozenset(
+                {
+                    "customer_name",
+                    "invoice_number",
+                    "invoice_date",
+                    "due_date",
+                    "invoice_amount",
+                }
+            ),
         )
     )
 

@@ -15,6 +15,7 @@ from core.receivables import (
 
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
 MAX_IMPORT_ROWS = 10_000
+MAX_IMPORT_COLUMNS = 100
 REQUIRED_FIELDS = (
     "customer_name",
     "invoice_number",
@@ -116,6 +117,10 @@ def parse_upload(
                 headers = row
                 if not any(headers):
                     raise ImportFileError("The uploaded file has no header row.")
+                if len(headers) > MAX_IMPORT_COLUMNS:
+                    raise ImportFileError(
+                        f"The uploaded file exceeds the {MAX_IMPORT_COLUMNS}-column limit."
+                    )
                 _ensure_unique_headers(headers)
                 continue
             if len(records) >= MAX_IMPORT_ROWS:
@@ -141,6 +146,10 @@ def parse_upload(
             if header_values is None:
                 raise ImportFileError("The uploaded file has no header or data rows.")
             headers = [_excel_text(value) for value in header_values]
+            if len(headers) > MAX_IMPORT_COLUMNS:
+                raise ImportFileError(
+                    f"The uploaded file exceeds the {MAX_IMPORT_COLUMNS}-column limit."
+                )
             _ensure_unique_headers(headers)
             records = []
             for row in values:
