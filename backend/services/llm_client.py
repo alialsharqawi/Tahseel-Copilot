@@ -90,6 +90,10 @@ class LLMSettings:
         }
         if task not in overrides:
             raise ValueError(f"Unknown LLM task: {task}")
+        if task == "column_mapping" and self.column_mapping_model is None:
+            raise LLMConfigurationError(
+                "OPENROUTER_MODEL_COLUMN_MAPPING must be set to enable column mapping."
+            )
         return overrides[task] or self.default_model
 
 

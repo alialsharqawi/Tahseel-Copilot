@@ -23,6 +23,14 @@
 - **Remaining:** PR review and merge. The tenant tone map must be configured where a tier default is needed; Arabic content quality has not received a separate native-speaker review. No UI was added in this backend task.
 - **Changed files:** `backend/README.md`, `backend/api/v1/drafts.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/configuration/schemas.py`, `backend/services/draft_generator.py`, `backend/tests/test_draft_generator.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
 
+## T-031 LLM-assisted column mapping — PR under review (PR #127; 4 December 2026)
+
+- Provider requests use opaque column IDs, allowlisted generic header terms, and masked sample values; original header strings and cell values remain backend-only. The provider call is opt-in through `OPENROUTER_MODEL_COLUMN_MAPPING`, deterministic required-field mappings skip it, camelCase is split into allowlisted terms, Arabic headers remain manual-only, and 100-column/10 MiB/10,000-row boundaries protect the prompt. Deterministic aliases win conflicts, payments keys round-trip canonically, and preview still requires explicit confirmation before import writes.
+- **CI follow-up:** PostgreSQL tests run Alembic migrations in-process; Alembic's default `fileConfig()` behavior disabled the already-created `api.v1.imports` logger, suppressing the fallback warning. Alembic now preserves existing loggers, and the fallback/privacy tests explicitly capture that logger's warnings.
+- **Validation:** refreshed branch verification: full backend suite **610 passed, 28 skipped, 2 warnings**; focused import suite **57 passed, 5 skipped**; Ruff lint and format checks and `git diff --check` passed. CI rerun still required before approval.
+- **PostgreSQL:** CI and local PostgreSQL runs require `TEST_DATABASE_URL`; no live provider call or real-customer data is used.
+- **Changed files:** `backend/alembic/env.py`, `backend/services/column_mapping.py`, `backend/services/data_import.py`, `backend/api/v1/imports.py`, `backend/tests/test_column_mapping.py`, `backend/tests/test_data_import.py`, `backend/tests/test_imports_postgres.py`, `backend/README.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
+
 ## T-015 implementation and verification (2 December 2026) — MERGED
 
 - PR #123 is merged to `origin/main`. T-015 priority queue: pure priority, urgency, and ordered suggested-action calculations plus the read-only `GET /api/v1/collection/queue` endpoint on `feat/T-015-priority-urgency-actions`. The endpoint reuses T-013 payment-derived receivables and T-014 risk scoring, tenant settings, and existing Collector assignment scoping. Disputed invoices are excluded from queue eligibility, exposure, urgency, and action decisions; T-014 risk behavior is otherwise preserved.

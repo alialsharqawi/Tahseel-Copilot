@@ -103,6 +103,104 @@ def postgres_session(monkeypatch: pytest.MonkeyPatch):
         engine.dispose()
 
 
+def test_llm_mapping_is_used_only_as_a_preview_suggestion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    headers = [
+        "Customer: Fatma Example",
+        "Invoice Ref ID-778812",
+        "Issued Date: 2026-11-01",
+        "Due Date buyer@example.test",
+        "Invoice Amount Acme Holdings",
+    ]
+
+    class FakeLLM:
+        request = None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def complete(self, **kwargs):
+            self.request = kwargs
+            return type(
+                "Response",
+                (),
+                {
+                    "content": (
+                        '{"mapping":{"customer_name":"column_1",'
+                        '"invoice_number":"column_2",'
+                        '"invoice_date":"column_3",'
+                        '"due_date":"column_4",'
+                        '"invoice_amount":"column_5"}}'
+                    )
+                },
+            )()
+
+    fake_llm = FakeLLM()
+    monkeypatch.setattr("api.v1.imports.LLMClient", lambda: fake_llm)
+
+    class EmptyAccess:
+        inserts = 0
+
+        def list(self, model):
+            return []
+
+        def insert(self, *_args, **_kwargs):
+            self.inserts += 1
+            raise AssertionError("Preview must not write import records.")
+
+    access = EmptyAccess()
+    csv_content = (
+        ",".join(headers)
+        + "\n"
+        + "Synthetic Customer,INV-SYNTHETIC,2026-11-01,2026-12-01,1000\n"
+    )
+    result = asyncio.run(
+        create_import_preview(
+            upload("receivables.csv", csv_content),
+            date(2026, 12, 1),
+            user,
+            "",
+            None,
+            "",
+            access,
+        )
+    )
+
+    assert result["suggested_mapping"] == {
+        "customer_name": headers[0],
+        "invoice_number": headers[1],
+        "invoice_date": headers[2],
+        "due_date": headers[3],
+        "invoice_amount": headers[4],
+    }
+    assert result["valid_rows"] == 1
+    assert result["preview_token"]
+    assert access.inserts == 0
+    assert fake_llm.request is not None
+    provider_payload = json.dumps(fake_llm.request, ensure_ascii=True)
+    for private_value in (
+        *headers,
+        "Fatma Example",
+        "ID-778812",
+        "buyer@example.test",
+        "Acme Holdings",
+        "Synthetic Customer",
+        "INV-SYNTHETIC",
+        "1000",
+    ):
+        assert private_value not in provider_payload
+    assert "column_1" in provider_payload
+
+
 def seed_owner(
     session: Session, label: str
 ) -> tuple[AuthenticatedUser, TenantScopedDataAccess]:
@@ -284,6 +382,82 @@ def test_preview_returns_payment_source_headers_for_mapping(
         ],
         "source_headers": ["Invoice Ref", "Paid On", "Amount", "Remarks"],
     }
+
+
+def test_returned_paid_amount_payment_mapping_round_trips(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    user = AuthenticatedUser(
+        uuid4(), uuid4(), "Synthetic Owner", "owner@example.test", Role.OWNER
+    )
+
+    class EmptyAccess:
+        def list(self, model):
+            return []
+
+    access = EmptyAccess()
+    result = asyncio.run(
+        create_import_preview(
+            upload(
+                "receivables.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount\n"
+                "Synthetic Co,INV-ROUNDTRIP,2026-11-01,2026-12-01,1000\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "Invoice Number",
+                    "invoice_date": "Invoice Date",
+                    "due_date": "Due Date",
+                    "invoice_amount": "Invoice Amount",
+                }
+            ),
+            upload(
+                "payments.csv",
+                "Invoice Ref,Paid On,Paid Amount\nINV-ROUNDTRIP,2026-11-15,200\n",
+            ),
+            "",
+            access,
+        )
+    )
+
+    suggested = result["suggested_payments_mapping"]
+    assert suggested is not None
+    assert suggested["amount"] == "Paid Amount"
+
+    second_preview = asyncio.run(
+        create_import_preview(
+            upload(
+                "receivables.csv",
+                "Client,Invoice Number,Invoice Date,Due Date,Invoice Amount\n"
+                "Synthetic Co,INV-ROUNDTRIP,2026-11-01,2026-12-01,1000\n",
+            ),
+            date(2026, 12, 1),
+            user,
+            json.dumps(
+                {
+                    "customer_name": "Client",
+                    "invoice_number": "Invoice Number",
+                    "invoice_date": "Invoice Date",
+                    "due_date": "Due Date",
+                    "invoice_amount": "Invoice Amount",
+                }
+            ),
+            upload(
+                "payments.csv",
+                "Invoice Ref,Paid On,Paid Amount\nINV-ROUNDTRIP,2026-11-15,200\n",
+            ),
+            json.dumps(suggested),
+            access,
+        )
+    )
+
+    assert not any(
+        error["row"] == 0 for error in second_preview["payments_file"]["errors"]
+    )
 
 
 def test_xlsx_preview_returns_original_headers_in_order(
@@ -538,6 +712,27 @@ def test_postgres_preview_token_is_tenant_bound(
 ) -> None:
     user_a, access_a = seed_owner(postgres_session, "tenant-a")
     user_b, access_b = seed_owner(postgres_session, "tenant-b")
+    customer_b = access_b.insert(
+        Customer,
+        {
+            "name": "Tenant B Customer",
+            "payment_terms": "Net 30",
+            "tier": "regular",
+            "status": "active",
+        },
+    )
+    access_b.insert(
+        Invoice,
+        {
+            "customer_id": customer_b.id,
+            "invoice_number": "INV-ISO",
+            "invoice_date": date(2026, 11, 1),
+            "due_date": date(2026, 12, 1),
+            "amount": Decimal("15"),
+            "paid_amount": Decimal("0"),
+            "status": "open",
+        },
+    )
     result = asyncio.run(
         create_import_preview(
             upload(
@@ -560,12 +755,13 @@ def test_postgres_preview_token_is_tenant_bound(
             access_a,
         )
     )
+    assert not any(error["field"] == "invoice_number" for error in result["errors"])
     with pytest.raises(HTTPException) as error:
         confirm_import(
             result["preview_token"], "[]", "[]", user_b, access_b, postgres_session
         )
     assert error.value.status_code == 404
-    assert access_b.list(Invoice) == []
+    assert [item.invoice_number for item in access_b.list(Invoice)] == ["INV-ISO"]
 
 
 def test_postgres_failed_confirmation_rolls_back_customer_insert(

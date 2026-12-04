@@ -15,6 +15,7 @@ from core.receivables import (
 
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
 MAX_IMPORT_ROWS = 10_000
+MAX_IMPORT_COLUMNS = 100
 REQUIRED_FIELDS = (
     "customer_name",
     "invoice_number",
@@ -116,6 +117,10 @@ def parse_upload(
                 headers = row
                 if not any(headers):
                     raise ImportFileError("The uploaded file has no header row.")
+                if len(headers) > MAX_IMPORT_COLUMNS:
+                    raise ImportFileError(
+                        f"The uploaded file exceeds the {MAX_IMPORT_COLUMNS}-column limit."
+                    )
                 _ensure_unique_headers(headers)
                 continue
             if len(records) >= MAX_IMPORT_ROWS:
@@ -141,6 +146,10 @@ def parse_upload(
             if header_values is None:
                 raise ImportFileError("The uploaded file has no header or data rows.")
             headers = [_excel_text(value) for value in header_values]
+            if len(headers) > MAX_IMPORT_COLUMNS:
+                raise ImportFileError(
+                    f"The uploaded file exceeds the {MAX_IMPORT_COLUMNS}-column limit."
+                )
             _ensure_unique_headers(headers)
             records = []
             for row in values:
@@ -206,11 +215,32 @@ def preview_records(
     customer_keys: dict[str, str] = {}
     sales_reps: dict[str, str] = {}
     conflict_customers: set[str] = set()
+    mapped_source_headers: set[str] = set()
     for field in mapping:
         if field not in ALLOWED_FIELDS:
             problems.append(
                 {"row": 0, "field": field, "reason": "Unknown target field."}
             )
+            continue
+        header = mapping[field]
+        if header not in headers:
+            problems.append(
+                {
+                    "row": 0,
+                    "field": field,
+                    "reason": "Mapped source column is not present in the file.",
+                }
+            )
+        elif header in mapped_source_headers:
+            problems.append(
+                {
+                    "row": 0,
+                    "field": field,
+                    "reason": "A source column cannot be mapped to multiple fields.",
+                }
+            )
+        else:
+            mapped_source_headers.add(header)
     for field in REQUIRED_FIELDS:
         if field not in mapping:
             problems.append(
@@ -374,6 +404,26 @@ def preview_payment_file(
                 "reason": "Only invoice_number, payment_date, and amount can be mapped from a payments file.",
             }
         )
+    mapped_source_headers: set[str] = set()
+    for field, header in mapping.items():
+        if header not in headers:
+            errors.append(
+                {
+                    "row": 0,
+                    "field": field,
+                    "reason": "Mapped payment column is not present in the file.",
+                }
+            )
+        elif header in mapped_source_headers:
+            errors.append(
+                {
+                    "row": 0,
+                    "field": field,
+                    "reason": "A payment source column cannot be mapped to multiple fields.",
+                }
+            )
+        else:
+            mapped_source_headers.add(header)
     invoices = {
         str(row.get("invoice_number", "")).strip(): row
         for row in invoice_rows
