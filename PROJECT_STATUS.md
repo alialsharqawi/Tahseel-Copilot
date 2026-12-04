@@ -1,7 +1,18 @@
 ﻿# Project Status
 
-**Last updated:** 3 December 2026
-**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are all merged to `origin/main`. T-048 Arabic draft generation is implemented on its feature branch and ready for review. The Core vertical slice still needs production agent tools (T-044), conversation memory, the approval gate, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
+**Last updated:** 4 December 2026
+**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are merged to `origin/main`. T-048 Arabic draft generation and T-049 recommendation approval are implemented on their feature branches and ready for review. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
+
+## T-049 Recommendations and Approval Gate — implementation ready for review (4 December 2026; PR #128)
+
+- Added tenant-scoped recommendation listing and approve/edit/reject API routes. Creation is available as a service operation; no creation endpoint or execution endpoint is exposed by this task.
+- Enforced Collector assignment for recommendation access and manager review for both approval and rejection of flagged recommendations. The service validates recommendation-run provenance, customer association, and the D36 action vocabulary.
+- Recommendation audit snapshots include the agent run, action, reasons, citations, manager-review flag, decision fields, and linked draft snapshots. Decision writes use savepoints; PostgreSQL tests cover rollback and concurrent row-lock serialization.
+- Collector listing filters customer assignments in the tenant-scoped SQL query; list responses load drafts in one batched query. The reusable approved-recommendation guard rejects pending/rejected records and is covered by negative tests.
+- **D59:** T-049 does not claim AC-005 execution-path enforcement complete. T-050 must call the guard from its execution endpoint and prove unapproved recommendations cannot execute. No communications are sent by T-049.
+- **Validation:** full backend suite with PostgreSQL integration enabled against `tahseel_test`: **607 passed, 28 warnings**. Focused recommendation/auth/PostgreSQL suites: **71 passed, 4 warnings**; the four T-049 PostgreSQL tests: **4 passed, 1 warning**. Ruff lint and format checks and `git diff --check` passed.
+- **Remaining:** PR review and merge; T-050 execution-path wiring and API-level negative test remain. No migration or dependency was added.
+- **Changed files:** `.github/workflows/ci.yml`, `backend/api/v1/recommendations.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/services/recommendations.py`, `backend/tests/test_auth_and_roles.py`, `backend/tests/test_recommendations.py`, `backend/tests/test_recommendations_postgres.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`, and `TEAM.md`.
 
 ## T-070 Evaluation Harness — implemented; evaluation prerequisites remain blocked (3 December 2026; `feat/T-070-evaluation-harness`)
 
@@ -22,6 +33,14 @@
 - **Validation:** full backend suite: 545 passed, 24 skipped, 2 warnings; focused draft and T-040 LLM regressions: 47 passed. Backend Ruff lint/format, compileall, and `git diff --check` passed. Skips are primarily PostgreSQL-dependent tests without `TEST_DATABASE_URL`; no live LLM-provider request was made.
 - **Remaining:** PR review and merge. The tenant tone map must be configured where a tier default is needed; Arabic content quality has not received a separate native-speaker review. No UI was added in this backend task.
 - **Changed files:** `backend/README.md`, `backend/api/v1/drafts.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/configuration/schemas.py`, `backend/services/draft_generator.py`, `backend/tests/test_draft_generator.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
+
+## T-031 LLM-assisted column mapping — PR under review (PR #127; 4 December 2026)
+
+- Provider requests use opaque column IDs, allowlisted generic header terms, and masked sample values; original header strings and cell values remain backend-only. The provider call is opt-in through `OPENROUTER_MODEL_COLUMN_MAPPING`, deterministic required-field mappings skip it, camelCase is split into allowlisted terms, Arabic headers remain manual-only, and 100-column/10 MiB/10,000-row boundaries protect the prompt. Deterministic aliases win conflicts, payments keys round-trip canonically, and preview still requires explicit confirmation before import writes.
+- **CI follow-up:** PostgreSQL tests run Alembic migrations in-process; Alembic's default `fileConfig()` behavior disabled the already-created `api.v1.imports` logger, suppressing the fallback warning. Alembic now preserves existing loggers, and the fallback/privacy tests explicitly capture that logger's warnings.
+- **Validation:** refreshed branch verification: full backend suite **610 passed, 28 skipped, 2 warnings**; focused import suite **57 passed, 5 skipped**; Ruff lint and format checks and `git diff --check` passed. CI rerun still required before approval.
+- **PostgreSQL:** CI and local PostgreSQL runs require `TEST_DATABASE_URL`; no live provider call or real-customer data is used.
+- **Changed files:** `backend/alembic/env.py`, `backend/services/column_mapping.py`, `backend/services/data_import.py`, `backend/api/v1/imports.py`, `backend/tests/test_column_mapping.py`, `backend/tests/test_data_import.py`, `backend/tests/test_imports_postgres.py`, `backend/README.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
 
 ## T-015 implementation and verification (2 December 2026) — MERGED
 

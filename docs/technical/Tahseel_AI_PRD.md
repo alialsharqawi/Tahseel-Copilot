@@ -350,7 +350,7 @@ Import rules:
 - Each row creates or matches the customer and creates a new invoice. If an invoice number already exists in the tenant, preview reports the duplicate and confirmation rejects that row; import does not overwrite existing invoices or their payment history (D52). When `paid_amount` and `payment_date` are present, the importer also creates a payment row. An optional payments file (`invoice_number`, `payment_date`, `amount`) imports partial payments for invoices in the same import. Map its columns separately; preview exposes its source headers, mapped rows, errors, and warnings. Invalid payment rows must be corrected or explicitly skipped at confirmation through `skip_payment_rows`.
 - `payments` is the source of truth for what has been paid. An invoice's `paid_amount` is a cached total that the engine recomputes from `payments`.
 - `sales_rep` belongs to the customer. If rows of one customer carry different values, the preview shows a warning and the most recent value is kept.
-- The column mapping may be proposed by the LLM from the column headers and a few masked sample rows. The user confirms the mapping before anything is imported.
+- The column mapping may be proposed by the opt-in `column_mapping` LLM task using opaque column IDs, allowlisted generic header terms, and at most three sample rows with values replaced by type placeholders. It is disabled unless `OPENROUTER_MODEL_COLUMN_MAPPING` is configured and it is skipped when deterministic aliases cover all required fields. Original headers and cell values are not sent to the provider. CamelCase headers are split into generic terms when those terms are allowlisted; Arabic headers are manual-only and become `<UNKNOWN>` because no raw header text is sent. The backend resolves returned IDs to original headers; deterministic aliases take precedence over conflicting model suggestions. Duplicate or otherwise invalid model output is rejected and falls back to deterministic aliases. Imports and prompts are bounded to 10 MiB, 10,000 rows, and 100 columns. Payments suggestions use canonical `amount`, `invoice_number`, and `payment_date` keys; `paid_amount` and `invoice_amount` submitted to the API are canonicalized to `amount`. Ambiguous or unrecognized headers may remain unmapped for manual selection. The user reviews or edits the mapping and explicitly confirms the validated preview before anything is imported.
 
 ### 10.2 Receivables Analysis
 
@@ -909,7 +909,7 @@ The AI cannot:
 - modify financial records
 - write customer memory
 
-Approval is enforced at the API. An execute endpoint rejects any recommendation whose status is not approved (AC-005); a UI bug cannot bypass it.
+T-049 enforces role and assignment checks on its approval and rejection endpoints and provides a reusable approved-recommendation guard. It does not expose an execution endpoint. T-050 must call the guard from its execution endpoint and test that pending or rejected recommendations are rejected before execution (D59); the API must not execute or send communications until that wiring exists.
 
 ---
 
@@ -1179,6 +1179,12 @@ decided_at
 decision_reason
 created_at
 ```
+
+`action` uses the D36 vocabulary: `CALL`, `WHATSAPP`, `EMAIL`, `WAIT`,
+`ESCALATE_TO_MANAGER`, or `TALK_TO_SALES_REP`. A recommendation is created as
+`pending`; `decided_by`, `decided_at`, and `decision_reason` remain null until a
+human decision. The creation audit snapshot records the recommendation's
+`agent_run_id`, action, reasons, citations, manager-review flag, and status.
 
 ### draft_versions
 
@@ -1596,6 +1602,17 @@ POST /customers/{id}/drafts            generate a draft in a chosen tone
 POST /collection/recommendations/{id}/approve   optional edited text and reason
 POST /collection/recommendations/{id}/reject    reason
 ```
+
+T-049 implements the collection recommendation routes above. Approve accepts
+optional `edited_text` and `reason`; edited text requires a non-empty reason.
+Reject requires a non-empty reason. Both decision routes return a
+`RecommendationResponse` with recommendation identity, action, reasons,
+citations, manager-review flag, decision fields, and linked draft versions.
+The list route returns the same response shape for assigned customers only.
+Invalid requests return 422, missing tenant-scoped recommendations return 404,
+repeated decisions return 409, and persistence failures return a generic 500.
+The approval guard is not an execution route; execution-time API enforcement is
+deferred to T-050 under D59.
 
 ### Forecast
 

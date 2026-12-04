@@ -4,10 +4,10 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.functional_serializers import PlainSerializer
 
 from auth.permissions import Role
@@ -575,3 +575,81 @@ class PromiseResponse(MemoryStrictSchema):
     created_at: datetime
     resolved_at: datetime | None
     deleted_at: datetime | None = None
+
+
+class RecommendationDraftResponse(MemoryStrictSchema):
+    id: UUID
+    tone: Literal["formal", "friendly", "firm"]
+    original_text: str
+    edited_text: str | None = None
+    edit_reason: str | None = None
+    created_at: datetime
+
+
+class RecommendationResponse(MemoryStrictSchema):
+    id: UUID
+    tenant_id: UUID
+    customer_id: UUID
+    agent_run_id: UUID
+    action: Literal[
+        "CALL",
+        "WHATSAPP",
+        "EMAIL",
+        "WAIT",
+        "ESCALATE_TO_MANAGER",
+        "TALK_TO_SALES_REP",
+    ]
+    reasons: list[Any]
+    citations: list[Any]
+    requires_manager_review: bool
+    status: Literal["pending", "approved", "edited", "rejected"]
+    decided_by: UUID | None = None
+    decided_at: datetime | None = None
+    decision_reason: str | None = None
+    created_at: datetime
+    drafts: list[RecommendationDraftResponse] = []
+
+
+class RecommendationApproveRequest(MemoryStrictSchema):
+    edited_text: str | None = None
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def edited_text_requires_reason(self) -> RecommendationApproveRequest:
+        if self.edited_text is not None and not self.reason:
+            raise ValueError(
+                "Approval reason must not be empty when edited text is supplied."
+            )
+        return self
+
+    @field_validator("edited_text")
+    @classmethod
+    def normalize_edited_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Edited text must not be empty.")
+        return normalized
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_approval_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Approval reason must not be empty.")
+        return normalized
+
+
+class RecommendationRejectRequest(MemoryStrictSchema):
+    reason: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_rejection_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Rejection reason must not be empty.")
+        return normalized
