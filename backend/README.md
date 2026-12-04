@@ -259,6 +259,29 @@ tenant policy sources: the current synthetic policy corpus contains deliberate
 conflicts and is not authority for default tenant rules. No default rule values are
 seeded from those fixtures.
 
+## Agent financial tools
+
+The T-044 domain tools are registered with the existing typed read-only tool registry
+and are available in the authenticated customer agent loop:
+
+- `get_receivables`: wraps T-013 receivables calculation and preserves report date,
+  ordered D43 aging buckets, bucket totals, and disputed subtotals.
+- `calculate_risk`: wraps the tenant-scoped T-014 risk engine.
+- `calculate_priority`: wraps the tenant-scoped T-015 collection queue and returns
+  the existing priority, urgency, and suggested-action values for one customer.
+- `get_customer_history`: returns tenant-scoped invoices, payments, promises, and
+  human-authored customer notes without writing memory.
+- `get_portfolio_kpis`: wraps T-013 for portfolio totals, aging, ADBT, and DSO.
+  DSO remains null for zero credit sales and preserves `opening_ar_assumed`.
+- `forecast_cash`: wraps the T-017 forecast engine and preserves its availability,
+  range, confidence, exclusion, and limitation fields.
+
+Model-supplied tenant, role, user, and run identifiers are discarded or ignored.
+Tenant and customer scope come only from the authenticated execution context and
+`TenantScopedDataAccess`. The tools are read-only and execute no customer-memory
+write operations. All financial values are serialized without agent-side
+recalculation.
+
 ## Customer memory
 
 Authenticated human users can record and retrieve customer notes, call results, and

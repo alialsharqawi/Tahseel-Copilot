@@ -1,7 +1,17 @@
 # Project Status
 
 **Last updated:** 4 December 2026
-**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
+**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. T-044 production agent tools are implemented on `feat/T-044-agent-tools` and awaiting review. The Core vertical slice still needs conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
+
+## T-044 Agent Tools — implementation in progress (4 December 2026)
+
+- Added typed, read-only agent wrappers for receivables, risk, priority, customer history, portfolio KPIs, and forecast.
+- Tools reuse T-013, T-014, T-015, tenant-scoped customer data, and T-017 without duplicating financial formulas.
+- Receivables and KPI outputs preserve report dates, ordered D43 aging definitions, bucket totals, disputed subtotals, null DSO, and the opening-AR assumption indicator.
+- Tool execution uses authenticated `TenantScopedDataAccess` and customer authorization; model-supplied tenant, role, user, and run fields cannot override trusted context.
+- No tool writes customer memory or performs a mutation.
+- Validation: 57 focused tool/orchestrator/memory tests passed and 176 receivables, risk, priority, and forecast engine tests passed. Ruff formatting/lint checks and `git diff --check` passed for changed files.
+- **Remaining:** PR review and merge. No migration or dependency was added.
 
 ## T-049 Recommendations and Approval Gate — merged (4 December 2026; PR #128)
 

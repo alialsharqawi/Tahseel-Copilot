@@ -2589,7 +2589,19 @@ def test_customer_memory_agent_ask_auth_and_customer_binding(
         Role.OWNER,
     ]
     assert all(call["user"].tenant_id == data["tenant_a"].id for call in calls)
-    assert all(call["registry"].names() == ["recall_memory"] for call in calls)
+    assert all(
+        set(call["registry"].names())
+        == {
+            "recall_memory",
+            "get_receivables",
+            "calculate_risk",
+            "calculate_priority",
+            "get_customer_history",
+            "get_portfolio_kpis",
+            "forecast_cash",
+        }
+        for call in calls
+    )
 
 
 def test_customer_memory_promise_api_status_financial_records_and_delete(
