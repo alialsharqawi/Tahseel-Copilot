@@ -909,7 +909,7 @@ The AI cannot:
 - modify financial records
 - write customer memory
 
-Approval is enforced at the API. An execute endpoint rejects any recommendation whose status is not approved (AC-005); a UI bug cannot bypass it.
+T-049 enforces role and assignment checks on its approval and rejection endpoints and provides a reusable approved-recommendation guard. It does not expose an execution endpoint. T-050 must call the guard from its execution endpoint and test that pending or rejected recommendations are rejected before execution (D59); the API must not execute or send communications until that wiring exists.
 
 ---
 
@@ -1179,6 +1179,12 @@ decided_at
 decision_reason
 created_at
 ```
+
+`action` uses the D36 vocabulary: `CALL`, `WHATSAPP`, `EMAIL`, `WAIT`,
+`ESCALATE_TO_MANAGER`, or `TALK_TO_SALES_REP`. A recommendation is created as
+`pending`; `decided_by`, `decided_at`, and `decision_reason` remain null until a
+human decision. The creation audit snapshot records the recommendation's
+`agent_run_id`, action, reasons, citations, manager-review flag, and status.
 
 ### draft_versions
 
@@ -1596,6 +1602,17 @@ POST /customers/{id}/drafts            generate a draft in a chosen tone
 POST /collection/recommendations/{id}/approve   optional edited text and reason
 POST /collection/recommendations/{id}/reject    reason
 ```
+
+T-049 implements the collection recommendation routes above. Approve accepts
+optional `edited_text` and `reason`; edited text requires a non-empty reason.
+Reject requires a non-empty reason. Both decision routes return a
+`RecommendationResponse` with recommendation identity, action, reasons,
+citations, manager-review flag, decision fields, and linked draft versions.
+The list route returns the same response shape for assigned customers only.
+Invalid requests return 422, missing tenant-scoped recommendations return 404,
+repeated decisions return 409, and persistence failures return a generic 500.
+The approval guard is not an execution route; execution-time API enforcement is
+deferred to T-050 under D59.
 
 ### Forecast
 

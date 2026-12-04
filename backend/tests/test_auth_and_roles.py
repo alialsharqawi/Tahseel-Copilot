@@ -3,6 +3,8 @@ from __future__ import annotations
 import operator
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
+from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +16,7 @@ import jwt
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.dialects import postgresql
@@ -46,12 +49,15 @@ from core.config import (
     get_database_url,
 )
 from db.models import (
+    AgentRun,
     AuditLog,
     Customer,
     CustomerNote,
+    DraftVersion,
     Invoice,
     Payment,
     PromiseToPay,
+    Recommendation,
     Tenant,
     User,
 )
@@ -96,6 +102,9 @@ class InMemorySession:
             User: [],
             Customer: [],
             AuditLog: [],
+            AgentRun: [],
+            Recommendation: [],
+            DraftVersion: [],
         }
         self.commits = 0
         self.rollbacks = 0
@@ -129,6 +138,31 @@ class InMemorySession:
 
     def rollback(self) -> None:
         self.rollbacks += 1
+
+    @contextmanager
+    def begin_nested(self) -> Iterator[object]:
+        table_snapshot = {model: list(rows) for model, rows in self.tables.items()}
+        state_snapshot: dict[int, dict[str, Any]] = {}
+        for rows in table_snapshot.values():
+            for row in rows:
+                state_snapshot[id(row)] = {
+                    key: deepcopy(value)
+                    for key, value in vars(row).items()
+                    if key != "_sa_instance_state"
+                }
+        try:
+            yield self
+        except Exception:
+            self.tables = table_snapshot
+            for row in [item for rows in self.tables.values() for item in rows]:
+                state = state_snapshot.get(id(row))
+                if state is not None:
+                    for key in list(vars(row).keys()):
+                        if key != "_sa_instance_state":
+                            delattr(row, key)
+                    for key, value in state.items():
+                        setattr(row, key, value)
+            raise
 
     def refresh(self, _record: Any) -> None:
         return None
@@ -202,6 +236,8 @@ class InMemorySession:
             left = self._eval_expr(expr.left, row)
             right = self._eval_expr(expr.right, row)
             op = expr.operator
+            if getattr(op, "__name__", "") == "in_op":
+                return left in right
             if op is operator.eq or getattr(op, "__name__", "") == "is_":
                 return left == right
             if op is operator.ne or getattr(op, "__name__", "") == "is_not":
@@ -1047,35 +1083,35 @@ def test_ac014_and_d15_d30_permissions_matrix(
     assert approved_customer.id == data["cust_a1"].id
 
     # Collector cannot approve manager-flagged recommendation even on assigned customer.
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(HTTPException) as exc_info:
         enforce_recommendation_approval_role(
             access_a,
             collector,
             data["cust_a1"].id,
             requires_manager_review=True,
         )
-    assert getattr(exc_info.value, "status_code", None) == 403
+    assert exc_info.value.status_code == 403
 
     # Collector cannot approve even routine recommendations for unassigned/other-collector customers.
     for forbidden_customer_id in (data["cust_a2"].id, data["cust_a_unassigned"].id):
-        with pytest.raises(Exception) as unassigned_exc:
+        with pytest.raises(HTTPException) as unassigned_exc:
             enforce_recommendation_approval_role(
                 access_a,
                 collector,
                 forbidden_customer_id,
                 requires_manager_review=False,
             )
-        assert getattr(unassigned_exc.value, "status_code", None) == 403
+        assert unassigned_exc.value.status_code == 403
 
     # Cross-tenant customer returns 404 even for recommendation approval check.
-    with pytest.raises(Exception) as cross_tenant_exc:
+    with pytest.raises(HTTPException) as cross_tenant_exc:
         enforce_recommendation_approval_role(
             access_a,
             owner,
             data["cust_b1"].id,
             requires_manager_review=False,
         )
-    assert getattr(cross_tenant_exc.value, "status_code", None) == 404
+    assert cross_tenant_exc.value.status_code == 404
 
     for privileged in (manager, owner):
         enforce_recommendation_approval_role(
