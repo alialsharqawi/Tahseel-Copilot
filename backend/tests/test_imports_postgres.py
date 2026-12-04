@@ -761,7 +761,7 @@ def test_postgres_preview_token_is_tenant_bound(
             result["preview_token"], "[]", "[]", user_b, access_b, postgres_session
         )
     assert error.value.status_code == 404
-    assert access_b.list(Invoice) == []
+    assert [item.invoice_number for item in access_b.list(Invoice)] == ["INV-ISO"]
 
 
 def test_postgres_failed_confirmation_rolls_back_customer_insert(
