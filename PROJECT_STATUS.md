@@ -1,9 +1,9 @@
 # Project Status
 
 **Last updated:** 4 December 2026
-**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PR #119 (T-030 import), PR #118 (T-043 agent orchestration), PR #121 (T-046 note recall), PR #120 (T-064 customer profile), and PR #123 (T-015 priority queue) are merged to `origin/main`. T-048 Arabic draft generation and T-049 recommendation approval are implemented on their feature branches and ready for review. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, collection tasks, and the queue screen. Customer profile, note recall, and priority queue are merged. **Final defense: Tuesday, 15 December 2026.**
+**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
 
-## T-049 Recommendations and Approval Gate — implementation ready for review (4 December 2026; PR #128)
+## T-049 Recommendations and Approval Gate — merged (4 December 2026; PR #128)
 
 - Added tenant-scoped recommendation listing and approve/edit/reject API routes. Creation is available as a service operation; no creation endpoint or execution endpoint is exposed by this task.
 - Enforced Collector assignment for recommendation access and manager review for both approval and rejection of flagged recommendations. The service validates recommendation-run provenance, customer association, and the D36 action vocabulary.
@@ -11,7 +11,7 @@
 - Collector listing filters customer assignments in the tenant-scoped SQL query; list responses load drafts in one batched query. The reusable approved-recommendation guard rejects pending/rejected records and is covered by negative tests.
 - **D59:** T-049 does not claim AC-005 execution-path enforcement complete. T-050 must call the guard from its execution endpoint and prove unapproved recommendations cannot execute. No communications are sent by T-049.
 - **Validation:** full backend suite with PostgreSQL integration enabled against `tahseel_test`: **607 passed, 28 warnings**. Focused recommendation/auth/PostgreSQL suites: **71 passed, 4 warnings**; the four T-049 PostgreSQL tests: **4 passed, 1 warning**. Ruff lint and format checks and `git diff --check` passed.
-- **Remaining:** PR review and merge; T-050 execution-path wiring and API-level negative test remain. No migration or dependency was added.
+- **Remaining:** T-050 execution-path wiring and API-level negative test remain. No migration or dependency was added.
 - **Changed files:** `.github/workflows/ci.yml`, `backend/api/v1/recommendations.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/services/recommendations.py`, `backend/tests/test_auth_and_roles.py`, `backend/tests/test_recommendations.py`, `backend/tests/test_recommendations_postgres.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, `PROJECT_STATUS.md`, and `TEAM.md`.
 
 ## T-048 Arabic Draft Generator — implementation ready for review (3 December 2026; `feat/T-048-draft-generator`)
@@ -23,13 +23,23 @@
 - **Remaining:** PR review and merge. The tenant tone map must be configured where a tier default is needed; Arabic content quality has not received a separate native-speaker review. No UI was added in this backend task.
 - **Changed files:** `backend/README.md`, `backend/api/v1/drafts.py`, `backend/api/v1/router.py`, `backend/api/v1/schemas.py`, `backend/configuration/schemas.py`, `backend/services/draft_generator.py`, `backend/tests/test_draft_generator.py`, `docs/governance/Tahseel_AI_Decision_Log.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
 
-## T-031 LLM-assisted column mapping — PR under review (PR #127; 4 December 2026)
+## T-031 LLM-assisted column mapping — merged (PR #127; 4 December 2026)
 
 - Provider requests use opaque column IDs, allowlisted generic header terms, and masked sample values; original header strings and cell values remain backend-only. The provider call is opt-in through `OPENROUTER_MODEL_COLUMN_MAPPING`, deterministic required-field mappings skip it, camelCase is split into allowlisted terms, Arabic headers remain manual-only, and 100-column/10 MiB/10,000-row boundaries protect the prompt. Deterministic aliases win conflicts, payments keys round-trip canonically, and preview still requires explicit confirmation before import writes.
 - **CI follow-up:** PostgreSQL tests run Alembic migrations in-process; Alembic's default `fileConfig()` behavior disabled the already-created `api.v1.imports` logger, suppressing the fallback warning. Alembic now preserves existing loggers, and the fallback/privacy tests explicitly capture that logger's warnings.
-- **Validation:** refreshed branch verification: full backend suite **610 passed, 28 skipped, 2 warnings**; focused import suite **57 passed, 5 skipped**; Ruff lint and format checks and `git diff --check` passed. CI rerun still required before approval.
+- **Validation:** refreshed branch verification: full backend suite **610 passed, 28 skipped, 2 warnings**; focused import suite **57 passed, 5 skipped**; Ruff lint and format checks and `git diff --check` passed. PR #127 was merged to `origin/main`.
 - **PostgreSQL:** CI and local PostgreSQL runs require `TEST_DATABASE_URL`; no live provider call or real-customer data is used.
 - **Changed files:** `backend/alembic/env.py`, `backend/services/column_mapping.py`, `backend/services/data_import.py`, `backend/api/v1/imports.py`, `backend/tests/test_column_mapping.py`, `backend/tests/test_data_import.py`, `backend/tests/test_imports_postgres.py`, `backend/README.md`, `docs/technical/Tahseel_AI_PRD.md`, and `PROJECT_STATUS.md`.
+## T-063 Collection Queue screen — in review (4 December 2026; PR #129)
+
+- Rebased the T-063 screen onto current `origin/main`, retaining the T-031 and T-049 status entries. The rebase is local only; PR #129 still needs the branch update and fresh CI before merge.
+- The localized `/queue` screen reads the existing `GET /api/v1/collection/queue` through a read-only BFF route that forwards only the session cookie. The response parser validates the exact API keys, including urgency multiplier and reasons.
+- Each row shows rank, customer, overdue exposure, oldest overdue days, risk label and score, priority, urgency multiplier and every localized urgency reason, rule-based suggested action, manager-review tag, and customer link. Filters preserve API rank. Nothing financial is calculated in the browser.
+- Collectors receive only assigned customers through the backend tenant/RBAC scope; the UI explains that scope. Managers and Owners do not receive an `assigned_collector` toggle because seeded assignments target Collector accounts; the page makes no extra customer-list request.
+- Per the user-confirmed D47 clarification, T-063 defers the disputed-list link and retains an honest unavailable-state card. It invents no destination, count, or API. A separate task must define the scoped endpoint and destination first.
+- Explicit loading, empty, no-match, error/retry, malformed-response, and 401-refresh states remain. Screenshots in English and Arabic cover desktop/narrow layouts and disputed, empty, and error states.
+- **Validation:** after rebasing onto `origin/main` at `36633e3`, the frontend suite passed (**31 files, 260 tests**), ESLint and `npx tsc --noEmit` passed, `npm run build` generated `/queue`, and `git diff --check` passed. Local Node was v22.23.1, below the package's declared `>=24.15.0` requirement; fresh CI on the supported runtime remains required after the rebased branch is pushed. Browser screenshots were captured from the production build with synthetic data and mocked authenticated BFF responses.
+- **Changed files:** `frontend/app/bff/collection/queue/route.ts`, `route.test.ts`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `frontend/app/queue/page.tsx`, `page.test.tsx`, `queue-data.ts`, `queue-data.test.ts`, `docs/governance/Tahseel_AI_Decision_Log.md`, `PROJECT_STATUS.md`, `TEAM.md`, and `docs/screenshots/t063/`.
 
 ## T-015 implementation and verification (2 December 2026) — MERGED
 
