@@ -18,6 +18,33 @@ function ruleStyles(selector: string): string {
   )?.[1] ?? "";
 }
 
+function relativeLuminance(color: string): number {
+  const match = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!match) {
+    return Number.NaN;
+  }
+  const channel = (offset: number) => {
+    const value = Number.parseInt(match[1].slice(offset, offset + 2), 16) / 255;
+    return value <= 0.04045
+      ? value / 12.92
+      : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return (
+    0.2126 * channel(0) +
+    0.7152 * channel(2) +
+    0.0722 * channel(4)
+  );
+}
+
+function contrastRatio(first: string, second: string): number {
+  const firstLuminance = relativeLuminance(first);
+  const secondLuminance = relativeLuminance(second);
+  return (
+    (Math.max(firstLuminance, secondLuminance) + 0.05) /
+    (Math.min(firstLuminance, secondLuminance) + 0.05)
+  );
+}
+
 describe("directional layout styles", () => {
   it("keeps import loading neutral while preserving the success treatment", () => {
     const loading = ruleStyles(".import-status");
@@ -156,5 +183,17 @@ describe("directional layout styles", () => {
     expect(stylesheets).toMatch(
       /\.customer-memory-form select:focus-visible,\s*\.customer-memory-form textarea:focus-visible\s*\{[^}]*outline:\s*3px solid/,
     );
+  });
+
+  it("uses a contrast-safe focus ring across all AI panel controls", () => {
+    const panel = ruleStyles(".customer-ai-panel");
+    const focus = ruleStyles(".customer-ai-panel :focus-visible");
+    const background = panel.match(/background:\s*(#[0-9a-f]{6})/i)?.[1] ?? "";
+    const focusColor =
+      focus.match(/outline:\s*3px solid (#[0-9a-f]{6})/i)?.[1] ?? "";
+
+    expect(background.toLowerCase()).toBe("#fffde7");
+    expect(focus).toMatch(/outline-offset:\s*2px/);
+    expect(contrastRatio(focusColor, background)).toBeGreaterThanOrEqual(3);
   });
 });

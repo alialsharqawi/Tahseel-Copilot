@@ -181,6 +181,9 @@ function installProfileResponses(
         jsonResponse([options.customerValue ?? customer]),
       );
     }
+    if (url === "/bff/collection/recommendations") {
+      return Promise.resolve(jsonResponse([]));
+    }
     if (url === `/bff/customers/${customerId}`) {
       return Promise.resolve(jsonResponse(options.customerValue ?? customer));
     }
@@ -321,7 +324,7 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("WhatsApp")).toBeTruthy();
     expect(screen.getByText(/^EGP 125/)).toBeTruthy();
     expect(screen.getAllByText(/EGP\s?750\.00/)).toHaveLength(3);
-    expect(screen.getAllByText("INV-1001")).toHaveLength(4);
+    expect(screen.getAllByText("INV-1001")).toHaveLength(5);
     expect(screen.getByText("bank_transfer")).toBeTruthy();
     expect(screen.getByText("Human entry")).toBeTruthy();
     expect(screen.getByText("The oldest overdue invoice is 20 days overdue.")).toBeTruthy();
@@ -355,8 +358,10 @@ describe("customer directory and profile", () => {
     });
     const form = formHeading.closest("form");
     expect(form).toBeTruthy();
-    await screen.findByRole("option", { name: /INV-1001/ });
-    fireEvent.change(screen.getByLabelText("Invoice"), {
+    await within(form as HTMLFormElement).findByRole("option", {
+      name: /INV-1001/,
+    });
+    fireEvent.change(within(form as HTMLFormElement).getByLabelText("Invoice"), {
       target: { value: invoiceList.invoices[0].id },
     });
     fireEvent.change(screen.getByLabelText("Promised amount"), {
@@ -525,6 +530,9 @@ describe("customer directory and profile", () => {
       if (url === "/bff/customers") {
         return Promise.resolve(jsonResponse([customer]));
       }
+      if (url === "/bff/collection/recommendations") {
+        return Promise.resolve(jsonResponse([]));
+      }
       if (url === `/bff/customers/${customerId}`) {
         return Promise.resolve(jsonResponse(customer));
       }
@@ -586,6 +594,9 @@ describe("customer directory and profile", () => {
       if (url === "/bff/customers") {
         return Promise.resolve(jsonResponse([customer]));
       }
+      if (url === "/bff/collection/recommendations") {
+        return Promise.resolve(jsonResponse([]));
+      }
       if (url === `/bff/customers/${customerId}`) {
         return Promise.resolve(jsonResponse(customer));
       }
@@ -645,7 +656,7 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("استراتيجي")).toBeTruthy();
     expect(screen.getByText("نشط")).toBeTruthy();
     expect(screen.getByText("واتساب")).toBeTruthy();
-    expect(screen.getAllByText("الفاتورة")).toHaveLength(4);
+    expect(screen.getAllByText("الفاتورة")).toHaveLength(5);
     expect(screen.getByText("طريقة السداد")).toBeTruthy();
     expect(
       screen

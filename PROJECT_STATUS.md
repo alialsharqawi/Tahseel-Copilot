@@ -1,7 +1,7 @@
 # Project Status
 
 **Last updated:** 4 December 2026
-**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
+**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. T-065 AI Recommendation Panel is in progress on `feat/T-065-ai-recommendation-panel` in a separate worktree. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
 
 ## T-049 Recommendations and Approval Gate — merged (4 December 2026; PR #128)
 
@@ -40,6 +40,15 @@
 - Explicit loading, empty, no-match, error/retry, malformed-response, and 401-refresh states remain. Screenshots in English and Arabic cover desktop/narrow layouts and disputed, empty, and error states.
 - **Validation:** after rebasing onto `origin/main` at `36633e3`, the frontend suite passed (**31 files, 260 tests**), ESLint and `npx tsc --noEmit` passed, `npm run build` generated `/queue`, and `git diff --check` passed. Local Node was v22.23.1, below the package's declared `>=24.15.0` requirement; fresh CI on the supported runtime remains required after the rebased branch is pushed. Browser screenshots were captured from the production build with synthetic data and mocked authenticated BFF responses.
 - **Changed files:** `frontend/app/bff/collection/queue/route.ts`, `route.test.ts`, `frontend/app/globals.css`, `frontend/app/i18n/dictionaries.ts`, `frontend/app/queue/page.tsx`, `page.test.tsx`, `queue-data.ts`, `queue-data.test.ts`, `docs/governance/Tahseel_AI_Decision_Log.md`, `PROJECT_STATUS.md`, `TEAM.md`, and `docs/screenshots/t063/`.
+
+## T-065 AI Recommendation Panel — implementation in progress (4 December 2026; `feat/T-065-ai-recommendation-panel`)
+
+- Added the customer-profile panel and authenticated BFF routes for recommendation listing/decisions and T-048 draft generation. Recommendations are filtered to the current customer; returned lifecycle status, reason, and citation metadata are shown without fabricating policy passages or recommendation memory use.
+- Approve, edit, and reject use the existing T-049 contracts. Editing requires a linked draft; separately generated T-048 drafts remain explicitly unlinked. Writes include the existing CSRF protection, and backend authorization remains authoritative.
+- The four FR-33 conditions are kept separate from general UI states. Disputed status is shown only from returned customer invoice data; no-relevant-policy, conflicting-policy, and reminder-cap conditions remain unavailable because current response contracts cannot establish them.
+- **Remaining contract limits:** no recommendation-creation endpoint, no recommendation-specific memory field, citation metadata may omit passage text, no contract for reminder-cap state, and no manager-handoff endpoint. No backend or database changes were made.
+- **Validation:** `npm test -- --maxWorkers=1` passed (**36 files, 294 tests**); `npm run lint`, `npx tsc --noEmit`, `npm run build`, and `git diff --check` passed. The full test suite was run serially after a parallel run exceeded available system resources.
+- **Changed files:** `frontend/app/customers/[customerId]/page.tsx`, `frontend/app/customers/customer-page.test.tsx`, `frontend/app/customers/recommendation-panel.tsx`, `frontend/app/customers/recommendation-panel.test.tsx`, `frontend/app/customers/recommendation-data.ts`, `frontend/app/customers/recommendation-data.test.ts`, `frontend/app/bff/collection/recommendations/route.ts` and its test, `frontend/app/bff/collection/recommendations/[recommendationId]/[decision]/route.ts` and its test, `frontend/app/bff/customers/[customerId]/drafts/route.ts` and its test, `frontend/app/globals.css`, `frontend/app/globals.css.test.ts`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`, and `TEAM.md`.
 
 ## T-015 implementation and verification (2 December 2026) — MERGED
 

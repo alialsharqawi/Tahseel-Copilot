@@ -307,6 +307,111 @@
     "customers.error.unavailable":
       "The customer service is unavailable. Try again shortly.",
     "customers.error.generic": "Unable to load customer information.",
+    "recommendations.title": "AI recommendation",
+    "recommendations.refresh": "Refresh",
+    "recommendations.humanApproval":
+      "Recommendations are guidance only. A person decides what happens next.",
+    "recommendations.loading": "Loading recommendations...",
+    "recommendations.empty":
+      "No recommendations are available for this customer.",
+    "recommendations.error.unauthorized":
+      "Your session has expired. Sign in again to continue.",
+    "recommendations.error.forbidden":
+      "Your account is not permitted to view or decide on this recommendation.",
+    "recommendations.error.notFound":
+      "This recommendation or invoice is no longer available. Refresh and check the customer record.",
+    "recommendations.error.conflict":
+      "This recommendation already has a decision or changed. Refresh its current status; no new decision was saved.",
+    "recommendations.error.editConflict":
+      "The edit was not saved. This recommendation may no longer be pending or may not have a linked draft. Refresh to check its current state.",
+    "recommendations.error.draftConflict":
+      "This invoice is not eligible for draft generation. It must be open with a positive balance. No draft was generated.",
+    "recommendations.error.invalid":
+      "The request was rejected. Check the required text and try again.",
+    "recommendations.error.unavailable":
+      "Recommendation data or the draft service is unavailable or could not be validated. No successful result is shown.",
+    "recommendations.error.generic":
+      "The request could not be completed. No successful result is shown.",
+    "recommendations.error.editRequired":
+      "Enter the edited message and a reason before saving.",
+    "recommendations.error.rejectRequired":
+      "Enter a reason before rejecting this recommendation.",
+    "recommendations.created": "Created",
+    "recommendations.action.call": "Call",
+    "recommendations.action.whatsapp": "WhatsApp",
+    "recommendations.action.email": "Email",
+    "recommendations.action.wait": "Wait",
+    "recommendations.action.escalate": "Escalate to manager",
+    "recommendations.action.salesRep": "Talk to sales representative",
+    "recommendations.status.pending": "Pending",
+    "recommendations.status.approved": "Approved",
+    "recommendations.status.edited": "Edited",
+    "recommendations.status.rejected": "Rejected",
+    "recommendations.managerReview": "Requires Finance Manager review",
+    "recommendations.managerRequired":
+      "Only a Finance Manager or Owner can decide on a flagged recommendation. The server enforces this permission.",
+    "recommendations.reasons": "Why",
+    "recommendations.reasonsUnavailable":
+      "No readable reasons were returned.",
+    "recommendations.evidence": "Evidence references",
+    "recommendations.evidenceUnavailable":
+      "No readable citation metadata or passage text was returned.",
+    "recommendations.passageUnavailable":
+      "The API returned citation metadata but no evidence passage text.",
+    "recommendations.memoryUsed": "Memory used",
+    "recommendations.memoryUnavailable":
+      "The API does not return recommendation-specific memory usage. Customer notes are not proof that this recommendation used them.",
+    "recommendations.linkedDraft": "Draft linked to this recommendation",
+    "recommendations.editUnavailable":
+      "Editing is unavailable because this recommendation has no linked draft. A separately generated draft is not linked automatically.",
+    "recommendations.tone.label": "Tone",
+    "recommendations.tone.formal": "Formal",
+    "recommendations.tone.friendly": "Friendly",
+    "recommendations.tone.firm": "Firm",
+    "recommendations.editReason": "Reason for edit",
+    "recommendations.notProvided": "Not provided",
+    "recommendations.originalDraft": "Original draft",
+    "recommendations.decisionReason": "Decision reason",
+    "recommendations.approve": "Approve",
+    "recommendations.saving": "Saving...",
+    "recommendations.edit": "Edit linked draft",
+    "recommendations.reject": "Reject",
+    "recommendations.editText": "Edited Arabic message",
+    "recommendations.saveEdit": "Save edit",
+    "recommendations.cancel": "Cancel",
+    "recommendations.rejectReason": "Reason for rejection",
+    "recommendations.confirmReject": "Confirm rejection",
+    "recommendations.success.approved":
+      "Recommendation approved. No message was sent.",
+    "recommendations.success.edited":
+      "Edited recommendation saved. No message was sent.",
+    "recommendations.success.rejected": "Recommendation rejected.",
+    "recommendations.policyStates": "Policy and invoice checks",
+    "recommendations.state.noPolicy": "No relevant policy",
+    "recommendations.state.conflict": "Conflicting policies",
+    "recommendations.state.disputed": "Disputed invoice",
+    "recommendations.state.reminderCap": "Reminder cap reached",
+    "recommendations.state.unavailable":
+      "The current API does not provide enough data to confirm this condition.",
+    "recommendations.state.invoiceLoading": "Loading invoice status...",
+    "recommendations.state.invoiceUnavailable":
+      "Invoice status could not be loaded, so dispute status cannot be confirmed.",
+    "recommendations.state.noDisputedInvoices":
+      "No invoice is marked disputed in the available customer invoice data.",
+    "recommendations.generateDraft": "Generate a separate Arabic draft",
+    "recommendations.draftNotLinked":
+      "This draft is generated separately and is not saved or linked to a recommendation.",
+    "recommendations.noOpenInvoices":
+      "No open invoices are available for draft generation.",
+    "recommendations.invoice": "Invoice",
+    "recommendations.generating": "Generating...",
+    "recommendations.generate": "Generate draft",
+    "recommendations.generatedDraft": "Generated draft",
+    "recommendations.page": "page",
+    "recommendations.policyReviewRequired":
+      "The draft response says policy review is required. It does not identify whether the cause is missing or conflicting policy.",
+    "recommendations.neverSent":
+      "Tahseel does not send this message. A person must send it outside the app.",
     "customers.profile.title": "Customer profile",
     "customers.profile.back": "Back to customers",
     "customers.profile.loading": "Loading customer profile...",
@@ -776,6 +881,107 @@
       "تعذر التحقق من الطلب. راجع المعلومات وحاول مرة أخرى.",
     "customers.error.unavailable": "خدمة العملاء غير متاحة. حاول مرة أخرى قريبًا.",
     "customers.error.generic": "تعذر تحميل معلومات العميل.",
+    "recommendations.title": "توصية الذكاء الاصطناعي",
+    "recommendations.refresh": "تحديث",
+    "recommendations.humanApproval":
+      "التوصيات إرشادية فقط. يقرر الشخص ما الذي سيحدث بعد ذلك.",
+    "recommendations.loading": "جارٍ تحميل التوصيات...",
+    "recommendations.empty": "لا توجد توصيات متاحة لهذا العميل.",
+    "recommendations.error.unauthorized":
+      "انتهت صلاحية جلستك. سجّل الدخول للمتابعة.",
+    "recommendations.error.forbidden":
+      "لا يملك حسابك صلاحية عرض هذه التوصية أو اتخاذ قرار بشأنها.",
+    "recommendations.error.notFound":
+      "لم تعد هذه التوصية أو الفاتورة متاحة. حدّث الصفحة وراجع سجل العميل.",
+    "recommendations.error.conflict":
+      "سبق اتخاذ قرار بشأن هذه التوصية أو تغيرت حالتها. حدّث الحالة؛ لم يُحفظ قرار جديد.",
+    "recommendations.error.editConflict":
+      "لم يُحفظ التعديل. ربما لم تعد التوصية معلّقة أو لا توجد مسودة مرتبطة بها. حدّث الصفحة للتحقق من حالتها.",
+    "recommendations.error.draftConflict":
+      "الفاتورة غير مؤهلة لإنشاء مسودة. يجب أن تكون مفتوحة وأن يكون لها رصيد مستحق موجب. لم تُنشأ مسودة.",
+    "recommendations.error.invalid":
+      "رُفض الطلب. راجع النص المطلوب وحاول مرة أخرى.",
+    "recommendations.error.unavailable":
+      "بيانات التوصية أو خدمة المسودات غير متاحة أو تعذر التحقق منها. لن نعرض نتيجة على أنها ناجحة.",
+    "recommendations.error.generic":
+      "تعذر إكمال الطلب. لن نعرض نتيجة على أنها ناجحة.",
+    "recommendations.error.editRequired":
+      "أدخل نص الرسالة المعدّل وسبب التعديل قبل الحفظ.",
+    "recommendations.error.rejectRequired":
+      "أدخل سببًا قبل رفض التوصية.",
+    "recommendations.created": "تاريخ الإنشاء",
+    "recommendations.action.call": "اتصال",
+    "recommendations.action.whatsapp": "واتساب",
+    "recommendations.action.email": "البريد الإلكتروني",
+    "recommendations.action.wait": "انتظار",
+    "recommendations.action.escalate": "التصعيد إلى المدير",
+    "recommendations.action.salesRep": "التواصل مع مندوب المبيعات",
+    "recommendations.status.pending": "معلّقة",
+    "recommendations.status.approved": "معتمدة",
+    "recommendations.status.edited": "معدّلة",
+    "recommendations.status.rejected": "مرفوضة",
+    "recommendations.managerReview": "تتطلب مراجعة المدير المالي",
+    "recommendations.managerRequired":
+      "يمكن للمدير المالي أو المالك فقط اتخاذ قرار بشأن التوصية المعلّمة. ويفرض الخادم هذا الإذن.",
+    "recommendations.reasons": "الأسباب",
+    "recommendations.reasonsUnavailable": "لم تُرجع أسبابًا قابلة للعرض.",
+    "recommendations.evidence": "مراجع الأدلة",
+    "recommendations.evidenceUnavailable":
+      "لم تُرجع بيانات استشهاد قابلة للعرض أو نصًا للمقطع.",
+    "recommendations.passageUnavailable":
+      "أعادت الواجهة البرمجية بيانات الاستشهاد دون نص المقطع الدليلي.",
+    "recommendations.memoryUsed": "الذاكرة المستخدمة",
+    "recommendations.memoryUnavailable":
+      "لا تُرجع الواجهة البرمجية ذاكرة مرتبطة بهذه التوصية. ملاحظات العميل لا تثبت أن التوصية استخدمتها.",
+    "recommendations.linkedDraft": "المسودة المرتبطة بهذه التوصية",
+    "recommendations.editUnavailable":
+      "التعديل غير متاح لعدم وجود مسودة مرتبطة بهذه التوصية. لا تُربط المسودة المنشأة منفصلًا تلقائيًا.",
+    "recommendations.tone.label": "النبرة",
+    "recommendations.tone.formal": "رسمية",
+    "recommendations.tone.friendly": "ودّية",
+    "recommendations.tone.firm": "حازمة",
+    "recommendations.editReason": "سبب التعديل",
+    "recommendations.notProvided": "غير مذكور",
+    "recommendations.originalDraft": "المسودة الأصلية",
+    "recommendations.decisionReason": "سبب القرار",
+    "recommendations.approve": "اعتماد",
+    "recommendations.saving": "جارٍ الحفظ...",
+    "recommendations.edit": "تعديل المسودة المرتبطة",
+    "recommendations.reject": "رفض",
+    "recommendations.editText": "الرسالة العربية المعدّلة",
+    "recommendations.saveEdit": "حفظ التعديل",
+    "recommendations.cancel": "إلغاء",
+    "recommendations.rejectReason": "سبب الرفض",
+    "recommendations.confirmReject": "تأكيد الرفض",
+    "recommendations.success.approved": "اعتُمدت التوصية. لم تُرسل أي رسالة.",
+    "recommendations.success.edited":
+      "حُفظت التوصية المعدّلة. لم تُرسل أي رسالة.",
+    "recommendations.success.rejected": "رُفضت التوصية.",
+    "recommendations.policyStates": "التحقق من السياسة والفواتير",
+    "recommendations.state.noPolicy": "لا توجد سياسة ذات صلة",
+    "recommendations.state.conflict": "تعارض السياسات",
+    "recommendations.state.disputed": "فاتورة متنازع عليها",
+    "recommendations.state.reminderCap": "تم بلوغ الحد الأقصى للتذكيرات",
+    "recommendations.state.unavailable":
+      "لا توفر الواجهة البرمجية الحالية بيانات كافية لتأكيد هذه الحالة.",
+    "recommendations.state.invoiceLoading": "جارٍ تحميل حالة الفواتير...",
+    "recommendations.state.invoiceUnavailable":
+      "تعذر تحميل حالة الفواتير، لذلك لا يمكن تأكيد وجود نزاع.",
+    "recommendations.state.noDisputedInvoices":
+      "لا توجد فاتورة معلّمة بأنها متنازع عليها ضمن بيانات العميل المتاحة.",
+    "recommendations.generateDraft": "إنشاء مسودة عربية منفصلة",
+    "recommendations.draftNotLinked":
+      "تُنشأ هذه المسودة بشكل منفصل ولا تُحفظ أو تُربط بتوصية.",
+    "recommendations.noOpenInvoices": "لا توجد فواتير مفتوحة لإنشاء مسودة.",
+    "recommendations.invoice": "الفاتورة",
+    "recommendations.generating": "جارٍ الإنشاء...",
+    "recommendations.generate": "إنشاء مسودة",
+    "recommendations.generatedDraft": "المسودة المنشأة",
+    "recommendations.page": "الصفحة",
+    "recommendations.policyReviewRequired":
+      "تشير استجابة المسودة إلى ضرورة مراجعة السياسة، لكنها لا تحدد هل السبب غياب سياسة أم تعارضها.",
+    "recommendations.neverSent":
+      "لا يرسل تحصيل هذه الرسالة. على شخص إرسالها خارج التطبيق.",
     "customers.profile.title": "ملف العميل",
     "customers.profile.back": "العودة إلى العملاء",
     "customers.profile.loading": "جارٍ تحميل ملف العميل...",
