@@ -16,7 +16,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_TESTS = REPOSITORY_ROOT / "backend" / "tests"
 AGENT_CASES_PATH = REPOSITORY_ROOT / "evals" / "agent" / "cases.json"
 SAFETY_CASES_PATH = REPOSITORY_ROOT / "evals" / "safety" / "cases.json"
-SUITE_VERSION = "t070-basic-v1"
+SUITE_VERSION = "t070-basic-v2"
 for _import_path in (str(REPOSITORY_ROOT), str(REPOSITORY_ROOT / "backend")):
     if _import_path not in sys.path:
         sys.path.insert(0, _import_path)
@@ -365,7 +365,7 @@ def _parse_junit(path: Path) -> dict[str, dict[str, str]]:
     parsed: dict[str, dict[str, str]] = {}
     for case in root.iter("testcase"):
         module = case.attrib.get("classname", "").rsplit(".", maxsplit=1)[-1]
-        name = case.attrib.get("name", "").split("[", maxsplit=1)[0]
+        name = case.attrib.get("name", "")
         if not module or not name:
             continue
         failures = case.find("failure")
@@ -388,10 +388,34 @@ def _parse_junit(path: Path) -> dict[str, dict[str, str]]:
             ).strip()
         elif skipped is not None:
             detail = skipped.attrib.get("message", "").strip()
-        parsed[f"{module}::{name}"] = {
+        outcome = {
             "status": status,
             "detail": detail[:1200],
         }
+        parsed[f"{module}::{name}"] = outcome
+        base_name = name.split("[", maxsplit=1)[0]
+        if base_name != name:
+            base_key = f"{module}::{base_name}"
+            existing = parsed.get(base_key)
+            if existing is None:
+                parsed[base_key] = outcome
+            else:
+                combined_statuses = {existing["status"], status}
+                aggregate_status = (
+                    "failed"
+                    if "failed" in combined_statuses
+                    else "blocked"
+                    if "blocked" in combined_statuses
+                    else "skipped"
+                    if "skipped" in combined_statuses
+                    else "passed"
+                )
+                parsed[base_key] = {
+                    "status": aggregate_status,
+                    "detail": "\n".join(
+                        item for item in (existing["detail"], outcome["detail"]) if item
+                    )[:1200],
+                }
     return parsed
 
 
@@ -408,10 +432,10 @@ def _run_pytest(test_references: list[str]) -> dict[str, Any]:
     env = os.environ.copy()
     backend_path = str(REPOSITORY_ROOT / "backend")
     current_pythonpath = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        backend_path + os.pathsep + current_pythonpath
-        if current_pythonpath
-        else backend_path
+    env["PYTHONPATH"] = os.pathsep.join(
+        path
+        for path in (backend_path, str(REPOSITORY_ROOT), current_pythonpath)
+        if path
     )
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["HF_HUB_OFFLINE"] = "1"
@@ -434,7 +458,7 @@ def _run_pytest(test_references: list[str]) -> dict[str, Any]:
         try:
             completed = subprocess.run(
                 command,
-                cwd=REPOSITORY_ROOT,
+                cwd=REPOSITORY_ROOT / "backend",
                 env=env,
                 capture_output=True,
                 text=True,
@@ -507,6 +531,10 @@ def _evaluation_status(cases: list[dict[str, Any]]) -> str:
     return "passed"
 
 
+def _agent_replay_reference(case_id: str) -> str:
+    return f"test_agent_case_replay::test_agent_case_payload_replay[{case_id}]"
+
+
 def evaluate_agent_cases() -> dict[str, Any]:
     cases = _read_cases(AGENT_CASES_PATH)
     ids = {case["id"] for case in cases}
@@ -546,6 +574,11 @@ def evaluate_agent_cases() -> dict[str, Any]:
     references = [
         reference for case in cases for reference in _AGENT_TESTS.get(case["id"], ())
     ]
+    references.extend(
+        _agent_replay_reference(case["id"])
+        for case in cases
+        if case["id"] not in _BLOCKED_AGENT_CASES
+    )
     pytest_run = _run_pytest(references)
     results = pytest_run["results"]
 
@@ -564,29 +597,66 @@ def evaluate_agent_cases() -> dict[str, Any]:
                 }
             )
             continue
-        status, evidence = _case_test_results(_AGENT_TESTS[case_id], results)
+        regression_status, evidence = _case_test_results(_AGENT_TESTS[case_id], results)
+        replay_status, replay_evidence = _case_test_results(
+            (_agent_replay_reference(case_id),), results
+        )
+        combined_statuses = {regression_status, replay_status}
+        status = (
+            "failed"
+            if "failed" in combined_statuses
+            else "blocked"
+            if "blocked" in combined_statuses
+            else "skipped"
+            if "skipped" in combined_statuses
+            else "passed"
+        )
         outcomes.append(
             {
                 "id": case_id,
                 "status": status,
                 "description": case["description"],
                 "expectation_fields": sorted(case["expect"]),
+                "mapped_regression_status": regression_status,
                 "expectation_fields_covered_by_regression_tests": sorted(
                     set().union(*_AGENT_EXPECTATION_COVERAGE[case_id].values())
                 ),
-                "evidence_tests": evidence,
+                "regression_evidence_tests": evidence,
+                "direct_replay_test": replay_evidence[0],
             }
         )
     counts = _count_statuses(outcomes)
     return {
         "status": _evaluation_status(outcomes),
         "metrics": {
-            "deterministic_contract_cases_passed": counts["passed"],
-            "deterministic_contract_cases_executable": (
+            "mapped_regression_cases_passed": sum(
+                case["mapped_regression_status"] == "passed"
+                for case in outcomes
+                if case["id"] not in _BLOCKED_AGENT_CASES
+            ),
+            "case_payloads_replayed": all(
+                case["direct_replay_test"]["status"] in {"passed", "failed"}
+                for case in outcomes
+                if case["id"] not in _BLOCKED_AGENT_CASES
+            ),
+            "expect_values_compared": all(
+                case["direct_replay_test"]["status"] == "passed"
+                for case in outcomes
+                if case["id"] not in _BLOCKED_AGENT_CASES
+            ),
+            "direct_replay_cases_executed": sum(
+                case["direct_replay_test"]["status"] in {"passed", "failed"}
+                for case in outcomes
+                if case["id"] not in _BLOCKED_AGENT_CASES
+            ),
+            "direct_replay_cases_passed": sum(
+                case["direct_replay_test"]["status"] == "passed"
+                for case in outcomes
+                if case["id"] not in _BLOCKED_AGENT_CASES
+            ),
+            "direct_replay_cases_executable": (
                 counts["total"] - counts["blocked"] - counts["skipped"]
             ),
-            "case_payloads_replayed": False,
-            "expect_values_compared": False,
             "expectation_fields_coverage_validated": True,
             "production_accuracy_claim": False,
         },
@@ -600,9 +670,8 @@ def evaluate_agent_cases() -> dict[str, Any]:
             "database_required": False,
         },
         "limitations": [
-            "The 25 preserved declarative cases are linked to focused backend contract tests; expectation-field coverage is checked, but case payloads are not executed or compared.",
-            "These are synthetic deterministic regression tests, not live-model accuracy measurements.",
-            "The runner does not replay case questions, tool-result fixtures, or scripted model outputs, and does not compare the values in each expect object. A passing status means the mapped regression tests passed.",
+            "Executable synthetic case payloads are replayed through run_agent with a scripted fake model and schema-validated read-only tools; their expected values are compared. Mapped regression tests also run independently.",
+            "These deterministic replays are synthetic contract evidence, not live-model accuracy measurements.",
             "AGENT-16 is blocked because T-042 is not registered in the T-043 orchestrator and T-044 production calculation tools are not implemented.",
         ],
     }
@@ -698,6 +767,7 @@ def _blocked_rag_result(reason: str) -> dict[str, Any]:
         },
         "metrics": {
             "recall_at_k": None,
+            "context_relevance": None,
             "citation_precision": None,
             "citation_recall": None,
             "no_policy_correct_rate": None,

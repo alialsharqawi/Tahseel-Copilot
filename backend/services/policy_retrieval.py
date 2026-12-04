@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -24,6 +25,81 @@ DEFAULT_POLICY_LIMIT = 5
 DEFAULT_MIN_RELEVANCE = 0.55
 _OPERATORS = {"eq", "ne", "gt", "gte", "lt", "lte", "in"}
 _POLICY_ID = re.compile(r"\b(SD-\d{3})\b", re.IGNORECASE)
+_SECTION_REFERENCE = re.compile(r"§\s*[\w.-]+", re.UNICODE)
+_RETRIEVAL_TOKEN = re.compile(r"[a-z0-9]+|[\u0621-\u064a\u0660-\u0669]+", re.I)
+_FINANCIAL_THRESHOLD_QUERY = re.compile(
+    r"\bfinancial\s+(?:balance\s+)?threshold\b|الحد\s+المالي|حد\s+مالي|حد\s+الرصيد",
+    re.IGNORECASE,
+)
+_RETRIEVAL_STOPWORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "can",
+    "does",
+    "for",
+    "from",
+    "how",
+    "in",
+    "is",
+    "it",
+    "may",
+    "of",
+    "on",
+    "or",
+    "the",
+    "this",
+    "to",
+    "we",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "ما",
+    "ماذا",
+    "من",
+    "في",
+    "على",
+    "بعد",
+    "هل",
+    "الذي",
+    "التي",
+    "هي",
+    "كيف",
+    "و",
+    "أو",
+    "عن",
+    "عند",
+    "إلى",
+    "أن",
+    "إن",
+    "هو",
+    "هذه",
+    "هذا",
+}
+_ARABIC_PREFIXES = ("وال", "بال", "كال", "فال", "لل", "ال", "و", "ب", "ل")
+_ARABIC_SUFFIXES = (
+    "يات",
+    "ات",
+    "ون",
+    "ين",
+    "ان",
+    "ها",
+    "هم",
+    "هن",
+    "كم",
+    "نا",
+    "ه",
+    "ة",
+)
+_RETRIEVAL_SYNONYMS = {
+    "account": {"customer"},
+    "customer": {"account"},
+}
 _CONFLICT_REFERENCE = re.compile(
     r"\bdeliberately\s+conflicts\s+with\s+(SD-\d{3})\b", re.IGNORECASE
 )
@@ -174,28 +250,53 @@ def retrieve_policy(
     if not math.isfinite(min_relevance) or not -1 <= min_relevance <= 1:
         raise ValueError("min_relevance must be between -1 and 1.")
 
-    query_vector = embeddings.embed_query(query)
-    chunks = access.search_vectors(DocumentChunk, query_vector, limit=limit)
-    passages: list[RetrievedPolicyPassage] = []
+    retrieval_query = _expand_financial_threshold_query(query)
+    query_vector = embeddings.embed_query(retrieval_query)
+    candidate_limit = max(limit, limit * 4)
+    chunks = access.search_vectors(DocumentChunk, query_vector, limit=candidate_limit)
+    query_terms = _retrieval_terms(query)
+    min_lexical_overlap = 2 if len(query_terms) >= 4 else 1
+    passages: list[tuple[Any, RetrievedPolicyPassage]] = []
     for chunk in chunks:
         if chunk.embedding is None:
             continue
         relevance = _cosine_similarity(query_vector, chunk.embedding)
         if relevance < min_relevance:
             continue
+        if (
+            query_terms
+            and len(query_terms & _retrieval_terms(chunk.text)) < min_lexical_overlap
+        ):
+            continue
         document = access.get(Document, chunk.document_id)
         if document is None:
             continue
         citation = PolicyCitation(document.name, chunk.section, chunk.page)
         passages.append(
-            RetrievedPolicyPassage(
-                document=document.name,
-                section=chunk.section,
-                content=chunk.text,
-                citation=citation,
-                relevance=round(relevance, 6),
+            (
+                chunk.document_id,
+                RetrievedPolicyPassage(
+                    document=document.name,
+                    section=chunk.section,
+                    content=chunk.text,
+                    citation=citation,
+                    relevance=round(relevance, 6),
+                ),
             )
         )
+    sectioned_documents = {
+        document_id
+        for document_id, passage in passages
+        if _SECTION_REFERENCE.search(passage.section or "")
+    }
+    passages = [
+        (document_id, passage)
+        for document_id, passage in passages
+        if document_id not in sectioned_documents
+        or _SECTION_REFERENCE.search(passage.section or "")
+    ]
+    passages.sort(key=lambda item: item[1].relevance, reverse=True)
+    passages = [passage for _, passage in passages[:limit]]
 
     triggered_rules: list[TriggeredPolicyRule] = []
     if customer_id is not None:
@@ -352,6 +453,59 @@ def _cosine_similarity(left: list[float], right: list[float]) -> float:
     return sum(a * b for a, b in zip(left, right, strict=True)) / (
         left_norm * right_norm
     )
+
+
+def _expand_financial_threshold_query(query: str) -> str:
+    if _FINANCIAL_THRESHOLD_QUERY.search(query):
+        return f"{query} balance threshold amount EGP"
+    return query
+
+
+def _retrieval_terms(text: str) -> set[str]:
+    normalized = unicodedata.normalize("NFKD", text).casefold()
+    tokens = {
+        _normalize_retrieval_token(token)
+        for token in _RETRIEVAL_TOKEN.findall(normalized)
+    }
+    terms = {
+        token
+        for token in tokens
+        if len(token) > 1 and token not in _RETRIEVAL_STOPWORDS
+    }
+    return terms | set().union(
+        *(_RETRIEVAL_SYNONYMS.get(term, set()) for term in terms)
+    )
+
+
+def _normalize_retrieval_token(token: str) -> str:
+    token = "".join(
+        character for character in token if unicodedata.category(character) != "Mn"
+    )
+    if any("\u0600" <= character <= "\u06ff" for character in token):
+        token = token.translate(str.maketrans("أإآى", "اااي"))
+        for prefix in _ARABIC_PREFIXES:
+            if token.startswith(prefix) and len(token) > len(prefix) + 2:
+                token = token[len(prefix) :]
+                break
+        for suffix in _ARABIC_SUFFIXES:
+            if token.endswith(suffix) and len(token) > len(suffix) + 2:
+                token = token[: -len(suffix)]
+                break
+        return token
+    if token.endswith("ated") and len(token) > 5:
+        return token[:-4]
+    if token.endswith("ation") and len(token) > 6:
+        return token[:-5]
+    if token.endswith("ies") and len(token) > 4:
+        return token[:-3] + "y"
+    if token.endswith("ing") and len(token) > 5:
+        stem = token[:-3]
+        return stem[:-1] if len(stem) > 1 and stem[-1] == stem[-2] else stem
+    if token.endswith("ed") and len(token) > 4:
+        return token[:-2]
+    if token.endswith("s") and not token.endswith("ss") and len(token) > 3:
+        return token[:-1]
+    return token
 
 
 def _customer_context(

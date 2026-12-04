@@ -21,9 +21,12 @@ synthetic policy documents and the T-042 parser, chunker, embeddings, relevance
 threshold, citations, and conflict marker handling. See
 [`rag/README.md`](./rag/README.md) for metric definitions and limitations.
 
-The 25 existing agent cases are all preserved and linked to focused backend tests
-for T-043 behavior. These scripted/deterministic contracts are not measured
-production accuracy. See [`agent/README.md`](./agent/README.md).
+The 25 existing agent cases are all preserved. Twenty-four executable synthetic
+case payloads are replayed through the real T-043 orchestrator with scripted model
+outputs and read-only fake tools; each declared `expect` value is compared to an
+observed result. Mapped backend regression tests run independently. These
+deterministic contracts are not measured production accuracy. See
+[`agent/README.md`](./agent/README.md).
 
 The suite includes six documented safety cases. SAFETY-003 exercises T-049's
 approval guard; it does not claim that a send or execution endpoint exists. The
@@ -33,10 +36,12 @@ production-agent dependencies are explicitly available. See
 [`safety/README.md`](./safety/README.md) and
 [`ablation/README.md`](./ablation/README.md).
 
-T-070 remains incomplete while case payload replay, measured RAG retrieval, and the
-basic ablation are outstanding. Mapped agent results are deterministic regression
-evidence only; the runner verifies that declared expectation fields are covered by
-the mapping, but does not execute case fixtures or compare expected values.
+T-070 remains incomplete: AGENT-16's T-042/T-044 integration is blocked, the
+PostgreSQL tenant-retrieval test requires `TEST_DATABASE_URL`, and the basic
+ablation cannot run until T-044's production calculation tools and an authorized
+LLM configuration are available. The measured local RAG adapter does not prove
+pgvector tenant isolation. Agent replays and RAG results are synthetic evidence,
+not live-model accuracy or answer-groundedness measurements.
 
 Generated result files are local evaluation evidence, not checked-in example data.
 Targets in the Technical Strength document are goals, not measured outcomes.

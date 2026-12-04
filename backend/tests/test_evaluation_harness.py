@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -13,6 +14,7 @@ from evals.run_evaluations import (
     _AGENT_TESTS,
     _BLOCKED_AGENT_CASES,
     _SAFETY_TESTS,
+    _agent_replay_reference,
     _count_statuses,
     _evaluation_status,
     _parse_junit,
@@ -241,16 +243,18 @@ def test_agent_complex_case_mappings_and_blockers_are_explicit(
     )
     assert _BLOCKED_AGENT_CASES.keys() == {"AGENT-16-policy-number-cited-not-calc"}
 
-    monkeypatch.setattr(
-        run_evaluations,
-        "_run_pytest",
-        lambda references: {
+    submitted_references: list[str] = []
+
+    def report_passed(references: list[str]) -> dict[str, Any]:
+        submitted_references.extend(references)
+        return {
             "results": {
                 reference: {"status": "passed", "detail": ""}
                 for reference in references
             }
-        },
-    )
+        }
+
+    monkeypatch.setattr(run_evaluations, "_run_pytest", report_passed)
     result = evaluate_agent_cases()
     blocked_policy_case = next(
         case
@@ -258,25 +262,37 @@ def test_agent_complex_case_mappings_and_blockers_are_explicit(
         if case["id"] == "AGENT-16-policy-number-cited-not-calc"
     )
 
-    assert result["metrics"]["case_payloads_replayed"] is False
-    assert result["metrics"]["expect_values_compared"] is False
+    assert result["metrics"]["case_payloads_replayed"] is True
+    assert result["metrics"]["expect_values_compared"] is True
+    assert result["metrics"]["direct_replay_cases_executed"] == 24
+    assert result["metrics"]["direct_replay_cases_passed"] == 24
     assert result["metrics"]["expectation_fields_coverage_validated"] is True
     assert blocked_policy_case["status"] == "blocked"
+    assert (
+        _agent_replay_reference("AGENT-01-normal-completion-no-tools")
+        in submitted_references
+    )
     assert any(
-        "not executed or compared" in limitation for limitation in result["limitations"]
+        "case payloads are replayed" in limitation
+        for limitation in result["limitations"]
     )
 
 
 def test_junit_parser_preserves_pass_fail_and_skip_outcomes(tmp_path: Path) -> None:
     junit = tmp_path / "report.xml"
     junit.write_text(
-        """<testsuite tests="3" failures="1" skipped="1">
+        """<testsuite tests="5" failures="2" skipped="1">
         <testcase classname="test_agent" name="passed" />
         <testcase classname="test_agent" name="failed">
           <failure message="assertion failed">trace</failure>
         </testcase>
         <testcase classname="test_agent" name="skipped">
           <skipped message="requires external database" />
+        </testcase>
+        <testcase classname="tests.test_agent_case_replay" name="test_case[AGENT-01]" />
+        <testcase classname="tests.test_agent_case_replay" name="test_param[case-a]" />
+        <testcase classname="tests.test_agent_case_replay" name="test_param[case-b]">
+          <failure message="second parameter failed">trace</failure>
         </testcase>
         </testsuite>""",
         encoding="utf-8",
@@ -289,6 +305,10 @@ def test_junit_parser_preserves_pass_fail_and_skip_outcomes(tmp_path: Path) -> N
     assert "assertion failed" in outcomes["test_agent::failed"]["detail"]
     assert outcomes["test_agent::skipped"]["status"] == "skipped"
     assert outcomes["test_agent::skipped"]["detail"] == "requires external database"
+    assert outcomes["test_agent_case_replay::test_case[AGENT-01]"]["status"] == "passed"
+    assert outcomes["test_agent_case_replay::test_param[case-a]"]["status"] == "passed"
+    assert outcomes["test_agent_case_replay::test_param[case-b]"]["status"] == "failed"
+    assert outcomes["test_agent_case_replay::test_param"]["status"] == "failed"
 
 
 def test_case_summary_and_exit_codes_keep_blocked_distinct_from_passed() -> None:

@@ -119,6 +119,8 @@ def evaluate_policy_retrieval(
     expected_citations_total = 0
     matched_citations_total = 0
     retrieved_citations_total = 0
+    relevant_context_documents_total = 0
+    retrieved_context_documents_total = 0
     relevant_documents_total = 0
     retrieved_relevant_documents_total = 0
     positive_queries = 0
@@ -151,6 +153,8 @@ def evaluate_policy_retrieval(
         }
         expected_documents = set(case["relevant_document_ids"])
         relevant_documents = retrieved_documents & expected_documents
+        relevant_context_documents_total += len(relevant_documents)
+        retrieved_context_documents_total += len(retrieved_documents)
         no_policy_correct_case = (
             result.no_relevant_policy_found
             if case["expect_no_relevant_policy"]
@@ -208,6 +212,14 @@ def evaluate_policy_retrieval(
                         key=lambda value: (value[0] or "", value[1] or ""),
                     )
                 ],
+                "retrieved_passages": [
+                    {
+                        "document_id": _document_id(item.citation.document),
+                        "section": item.citation.section,
+                        "relevance": item.relevance,
+                    }
+                    for item in result.passages
+                ],
                 "expected_citations": case["expected_citations"],
                 "no_relevant_policy_found": result.no_relevant_policy_found,
                 "expected_no_relevant_policy": case["expect_no_relevant_policy"],
@@ -248,6 +260,10 @@ def evaluate_policy_retrieval(
                 retrieved_relevant_documents_total, relevant_documents_total
             ),
             "query_hit_rate_at_k": _ratio(positive_query_hits, positive_queries),
+            "context_relevance": _ratio(
+                relevant_context_documents_total,
+                retrieved_context_documents_total,
+            ),
             "citation_precision": _ratio(
                 matched_citations_total, retrieved_citations_total
             ),

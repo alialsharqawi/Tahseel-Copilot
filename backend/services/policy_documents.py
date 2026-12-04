@@ -10,6 +10,9 @@ SUPPORTED_POLICY_SUFFIXES = frozenset({".md", ".txt"})
 _HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 _SECTION_REFERENCE = re.compile(r"§\s*[\w.-]+", re.UNICODE)
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?؟۔])\s+|\n+")
+_CONFLICT_DECLARATION = re.compile(
+    r"\bdeliberately\s+conflicts\s+with\s+SD-\d{3}\b", re.IGNORECASE
+)
 
 
 class PolicyDocumentError(ValueError):
@@ -46,19 +49,27 @@ def parse_policy_document(filename: str, content: bytes) -> list[PolicyPassage]:
     passages: list[PolicyPassage] = []
     current_lines: list[str] = []
     current_section: str | None = None
+    conflict_declarations: list[str] = []
+    section_content_started = False
 
     def flush() -> None:
         passage_text = "\n".join(current_lines).strip()
         if passage_text:
+            if current_section is not None and conflict_declarations:
+                passage_text = "\n".join([*conflict_declarations, passage_text])
             passages.append(PolicyPassage(passage_text, current_section))
 
     for line in cleaned.splitlines():
+        if not section_content_started and _CONFLICT_DECLARATION.search(line):
+            conflict_declarations.append(line)
         heading = _HEADING.match(line)
         if heading:
             flush()
             current_lines.clear()
             title = heading.group(1).strip()
             section_reference = _SECTION_REFERENCE.search(title)
+            if section_reference:
+                section_content_started = True
             current_section = (
                 section_reference.group(0) if section_reference else title or None
             )
@@ -89,31 +100,59 @@ def chunk_policy_passages(
 
     chunks: list[PolicyPassage] = []
     for passage in passages:
-        units = _sentence_units(passage.text)
+        conflict_declarations = [
+            line
+            for line in passage.text.splitlines()
+            if _CONFLICT_DECLARATION.search(line)
+        ]
+        body = "\n".join(
+            line
+            for line in passage.text.splitlines()
+            if line not in conflict_declarations
+        )
+        include_declarations = bool(
+            conflict_declarations and _SECTION_REFERENCE.search(passage.section or "")
+        )
+
+        def render_chunk(text: str) -> str:
+            if include_declarations:
+                return "\n".join([*conflict_declarations, text])
+            return text
+
+        def chunk_token_count(text: str) -> int:
+            return token_count(render_chunk(text))
+
+        units = _sentence_units(body)
         expanded_units: list[str] = []
         for unit in units:
-            expanded_units.extend(_split_oversized_unit(unit, token_count, max_tokens))
+            expanded_units.extend(
+                _split_oversized_unit(unit, chunk_token_count, max_tokens)
+            )
+
+        def append_chunk(text: str) -> None:
+            chunks.append(
+                PolicyPassage(render_chunk(text), passage.section, passage.page)
+            )
 
         current: list[str] = []
         for unit in expanded_units:
             candidate = _join_units([*current, unit])
-            if token_count(candidate) <= max_tokens:
+            if chunk_token_count(candidate) <= max_tokens:
                 current.append(unit)
                 continue
 
             if current:
-                chunks.append(
-                    PolicyPassage(_join_units(current), passage.section, passage.page)
-                )
-            current = _overlap_tail(current, token_count, overlap_tokens)
-            while current and token_count(_join_units([*current, unit])) > max_tokens:
+                append_chunk(_join_units(current))
+            current = _overlap_tail(current, chunk_token_count, overlap_tokens)
+            while (
+                current
+                and chunk_token_count(_join_units([*current, unit])) > max_tokens
+            ):
                 current.pop(0)
             current.append(unit)
 
         if current:
-            chunks.append(
-                PolicyPassage(_join_units(current), passage.section, passage.page)
-            )
+            append_chunk(_join_units(current))
 
     return chunks
 
