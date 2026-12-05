@@ -21,15 +21,17 @@ provider updates the document language and direction (`en`/LTR or `ar`/RTL). Use
 logical properties for layouts that must work in both directions.
 
 The role navigation is a reusable component that requires a `Role` from the
-authenticated user; it does not select or establish a user's identity. The
-authenticated home page displays it after `AuthProvider` verifies the session. The
-Collection Queue is Collector-only because it is the Collector's home screen in the
-[UI/UX design](../docs/lms/parts/06_UI_UX_Design.md).
+authenticated user; it does not select or establish a user's identity. After
+`AuthProvider` verifies a session, Owners and Finance Managers land on the executive
+dashboard and Collectors land on the Collection Queue, as specified by D47. The
+Collection Queue remains accessible to all roles.
 The generic Tasks link is visible to all roles; D15 permits task assignment only
 to the Owner and Finance Manager, so a future task screen must distinguish task
 access from assignment actions. Customer data remains assigned-only for Collectors.
 These are navigation conventions, not authorization. The backend must enforce
 record scoping and every protected operation.
+
+The shared application shell provides sign-out on every authenticated screen.
 
 Use the shared `formatNumber`, `formatDate`, and `formatCurrency` utilities for
 localized values. They use `Intl` with the `latn` numbering system so Arabic output

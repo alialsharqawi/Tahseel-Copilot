@@ -1,22 +1,69 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Shell } from "./shell";
+import { AuthProvider } from "./auth-provider";
 import { LocaleProvider } from "../i18n/locale-provider";
 import type { TranslationKey } from "../i18n/dictionaries";
 
-const { mockUsePathname } = vi.hoisted(() => ({
+const { mockUsePathname, mockRouterReplace } = vi.hoisted(() => ({
   mockUsePathname: vi.fn(),
+  mockRouterReplace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: mockUsePathname,
+  useRouter: () => ({ replace: mockRouterReplace }),
 }));
+
+const authenticatedUser = {
+  id: "user-123",
+  tenant_id: "tenant-456",
+  name: "Test User",
+  email: "test@example.com",
+  role: "OWNER",
+  created_at: "2026-11-29T10:00:00Z",
+};
+const csrfToken = "b".repeat(64);
+const fetchMock = vi.fn<typeof fetch>();
+let logoutStatus = 204;
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  fetchMock.mockImplementation((input) => {
+    if (String(input) === "/bff/auth/me") {
+      return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+    }
+    if (String(input) === "/bff/auth/logout") {
+      return Promise.resolve(new Response(null, { status: logoutStatus }));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${String(input)}`));
+  });
+  logoutStatus = 204;
+  mockRouterReplace.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
   mockUsePathname.mockReset();
+  vi.unstubAllGlobals();
 });
 
 function renderShell(
@@ -25,9 +72,11 @@ function renderShell(
 ) {
   return render(
     <LocaleProvider>
-      <Shell role={role} title={title}>
-        <p>Page content</p>
-      </Shell>
+      <AuthProvider>
+        <Shell role={role} title={title}>
+          <p>Page content</p>
+        </Shell>
+      </AuthProvider>
     </LocaleProvider>,
   );
 }
@@ -73,5 +122,39 @@ describe("Shell navigation", () => {
       "rtl",
     );
     expect(within(navigation).getAllByRole("link")).toHaveLength(3);
+  });
+
+  it("signs out from the shared shell and returns to sign in", async () => {
+    mockUsePathname.mockReturnValue("/dashboard");
+    document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
+    renderShell("owner");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/bff/auth/logout",
+        expect.objectContaining({
+          method: "POST",
+          headers: { "X-CSRF-Token": csrfToken },
+        }),
+      );
+      expect(mockRouterReplace).toHaveBeenCalledWith("/");
+    });
+  });
+
+  it("shows a sign-out error without navigating away", async () => {
+    logoutStatus = 503;
+    mockUsePathname.mockReturnValue("/dashboard");
+    document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
+    renderShell("owner");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Unable to sign out. Please try again.",
+    );
+    expect(mockRouterReplace).not.toHaveBeenCalled();
   });
 });
