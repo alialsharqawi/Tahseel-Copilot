@@ -6,13 +6,14 @@ from uuid import UUID
 from auth.permissions import Permission, Role, has_permission
 from configuration.service import TenantConfigurationService
 from db.models import Tenant, User
+from core.config import get_database_url
 from db.session import get_session_factory
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 
 
 def seed_tenant_settings(tenant_id: UUID, actor_id: UUID) -> None:
     """Seed exact PRD §11–12 settings for an existing tenant, without overwriting."""
-    with get_session_factory()() as session:
+    with get_session_factory(get_database_url())() as session:
         if session.get(Tenant, tenant_id) is None:
             raise ValueError(f"Tenant {tenant_id} does not exist.")
 

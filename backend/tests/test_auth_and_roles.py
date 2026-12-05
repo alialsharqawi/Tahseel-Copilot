@@ -47,12 +47,14 @@ from auth.security import (
 from core.config import (
     AuthConfigurationError,
     get_access_token_ttl_minutes,
+    get_app_database_url,
     get_auth_secret_key,
     get_database_url,
 )
 from db.models import (
     AgentRun,
     AuditLog,
+    CollectionTask,
     Customer,
     CustomerNote,
     DraftVersion,
@@ -114,6 +116,7 @@ class InMemorySession:
             AgentRun: [],
             Recommendation: [],
             DraftVersion: [],
+            CollectionTask: [],
         }
         self.commits = 0
         self.rollbacks = 0
@@ -539,6 +542,19 @@ def test_auth_configuration_validation_and_secret_preservation(
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(AuthConfigurationError, match="DATABASE_URL"):
         get_database_url()
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://owner@db/tahseel")
+    monkeypatch.delenv("APP_DATABASE_URL", raising=False)
+    assert get_app_database_url() == "postgresql+psycopg://owner@db/tahseel"
+
+    monkeypatch.setenv(
+        "APP_DATABASE_URL",
+        "  postgresql+psycopg://tahseel_app@db/tahseel  ",
+    )
+    assert get_app_database_url() == "postgresql+psycopg://tahseel_app@db/tahseel"
+
+    monkeypatch.setenv("APP_DATABASE_URL", "   ")
+    assert get_app_database_url() == "postgresql+psycopg://owner@db/tahseel"
 
 
 def test_login_and_me_success_and_failure_paths(

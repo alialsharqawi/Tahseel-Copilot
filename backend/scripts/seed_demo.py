@@ -32,7 +32,7 @@ from db.models import (
     TenantSettings,
     User,
 )
-from core.config import get_document_storage_dir
+from core.config import get_database_url, get_document_storage_dir
 from db.session import get_session_factory
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from configuration.schemas import PolicyRuleCreate
@@ -916,7 +916,7 @@ def main() -> None:
         tenant_industry=args.tenant_industry,
     )
 
-    with get_session_factory()() as session:
+    with get_session_factory(get_database_url())() as session:
         result = _seed_demo_and_commit(session, config=config, fixture=fixture)
 
     print(

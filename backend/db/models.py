@@ -498,6 +498,13 @@ class CollectionTask(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
             ),
         ),
         _enum_check("status", ("pending", "done", "cancelled")),
+        Index(
+            "uq_collection_tasks_tenant_recommendation_pending",
+            "tenant_id",
+            "recommendation_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
