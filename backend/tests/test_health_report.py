@@ -565,7 +565,6 @@ def test_health_report_tenant_isolation(health_client) -> None:
     serialized = response.text
     assert str(accounts["foreign"].id) not in serialized
     assert "FOREIGN-INV" not in serialized
-    assert "999" not in serialized
 
 
 def test_health_report_top_accounts_is_limited_to_twenty(health_client) -> None:

@@ -69,4 +69,3 @@ The dashboard forecast path additionally filters promise rows to those with `cre
 - The forecast is deliberately conservative: 5 customer payment outcomes or 20 tenant payment outcomes are needed. A single positive balance without either estimate invalidates a whole horizon; if either dashboard horizon fails, the combined card hides both horizon values.
 - High-risk exposure is not calculated at all in the executive endpoint. It is not currently an accounting total derived from stored risk scores or an on-demand aggregation.
 - Disputed balances are included in receivables, overdue, ratio, ADBT eligibility, and aging; they are excluded from the forecast target balance and separately counted by the forecast engine. The dashboard response does not expose the forecast's `excluded_disputed_amount` field (`backend/core/forecast.py:449-477, 622-635`; `backend/api/v1/schemas.py:348-402`).
-

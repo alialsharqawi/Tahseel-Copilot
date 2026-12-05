@@ -29,6 +29,7 @@ import {
   requestCustomerJson,
 } from "../customer-api";
 import { CustomerPageFrame } from "../customer-page-frame";
+import { RecommendationPanel } from "../recommendation-panel";
 import {
   parseCustomer,
   parseCustomerInvoiceList,
@@ -752,88 +753,97 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
               </dl>
             </section>
 
-            <section className="customer-panel customer-risk">
-              <div className="customer-section-heading">
-                <div>
-                  <h2>{t("customers.profile.factors")}</h2>
-                  <p>{t("customers.factor.relativeNote")}</p>
+            <div className="customer-profile-ai-grid">
+              <section className="customer-panel customer-risk">
+                <div className="customer-section-heading">
+                  <div>
+                    <h2>{t("customers.profile.factors")}</h2>
+                    <p>{t("customers.factor.relativeNote")}</p>
+                  </div>
+                  {activeRisk && (
+                    <span
+                      className={`customer-risk-level customer-risk-${activeRisk.level.toLowerCase()}`}
+                    >
+                      {t(
+                        riskLevelKeys[activeRisk.level],
+                      )}
+                    </span>
+                  )}
                 </div>
-                {activeRisk && (
-                  <span
-                    className={`customer-risk-level customer-risk-${activeRisk.level.toLowerCase()}`}
-                  >
-                    {t(
-                      riskLevelKeys[activeRisk.level],
-                    )}
-                  </span>
+                {risk.status === "loading" && (
+                  <SectionLoading label={t("customers.loading")} />
                 )}
-              </div>
-              {risk.status === "loading" && (
-                <SectionLoading label={t("customers.loading")} />
-              )}
-              {risk.status === "error" && (
-                <p role="alert">{t(customerErrorKey(risk.code))}</p>
-              )}
-              {risk.status === "unavailable" && (
-                <p className="customer-unavailable-note" role="status">
-                  {t("customers.factor.notRecorded")}
-                </p>
-              )}
-              {activeRisk && (
-                <>
-                  <p className="customer-risk-score">
-                    {t("customers.profile.riskScore")}:{" "}
-                    <strong dir="ltr">{activeRisk.score}</strong>
+                {risk.status === "error" && (
+                  <p role="alert">{t(customerErrorKey(risk.code))}</p>
+                )}
+                {risk.status === "unavailable" && (
+                  <p className="customer-unavailable-note" role="status">
+                    {t("customers.factor.notRecorded")}
                   </p>
-                  <ul className="customer-factor-list">
-                    {activeRisk.factors.map((factor) => {
-                      const factorLabel = factorLabelKeys[factor.factor]
-                        ? t(factorLabelKeys[factor.factor])
-                        : factor.factor;
-                      const factorDetail = formatFactorDetail(factor.detail, t);
+                )}
+                {activeRisk && (
+                  <>
+                    <p className="customer-risk-score">
+                      {t("customers.profile.riskScore")}:{" "}
+                      <strong dir="ltr">{activeRisk.score}</strong>
+                    </p>
+                    <ul className="customer-factor-list">
+                      {activeRisk.factors.map((factor) => {
+                        const factorLabel = factorLabelKeys[factor.factor]
+                          ? t(factorLabelKeys[factor.factor])
+                          : factor.factor;
+                        const factorDetail = formatFactorDetail(
+                          factor.detail,
+                          t,
+                        );
 
-                      return (
-                        <li key={factor.factor}>
-                          <div className="customer-factor-heading">
-                            <strong>{factorLabel}</strong>
-                            <span dir="ltr">
-                              {factor.points} {t("customers.factor.points")}
-                            </span>
-                          </div>
-                          <div
-                            className="customer-factor-meter"
-                            role="meter"
-                            aria-label={`${factorLabel}: ${factor.points} ${t("customers.factor.points")}`}
-                            aria-valuemin={0}
-                            aria-valuemax={maxFactorPoints || 1}
-                            aria-valuenow={factor.points}
-                          >
-                            <span
-                              style={{
-                                inlineSize: `${
-                                  maxFactorPoints === 0
-                                    ? 0
-                                    : (factor.points / maxFactorPoints) * 100
-                                }%`,
-                              }}
-                            />
-                          </div>
-                          <p lang={factorDetail.lang ?? locale}>
-                            {factorDetail.text}
-                          </p>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <p className="customer-subtle">
-                    {t("customers.factor.calculatedAt")}:{" "}
-                    <time dateTime={activeRisk.calculated_at}>
-                      {formatTimestamp(activeRisk.calculated_at)}
-                    </time>
-                  </p>
-                </>
-              )}
-            </section>
+                        return (
+                          <li key={factor.factor}>
+                            <div className="customer-factor-heading">
+                              <strong>{factorLabel}</strong>
+                              <span dir="ltr">
+                                {factor.points} {t("customers.factor.points")}
+                              </span>
+                            </div>
+                            <div
+                              className="customer-factor-meter"
+                              role="meter"
+                              aria-label={`${factorLabel}: ${factor.points} ${t("customers.factor.points")}`}
+                              aria-valuemin={0}
+                              aria-valuemax={maxFactorPoints || 1}
+                              aria-valuenow={factor.points}
+                            >
+                              <span
+                                style={{
+                                  inlineSize: `${
+                                    maxFactorPoints === 0
+                                      ? 0
+                                      : (factor.points / maxFactorPoints) * 100
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                            <p lang={factorDetail.lang ?? locale}>
+                              {factorDetail.text}
+                            </p>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <p className="customer-subtle">
+                      {t("customers.factor.calculatedAt")}:{" "}
+                      <time dateTime={activeRisk.calculated_at}>
+                        {formatTimestamp(activeRisk.calculated_at)}
+                      </time>
+                    </p>
+                  </>
+                )}
+              </section>
+              <RecommendationPanel
+                customerId={customerId}
+                invoiceState={invoices}
+              />
+            </div>
 
             <div className="customer-panel-grid">
               <section className="customer-panel">
@@ -1309,11 +1319,6 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
                   )}
                 </button>
               </form>
-            </section>
-
-            <section className="customer-panel customer-unavailable-panel">
-              <h2>{t("customers.profile.policies")}</h2>
-              <p>{t("customers.unavailable.policiesReason")}</p>
             </section>
 
             <p className="customer-subtle">
