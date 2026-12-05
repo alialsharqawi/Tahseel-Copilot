@@ -16,6 +16,16 @@
 - Validation after review fixes: full backend suite **629 passed, 28 skipped, 2 warnings**; Ruff checks, format check, and `git diff --check` passed. PostgreSQL integration cases are among the skipped tests because `TEST_DATABASE_URL` was not set.
 - **Remaining:** update the PR branch to current `main`, obtain fresh CI, review, and merge. No migration or dependency was added.
 
+## T-032 Receivables Health Report — updated for review (5 December 2026)
+
+- Added the authenticated, tenant-scoped `GET /api/v1/receivables/health-report` endpoint for Owners and Finance Managers.
+- Reuses T-013 for D43 aging and payment-derived balances, the shared T-014 risk calculation with preloaded rows for the account distribution, T-015 for the top-20 priority ranking, and T-017 for 7-day and 30-day expected cash.
+- Risk distribution counts customers with at least one invoice dated on or before `report_date`; customers without an eligible invoice are excluded. Each expected-cash window exposes its availability and unavailable reason.
+- D43 disputed handling is explicit: disputed unpaid balances remain inside their aging bucket totals and are also returned as a separate subtotal.
+- The report handles empty and future-only data, fully paid portfolios, fewer than 20 chase accounts, tenant isolation, role denial, and payment relationships without duplicate counting.
+- Validation: full backend suite **640 passed, 29 skipped, 2 warnings**; focused T-032 suite **11 passed, 1 skipped**; Ruff lint and format checks passed. The PostgreSQL tenant-isolation test is configured for CI and skipped locally because `TEST_DATABASE_URL` is not set.
+- No migration or new dependency was added.
+
 ## T-049 Recommendations and Approval Gate — merged (4 December 2026; PR #128)
 
 - Added tenant-scoped recommendation listing and approve/edit/reject API routes. Creation is available as a service operation; no creation endpoint or execution endpoint is exposed by this task.

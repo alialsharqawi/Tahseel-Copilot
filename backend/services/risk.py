@@ -45,6 +45,31 @@ def calculate_customer_risk(
     settings = TenantSettingsSchema.model_validate(tenant_settings.settings)
 
     invoices = access.list(Invoice, Invoice.customer_id == customer_id)
+    payments = access.list(Payment, Payment.customer_id == customer_id)
+    promises = access.list(
+        PromiseToPay,
+        PromiseToPay.customer_id == customer_id,
+    )
+    return calculate_customer_risk_from_records(
+        customer_id=customer_id,
+        invoices=invoices,
+        payments=payments,
+        promises=promises,
+        report_date=report_date,
+        settings=settings,
+    )
+
+
+def calculate_customer_risk_from_records(
+    *,
+    customer_id: UUID,
+    invoices: list[Invoice],
+    payments: list[Payment],
+    promises: list[PromiseToPay],
+    report_date: date,
+    settings: TenantSettingsSchema,
+) -> RiskScoreResult:
+    """Calculate risk from preloaded customer records using the T-014 rules."""
     invoice_by_id = {invoice.id: invoice for invoice in invoices}
     invoice_inputs = [
         InvoiceInput(
@@ -59,11 +84,25 @@ def calculate_customer_risk(
     ]
 
     payment_inputs: list[PaymentInput] = []
-    for payment in access.list(Payment, Payment.customer_id == customer_id):
+    for payment in payments:
         if payment.payment_date > report_date:
             continue
         invoice = invoice_by_id.get(payment.invoice_id)
-        if invoice is None or invoice.customer_id != payment.customer_id:
+        if invoice is None:
+            raise RiskDataIntegrityError(
+                "A payment does not match an invoice for the requested customer."
+            )
+        if invoice.invoice_date > report_date:
+            payment_inputs.append(
+                PaymentInput(
+                    customer_id=str(payment.customer_id),
+                    invoice_number=invoice.invoice_number,
+                    payment_date=payment.payment_date,
+                    amount=payment.amount,
+                )
+            )
+            continue
+        if invoice.customer_id != payment.customer_id:
             raise RiskDataIntegrityError(
                 "A payment does not match an invoice for the requested customer."
             )
@@ -77,12 +116,18 @@ def calculate_customer_risk(
         )
 
     promise_inputs: list[PromiseInput] = []
-    for promise in access.list(
-        PromiseToPay,
-        PromiseToPay.customer_id == customer_id,
-    ):
+    for promise in promises:
         invoice = invoice_by_id.get(promise.invoice_id)
-        if invoice is None or invoice.customer_id != promise.customer_id:
+        if invoice is None:
+            raise RiskDataIntegrityError(
+                "A promise does not match an invoice for the requested customer."
+            )
+        if (
+            invoice.invoice_date > report_date
+            or promise.created_at.date() > report_date
+        ):
+            continue
+        if invoice.customer_id != promise.customer_id:
             raise RiskDataIntegrityError(
                 "A promise does not match an invoice for the requested customer."
             )
