@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -177,6 +177,25 @@ def test_normal_completion_no_tools() -> None:
         for m, v in access.inserted
     )
     assert result.post_check is not None and result.post_check.passed
+
+
+def test_trusted_report_date_and_memory_unavailability_are_in_system_context() -> None:
+    llm = FakeLLM([{"content": "I can answer from the financial tools."}])
+    asyncio.run(
+        run_agent(
+            llm=llm,
+            registry=_fake_registry(),
+            access=FakeAccess(),
+            user=_user(),
+            question="What is currently overdue?",
+            agent_run=_agent_run(),
+            trusted_report_date=date(2026, 12, 5),
+        )
+    )
+    system_message = llm.calls[0]["messages"][0]["content"]
+    assert "Trusted request report date: 2026-12-05" in system_message
+    assert "customer memory is unavailable in this request" in system_message
+    assert "do not infer or invent what was agreed" in system_message
 
 
 def test_fr21_metering_accumulated_on_agent_run() -> None:
