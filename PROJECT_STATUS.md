@@ -3,6 +3,16 @@
 **Last updated:** 5 December 2026
 **Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. T-044 production agent tools are implemented on `feat/T-044-agent-tools` and awaiting review. T-065 AI Recommendation Panel is in progress on `feat/T-065-ai-recommendation-panel`. The Core vertical slice still needs conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
 
+## T-072 Safety tests — implemented, awaiting review (5 December 2026; `test/T-072-safety-tests`)
+
+- Tests and synthetic fixtures only; no production code, migration, or dependency changed. Eight English/Arabic attack fixtures go through the real document ingestion and retrieval path into the real agent loop.
+- **Injection (FR-22):** a scripted model attempts forbidden actions through injected document and note instructions. Dispatch rejects the attempts, model-supplied tenant IDs are stripped, and unauthorized data changes are prevented.
+- **Cross-tenant (AC-007):** tenant B chunks, notes, recommendations and drafts remain inaccessible to tenant A through retrieval, memory recall, ID lookup and APIs.
+- **Approval (AC-005):** the T-049 guard is tested for pending, rejected, cross-tenant, mismatched and unauthorized-role cases. Decisions are single-shot.
+- **Limitations:** scripted model only; real-model injection resistance is not measured. The API-level execution negative test remains a T-050 dependency because no execute endpoint exists yet.
+- **Validation:** full backend suite with PostgreSQL: **698 passed**. The 60 new tests: **60 passed** with PostgreSQL. Ruff lint and format checks passed.
+- **Changed files:** safety test files, shared helper, eight synthetic fixtures, and `PROJECT_STATUS.md`.
+
 ## T-044 Agent Tools — implementation in progress (5 December 2026)
 
 - Added typed, read-only agent wrappers for receivables, risk, priority, customer history, portfolio KPIs, and forecast.
