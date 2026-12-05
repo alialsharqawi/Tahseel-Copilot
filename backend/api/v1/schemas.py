@@ -452,9 +452,18 @@ class HealthReportTopAccountsResponse(BaseModel):
     items: list[HealthReportTopAccountResponse]
 
 
+class HealthReportForecastWindowResponse(BaseModel):
+    availability: Literal["available", "unavailable"]
+    low: DecimalString | None
+    expected: DecimalString | None
+    high: DecimalString | None
+    confidence: Literal["high", "medium", "low"] | None
+    unavailable_reason: Literal["insufficient_history"] | None
+
+
 class HealthReportExpectedCashResponse(BaseModel):
-    next_7_days: DashboardForecastWindowResponse
-    next_30_days: DashboardForecastWindowResponse
+    next_7_days: HealthReportForecastWindowResponse
+    next_30_days: HealthReportForecastWindowResponse
 
 
 class HealthReportResponse(BaseModel):
@@ -594,11 +603,31 @@ class CustomerAgentQuestionRequest(MemoryStrictSchema):
         return normalized
 
 
+class CustomerAgentToolQuestionRequest(MemoryStrictSchema):
+    query: str = Field(min_length=1, max_length=2000)
+    language: Literal["English", "Arabic"] = "English"
+    report_date: date
+
+    @field_validator("query")
+    @classmethod
+    def normalize_agent_query(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Query must not be empty.")
+        return normalized
+
+
 class CustomerAgentAnswerResponse(MemoryStrictSchema):
     answer: str
     status: str
     agent_run_id: UUID
     memories_used: list[RetrievedMemoryResponse]
+
+
+class CustomerAgentToolAnswerResponse(MemoryStrictSchema):
+    answer: str
+    status: str
+    agent_run_id: UUID
 
 
 class PromiseCreateRequest(MemoryStrictSchema):

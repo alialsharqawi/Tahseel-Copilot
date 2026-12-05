@@ -6,12 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import ValidationError
 
 from api.v1.schemas import (
-    DashboardForecastWindowResponse,
     ErrorResponse,
     HealthReportAgingBucketResponse,
     HealthReportAgingBucketDefinitionResponse,
     HealthReportAgingResponse,
     HealthReportExpectedCashResponse,
+    HealthReportForecastWindowResponse,
     HealthReportResponse,
     HealthReportTopAccountResponse,
     HealthReportTopAccountsResponse,
@@ -141,19 +141,21 @@ def get_health_report(
             items=top_items,
         ),
         expected_cash=HealthReportExpectedCashResponse(
-            next_7_days=DashboardForecastWindowResponse(
+            next_7_days=HealthReportForecastWindowResponse(
                 availability=forecast_7.availability,
                 low=forecast_7.low,
                 expected=forecast_7.expected,
                 high=forecast_7.high,
                 confidence=forecast_7.confidence,
+                unavailable_reason=forecast_7.unavailable_reason,
             ),
-            next_30_days=DashboardForecastWindowResponse(
+            next_30_days=HealthReportForecastWindowResponse(
                 availability=forecast_30.availability,
                 low=forecast_30.low,
                 expected=forecast_30.expected,
                 high=forecast_30.high,
                 confidence=forecast_30.confidence,
+                unavailable_reason=forecast_30.unavailable_reason,
             ),
         ),
     )

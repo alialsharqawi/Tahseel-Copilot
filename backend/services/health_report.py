@@ -15,11 +15,13 @@ from core.receivables import (
     PaymentInput,
     calculate_receivables,
 )
-from core.risk import PromiseInput, RiskScoringSettings, calculate_risk
 from db.models import Customer, Invoice, Payment, PromiseToPay, TenantSettings
 from db.tenant_access import TenantScopedDataAccess
 from services.priority import calculate_collection_queue
-from services.risk import RiskConfigurationNotFound
+from services.risk import (
+    RiskConfigurationNotFound,
+    calculate_customer_risk_from_records,
+)
 
 
 ZERO = Decimal("0")
@@ -86,11 +88,7 @@ def calculate_health_report(
         if payment.payment_date > report_date:
             continue
         invoice = invoice_by_id.get(payment.invoice_id)
-        if (
-            invoice is None
-            or payment.customer_id != invoice.customer_id
-            or invoice.customer_id not in {customer.id for customer in customers}
-        ):
+        if invoice is None:
             raise HealthReportDataIntegrityError(
                 "A payment does not match an invoice for the tenant customer."
             )
@@ -101,6 +99,14 @@ def calculate_health_report(
             amount=payment.amount,
         )
         payment_inputs.append(payment_input)
+        if invoice.invoice_date > report_date:
+            continue
+        if payment.customer_id != invoice.customer_id or invoice.customer_id not in {
+            customer.id for customer in customers
+        }:
+            raise HealthReportDataIntegrityError(
+                "A payment does not match an invoice for the tenant customer."
+            )
         forecast_payment_inputs.append(payment_input)
 
     receivables = calculate_receivables(
@@ -142,27 +148,10 @@ def calculate_health_report(
     if tenant_settings is None:
         raise RiskConfigurationNotFound("Tenant risk settings are unavailable.")
     settings = TenantSettingsSchema.model_validate(tenant_settings.settings)
-    risk_settings = RiskScoringSettings(
-        weights=(
-            settings.risk_weights.days_overdue,
-            settings.risk_weights.historical_payment_delay,
-            settings.risk_weights.broken_promises,
-            settings.risk_weights.recent_payment_behavior,
-        ),
-        caps=(
-            settings.risk_caps.days_overdue,
-            settings.risk_caps.historical_payment_delay,
-            settings.risk_caps.broken_promises,
-            settings.risk_caps.recent_payment_behavior,
-        ),
-        min_history_invoices=settings.min_history_invoices,
-        insufficient_history_ratio=Decimal(str(settings.insufficient_history_ratio)),
-        promise_grace_days=settings.promise_grace_days,
-    )
 
     risk_distribution = {"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0}
     invoices_by_customer: dict[UUID, list[Invoice]] = {}
-    for invoice in eligible_invoices:
+    for invoice in invoices:
         invoices_by_customer.setdefault(invoice.customer_id, []).append(invoice)
     payments_by_customer: dict[UUID, list[Payment]] = {}
     for payment in payments:
@@ -170,58 +159,21 @@ def calculate_health_report(
             payments_by_customer.setdefault(payment.customer_id, []).append(payment)
     promises_by_customer: dict[UUID, list[PromiseToPay]] = {}
     for promise in promises:
-        if promise.created_at.date() <= report_date:
-            promises_by_customer.setdefault(promise.customer_id, []).append(promise)
+        promises_by_customer.setdefault(promise.customer_id, []).append(promise)
 
+    customers_with_eligible_invoices = {
+        invoice.customer_id for invoice in eligible_invoices
+    }
     for customer in customers:
-        customer_invoices = invoices_by_customer.get(customer.id, [])
-        customer_invoice_by_id = {invoice.id: invoice for invoice in customer_invoices}
-        customer_invoice_inputs = [
-            InvoiceInput(
-                customer_id=str(invoice.customer_id),
-                invoice_number=invoice.invoice_number,
-                invoice_date=invoice.invoice_date,
-                due_date=invoice.due_date,
-                amount=invoice.amount,
-                status=cast(Literal["open", "paid", "disputed"], invoice.status),
-            )
-            for invoice in customer_invoices
-        ]
-        customer_payment_inputs = []
-        for payment in payments_by_customer.get(customer.id, []):
-            invoice = customer_invoice_by_id.get(payment.invoice_id)
-            if invoice is None or payment.customer_id != invoice.customer_id:
-                raise HealthReportDataIntegrityError(
-                    "A payment does not match an invoice for the tenant customer."
-                )
-            customer_payment_inputs.append(
-                PaymentInput(
-                    customer_id=str(payment.customer_id),
-                    invoice_number=invoice.invoice_number,
-                    payment_date=payment.payment_date,
-                    amount=payment.amount,
-                )
-            )
-        customer_promise_inputs = []
-        for promise in promises_by_customer.get(customer.id, []):
-            invoice = customer_invoice_by_id.get(promise.invoice_id)
-            if invoice is None or promise.customer_id != invoice.customer_id:
-                raise HealthReportDataIntegrityError(
-                    "A promise does not match an invoice for the tenant customer."
-                )
-            customer_promise_inputs.append(
-                PromiseInput(
-                    status=promise.status,
-                    promise_date=promise.promise_date,
-                    resolved_at=promise.resolved_at,
-                )
-            )
-        risk = calculate_risk(
-            invoices=customer_invoice_inputs,
-            payments=customer_payment_inputs,
-            promises=customer_promise_inputs,
+        if customer.id not in customers_with_eligible_invoices:
+            continue
+        risk = calculate_customer_risk_from_records(
+            customer_id=customer.id,
+            invoices=invoices_by_customer.get(customer.id, []),
+            payments=payments_by_customer.get(customer.id, []),
+            promises=promises_by_customer.get(customer.id, []),
             report_date=report_date,
-            settings=risk_settings,
+            settings=settings,
         )
         risk_distribution[risk.level] += 1
 
@@ -232,14 +184,12 @@ def calculate_health_report(
         if promise.created_at.date() > report_date:
             continue
         invoice = invoice_by_id.get(promise.invoice_id)
-        if (
-            invoice is None
-            or promise.customer_id != invoice.customer_id
-            or invoice.invoice_date > report_date
-        ):
+        if invoice is None or promise.customer_id != invoice.customer_id:
             raise HealthReportDataIntegrityError(
-                "A promise does not match an eligible invoice for the tenant."
+                "A promise does not match an invoice for the tenant customer."
             )
+        if invoice.invoice_date > report_date:
+            continue
         forecast_promise_inputs.append(
             ForecastPromiseInput(
                 customer_id=str(promise.customer_id),
