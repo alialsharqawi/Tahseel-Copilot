@@ -140,12 +140,14 @@ const emptyDashboardData = {
 };
 
 const fetchMock = vi.fn<typeof fetch>();
-const { mockUsePathname } = vi.hoisted(() => ({
+const { mockUsePathname, mockRouterReplace } = vi.hoisted(() => ({
   mockUsePathname: vi.fn(),
+  mockRouterReplace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: mockUsePathname,
+  useRouter: () => ({ replace: mockRouterReplace }),
 }));
 
 function jsonResponse(body: unknown, status = 200) {

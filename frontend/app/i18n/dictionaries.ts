@@ -204,6 +204,7 @@
     "auth.logout": "Sign out",
     "auth.logout.submitting": "Signing out...",
     "auth.session.loading": "Checking your session...",
+    "auth.session.redirecting": "Opening your workspace...",
     "auth.session.error": "Unable to verify your session. Please try again.",
     "auth.session.retry": "Retry",
     "auth.login.error": "Sign-in failed. Check your details and try again.",
@@ -338,7 +339,7 @@
     "customers.summary.riskScore": "Risk score",
     "customers.summary.pendingPromises": "Pending promises",
     "customers.unavailable.priorityReason":
-      "Priority remains unavailable until T-015 defines an approved contract.",
+      "Check the Collection Queue for this customer's current priority.",
     "customers.financials.loading": "Loading invoice and payment history...",
     "customers.invoices.asOf": "Receivables as of",
     "customers.invoices.empty": "No invoices have been recorded for this customer.",
@@ -372,7 +373,8 @@
     "customers.factor.points": "points",
     "customers.factor.relativeNote":
       "Bars compare returned points with the highest factor on this profile; individual factor maximums are not provided.",
-    "customers.factor.notRecorded": "No risk score is currently recorded.",
+    "customers.factor.notRecorded":
+      "No saved risk score is available. The Collection Queue calculates risk for the current queue without saving it to this profile.",
     "customers.factor.calculatedAt": "Calculated",
     "customers.factor.detail.oldestOverdue":
       "The oldest overdue invoice is {days} days overdue.",
@@ -680,6 +682,7 @@
     "auth.logout": "تسجيل الخروج",
     "auth.logout.submitting": "جارٍ تسجيل الخروج...",
     "auth.session.loading": "جارٍ التحقق من جلستك...",
+    "auth.session.redirecting": "جارٍ فتح مساحة العمل...",
     "auth.session.error": "تعذر التحقق من الجلسة. حاول مرة أخرى.",
     "auth.session.retry": "إعادة المحاولة",
     "auth.login.error": "فشل تسجيل الدخول. تحقق من بياناتك وحاول مرة أخرى.",
@@ -807,7 +810,7 @@
     "customers.summary.riskScore": "درجة المخاطر",
     "customers.summary.pendingPromises": "وعود السداد المعلّقة",
     "customers.unavailable.priorityReason":
-      "تظل الأولوية غير متاحة حتى يحدد T-015 واجهة معتمدة.",
+      "راجع طابور التحصيل لمعرفة أولوية هذا العميل الحالية.",
     "customers.financials.loading": "جارٍ تحميل سجل الفواتير والمدفوعات...",
     "customers.invoices.asOf": "المستحقات حتى",
     "customers.invoices.empty": "لم تُسجّل أي فواتير لهذا العميل.",
@@ -841,7 +844,8 @@
     "customers.factor.points": "نقطة",
     "customers.factor.relativeNote":
       "تقارن الأشرطة النقاط المعروضة بأعلى عامل في هذا الملف؛ ولا تتوفر الحدود القصوى لكل عامل.",
-    "customers.factor.notRecorded": "لا توجد درجة مخاطر مسجّلة حاليًا.",
+    "customers.factor.notRecorded":
+      "لا تتوفر درجة مخاطر محفوظة لهذا الملف. يحسب طابور التحصيل المخاطر لعرض القائمة دون حفظ الدرجة في ملف العميل.",
     "customers.factor.calculatedAt": "تاريخ الاحتساب",
     "customers.factor.detail.oldestOverdue":
       "مرّ على استحقاق أقدم فاتورة {days} يومًا.",

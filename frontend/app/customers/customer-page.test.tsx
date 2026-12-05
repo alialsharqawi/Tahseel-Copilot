@@ -127,14 +127,16 @@ const paymentHistory = [
 
 const csrfToken = "a".repeat(64);
 const fetchMock = vi.fn<typeof fetch>();
-const { mockUsePathname, mockUseParams } = vi.hoisted(() => ({
+const { mockUsePathname, mockUseParams, mockRouterReplace } = vi.hoisted(() => ({
   mockUsePathname: vi.fn(),
   mockUseParams: vi.fn(),
+  mockRouterReplace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: mockUsePathname,
   useParams: mockUseParams,
+  useRouter: () => ({ replace: mockRouterReplace }),
 }));
 
 function jsonResponse(
@@ -330,10 +332,10 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("Customer will confirm with finance.")).toBeTruthy();
     expect(screen.getByText("Pending")).toBeTruthy();
     expect(
-      screen.getByText(
-        "Priority remains unavailable until T-015 defines an approved contract.",
-      ),
-    ).toBeTruthy();
+      screen.getByRole("link", {
+        name: "Check the Collection Queue for this customer's current priority.",
+      }).getAttribute("href"),
+    ).toBe("/queue");
     expect(
       screen.getByRole("button", { name: "Save promise" }),
     ).toBeTruthy();
@@ -399,11 +401,42 @@ describe("customer directory and profile", () => {
     });
     renderPage();
 
-    expect(await screen.findByText("No risk score is currently recorded.")).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "No saved risk score is available. The Collection Queue calculates risk for the current queue without saving it to this profile.",
+      ),
+    ).toBeTruthy();
     expect(
       screen.getByText("No notes or call results have been recorded."),
     ).toBeTruthy();
     expect(screen.getByText("No promises to pay have been recorded.")).toBeTruthy();
+  });
+
+  it("does not label an invoice outside the report date as paid", async () => {
+    installProfileResponses({
+      invoicesValue: {
+        ...invoiceList,
+        invoices: [
+          {
+            ...invoiceList.invoices[0],
+            paid_amount: "0.00",
+            balance: null,
+            status: "paid",
+            days_overdue: null,
+          },
+        ],
+      },
+    });
+    renderPage();
+
+    const invoiceTable = await screen.findByRole("region", {
+      name: "Invoices",
+    });
+    const invoiceRow = within(invoiceTable).getByRole("row", {
+      name: /INV-1001/,
+    });
+    expect(within(invoiceRow).getAllByText("Not included yet")).toHaveLength(2);
+    expect(within(invoiceRow).queryByText("Paid")).toBeNull();
   });
 
   it("submits a trimmed call result with CSRF and shows the returned memory", async () => {
