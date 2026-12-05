@@ -614,6 +614,7 @@ def test_health_report_top_accounts_is_limited_to_twenty(health_client) -> None:
 
 def test_health_report_isolation_with_real_tenant_scoped_access(
     health_postgres_session: Session,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     session = health_postgres_session
     suffix = uuid4().hex
@@ -718,9 +719,40 @@ def test_health_report_isolation_with_real_tenant_scoped_access(
     )
     session.flush()
 
-    access_a = TenantScopedDataAccess(session, TenantContext(tenant_a.id))
-    report = calculate_health_report(access_a, REPORT_DATE)
+    class CountingAccess:
+        def __init__(self, access: TenantScopedDataAccess) -> None:
+            self.access = access
+            self.query_count = 0
+            self.row_count = 0
 
+        def __getattr__(self, name: str):
+            return getattr(self.access, name)
+
+        def get(self, *args, **kwargs):
+            self.query_count += 1
+            record = self.access.get(*args, **kwargs)
+            self.row_count += int(record is not None)
+            return record
+
+        def list(self, *args, **kwargs):
+            self.query_count += 1
+            records = self.access.list(*args, **kwargs)
+            self.row_count += len(records)
+            return records
+
+    access_a = CountingAccess(
+        TenantScopedDataAccess(session, TenantContext(tenant_a.id))
+    )
+    report = calculate_health_report(access_a, REPORT_DATE)
+    with capsys.disabled():
+        print(
+            "T-032 one-customer PostgreSQL report: "
+            f"{access_a.query_count} tenant-access queries, "
+            f"{access_a.row_count} rows materialized"
+        )
+
+    assert access_a.query_count <= 20
+    assert access_a.row_count <= 15
     assert report.total_outstanding == Decimal("80.00")
     assert sum(report.risk_distribution.values()) == 1
     assert [item.customer_id for item in report.top_accounts] == [customer_a.id]
