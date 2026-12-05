@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import operator
 import os
 from collections.abc import Iterator
@@ -32,6 +33,7 @@ from sqlalchemy.sql.elements import (
 from sqlalchemy.sql.functions import Function
 from sqlalchemy.sql.schema import Column
 
+from api.v1 import agent_tools as agent_tools_api
 from api.v1 import customer_memory as customer_memory_api
 from auth.dependencies import enforce_recommendation_approval_role
 from auth.permissions import Permission, Role, has_permission
@@ -64,7 +66,14 @@ from db.models import (
 from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
+from services.domain_tools import register_domain_tools
 from services.embeddings import get_embedding_service
+from services.tool_registry import (
+    REJECT_HANDLER_ERROR,
+    REJECT_PERMISSION,
+    ToolContext,
+    ToolRegistry,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_CONFIG = BACKEND_DIR / "alembic.ini"
@@ -2589,19 +2598,215 @@ def test_customer_memory_agent_ask_auth_and_customer_binding(
         Role.OWNER,
     ]
     assert all(call["user"].tenant_id == data["tenant_a"].id for call in calls)
-    assert all(
-        set(call["registry"].names())
-        == {
-            "recall_memory",
+    assert all(set(call["registry"].names()) == {"recall_memory"} for call in calls)
+
+
+def test_customer_agent_tools_route_is_scoped_and_uses_explicit_report_date(
+    client: TestClient,
+    fake_db: InMemorySession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    calls: list[dict[str, Any]] = []
+
+    class StubLLM:
+        async def __aenter__(self) -> StubLLM:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    async def stub_run_agent(**kwargs: Any) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            answer="The requested financial data is available from the registered tools.",
+            status="completed",
+            agent_run_id=uuid4(),
+        )
+
+    monkeypatch.setattr(agent_tools_api, "LLMClient", StubLLM)
+    monkeypatch.setattr(agent_tools_api, "run_agent", stub_run_agent)
+    customer_id = data["cust_a1"].id
+    path = f"/api/v1/customers/{customer_id}/agent/tools/ask"
+    headers = _login_headers(
+        client,
+        "collector.a1@example.synthetic",
+        "CollectorPass123!",
+    )
+    assert (
+        client.post(
+            path,
+            headers=headers,
+            json={"query": "What is overdue?", "language": "English"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            path,
+            headers=headers,
+            json={
+                "query": "What is overdue?",
+                "language": "English",
+                "report_date": "2026-12-05",
+                "tenant_id": str(data["tenant_b"].id),
+            },
+        ).status_code
+        == 422
+    )
+    assert calls == []
+    response = client.post(
+        path,
+        headers=headers,
+        json={
+            "query": "What is overdue?",
+            "language": "English",
+            "report_date": "2026-12-05",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["trusted_report_date"] == date(2026, 12, 5)
+    assert "required_tool_name" not in call
+    assert set(call["registry"].names()) == {
+        "get_receivables",
+        "calculate_risk",
+        "calculate_priority",
+        "get_customer_history",
+        "get_portfolio_kpis",
+        "forecast_cash",
+    }
+
+    registry: ToolRegistry = call["registry"]
+    access = call["access"]
+    user = call["user"]
+    context = ToolContext(access=access, user=user, agent_run_id=uuid4())
+    outcome = asyncio.run(
+        registry.dispatch(
+            "get_customer_history",
+            {
+                "customer_id": str(data["cust_a2"].id),
+                "report_date": "2026-12-05",
+            },
+            context,
+            tool_call_id="history-out-of-scope",
+        )
+    )
+    assert outcome.success is False
+    assert outcome.rejected_reason == REJECT_HANDLER_ERROR
+    assert outcome.result is None
+
+
+def test_domain_tools_enforce_tenant_assignment_and_portfolio_rbac(
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    registry = ToolRegistry()
+    register_domain_tools(registry)
+    collector = SimpleNamespace(
+        id=data["collector_a1"].id,
+        tenant_id=data["tenant_a"].id,
+        role=Role.COLLECTOR,
+    )
+    context = ToolContext(access=access, user=collector, agent_run_id=uuid4())
+    for customer_key in ("cust_a2", "cust_a_unassigned"):
+        customer_tool_args = {
+            "customer_id": str(data[customer_key].id),
+            "report_date": "2026-12-05",
+        }
+        for tool_name in (
             "get_receivables",
             "calculate_risk",
             "calculate_priority",
             "get_customer_history",
-            "get_portfolio_kpis",
-            "forecast_cash",
-        }
-        for call in calls
+        ):
+            outcome = asyncio.run(
+                registry.dispatch(
+                    tool_name,
+                    customer_tool_args,
+                    context,
+                    tool_call_id=f"unassigned-{tool_name}",
+                )
+            )
+            assert outcome.success is False
+            assert outcome.rejected_reason == REJECT_HANDLER_ERROR
+            assert outcome.result is None
+
+    cross_tenant_args = {
+        "customer_id": str(data["cust_b1"].id),
+        "report_date": "2026-12-05",
+    }
+    owner = SimpleNamespace(
+        id=data["owner_a"].id,
+        tenant_id=data["tenant_a"].id,
+        role=Role.OWNER,
     )
+    owner_context = ToolContext(access=access, user=owner, agent_run_id=uuid4())
+    for tool_name in (
+        "get_receivables",
+        "calculate_risk",
+        "calculate_priority",
+        "get_customer_history",
+    ):
+        outcome = asyncio.run(
+            registry.dispatch(
+                tool_name,
+                cross_tenant_args,
+                owner_context,
+                tool_call_id=f"cross-tenant-{tool_name}",
+            )
+        )
+        assert outcome.success is False
+        assert outcome.rejected_reason == REJECT_HANDLER_ERROR
+        assert outcome.result is None
+
+    for tool_name, args in (
+        ("get_portfolio_kpis", {"window_days": 30, "as_of": "2026-12-05"}),
+        ("forecast_cash", {"window_days": 7, "as_of": "2026-12-05"}),
+    ):
+        outcome = asyncio.run(
+            registry.dispatch(
+                tool_name,
+                args,
+                context,
+                tool_call_id=f"collector-{tool_name}",
+            )
+        )
+        assert outcome.success is False
+        assert outcome.rejected_reason == REJECT_PERMISSION
+        assert outcome.result is None
+
+
+def test_domain_tool_registry_sanitizes_model_supplied_scope_fields(
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    registry = ToolRegistry()
+    register_domain_tools(registry)
+    owner = SimpleNamespace(
+        id=data["owner_a"].id,
+        tenant_id=data["tenant_a"].id,
+        role=Role.OWNER,
+    )
+    outcome = asyncio.run(
+        registry.dispatch(
+            "get_customer_history",
+            {
+                "customer_id": str(data["cust_a1"].id),
+                "report_date": "2026-12-05",
+                "tenant_id": str(data["tenant_b"].id),
+                "role": Role.OWNER.value,
+                "user_id": str(data["owner_b"].id),
+            },
+            ToolContext(access=access, user=owner, agent_run_id=uuid4()),
+            tool_call_id="forged-scope",
+        )
+    )
+    assert outcome.success is True
+    assert outcome.result["customer_id"] == str(data["cust_a1"].id)
 
 
 def test_customer_memory_promise_api_status_financial_records_and_delete(

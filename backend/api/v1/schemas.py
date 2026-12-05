@@ -528,11 +528,31 @@ class CustomerAgentQuestionRequest(MemoryStrictSchema):
         return normalized
 
 
+class CustomerAgentToolQuestionRequest(MemoryStrictSchema):
+    query: str = Field(min_length=1, max_length=2000)
+    language: Literal["English", "Arabic"] = "English"
+    report_date: date
+
+    @field_validator("query")
+    @classmethod
+    def normalize_agent_query(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Query must not be empty.")
+        return normalized
+
+
 class CustomerAgentAnswerResponse(MemoryStrictSchema):
     answer: str
     status: str
     agent_run_id: UUID
     memories_used: list[RetrievedMemoryResponse]
+
+
+class CustomerAgentToolAnswerResponse(MemoryStrictSchema):
+    answer: str
+    status: str
+    agent_run_id: UUID
 
 
 class PromiseCreateRequest(MemoryStrictSchema):

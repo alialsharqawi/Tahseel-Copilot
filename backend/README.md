@@ -261,16 +261,23 @@ seeded from those fixtures.
 
 ## Agent financial tools
 
-The T-044 domain tools are registered with the existing typed read-only tool registry
-and are available in the authenticated customer agent loop:
+The T-044 domain tools are available through the authenticated
+`POST /api/v1/customers/{customer_id}/agent/tools/ask` route. The request requires an
+explicit `report_date`; it is passed to the agent as trusted context. Customer
+tools are pinned to the route's customer. The separate memory-only
+`POST /api/v1/customers/{customer_id}/agent/ask` route registers only `recall_memory` and
+continues to return verbatim memory evidence.
 
 - `get_receivables`: wraps T-013 receivables calculation and preserves report date,
   ordered D43 aging buckets, bucket totals, and disputed subtotals.
 - `calculate_risk`: wraps the tenant-scoped T-014 risk engine.
 - `calculate_priority`: wraps the tenant-scoped T-015 collection queue and returns
   the existing priority, urgency, and suggested-action values for one customer.
-- `get_customer_history`: returns tenant-scoped invoices, payments, promises, and
-  human-authored customer notes without writing memory.
+- `get_customer_history`: returns tenant-scoped invoices with engine-derived
+  balances and days overdue, overdue history as of the report date, payments,
+  promises and explicit broken-promise rows, collector notes, customer tier,
+  sales-rep field and latest sales-rep note, and a customer dispute summary. It
+  never writes memory.
 - `get_portfolio_kpis`: wraps T-013 for portfolio totals, aging, ADBT, and DSO.
   DSO remains null for zero credit sales and preserves `opening_ar_assumed`.
 - `forecast_cash`: wraps the T-017 forecast engine and preserves its availability,
@@ -280,7 +287,10 @@ Model-supplied tenant, role, user, and run identifiers are discarded or ignored.
 Tenant and customer scope come only from the authenticated execution context and
 `TenantScopedDataAccess`. The tools are read-only and execute no customer-memory
 write operations. All financial values are serialized without agent-side
-recalculation.
+recalculation. Each returned detail list is capped at 100 rows and marks
+truncation in the result. Exact calculations read at most 20,000 input rows per
+record type; a larger input fails as a tool error instead of returning partial
+financial totals. Portfolio forecast keys are capped at 100 as well.
 
 ## Customer memory
 

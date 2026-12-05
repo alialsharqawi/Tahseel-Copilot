@@ -41,7 +41,6 @@ from services.memory_retrieval import recall_memory
 from services.agent_orchestrator import run_agent
 from services.llm_client import LLMClient, LLMConfigurationError
 from services.memory_tool import register_memory_tool
-from services.domain_tools import register_domain_tools
 from services.tool_registry import ToolRegistry
 
 router = APIRouter(prefix="/customers", tags=["customer-memory"])
@@ -179,7 +178,6 @@ async def ask_agent_about_customer_memory(
     get_accessible_customer(access, current_user, customer_id)
     registry = ToolRegistry()
     register_memory_tool(registry, embeddings, allowed_customer_id=customer_id)
-    register_domain_tools(registry)
     try:
         async with LLMClient() as llm:
             result = await run_agent(
