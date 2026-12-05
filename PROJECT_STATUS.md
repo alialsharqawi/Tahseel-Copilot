@@ -1,7 +1,30 @@
 # Project Status
 
-**Last updated:** 4 December 2026
-**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. T-065 AI Recommendation Panel is in progress on `feat/T-065-ai-recommendation-panel` in a separate worktree. The Core vertical slice still needs production agent tools (T-044), conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
+**Last updated:** 5 December 2026
+**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. T-044 production agent tools are implemented on `feat/T-044-agent-tools` and awaiting review. T-065 AI Recommendation Panel is in progress on `feat/T-065-ai-recommendation-panel`. The Core vertical slice still needs conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
+
+## T-044 Agent Tools — implementation in progress (5 December 2026)
+
+- Added typed, read-only agent wrappers for receivables, risk, priority, customer history, portfolio KPIs, and forecast.
+- Tools reuse T-013, T-014, T-015, tenant-scoped customer data, and T-017 without duplicating financial formulas.
+- Every financial/history tool requires an explicit report date. The authenticated customer tool route receives a trusted report date and keeps customer calls pinned to its URL customer; the memory-only route continues to register only `recall_memory`.
+- Customer history includes engine-derived balances and overdue days, broken promises, tier, the customer sales-rep field and latest sales-rep note, dispute summary, and explicit truncation flags.
+- Detail outputs cap each list at 100 rows. Exact engine inputs are bounded at 20,000 rows per record type and fail closed above the cap instead of returning incomplete financial totals.
+- Receivables and KPI outputs preserve ordered D43 aging definitions, bucket totals, disputed subtotals, null DSO, and the opening-AR assumption indicator. Future-invoice relationships are excluded before relationship validation under D45.
+- Tool execution uses authenticated `TenantScopedDataAccess` and customer authorization; model-supplied tenant, role, user, and run fields cannot override trusted context.
+- No tool writes customer memory or performs a mutation.
+- Validation after review fixes: full backend suite **629 passed, 28 skipped, 2 warnings**; Ruff checks, format check, and `git diff --check` passed. PostgreSQL integration cases are among the skipped tests because `TEST_DATABASE_URL` was not set.
+- **Remaining:** update the PR branch to current `main`, obtain fresh CI, review, and merge. No migration or dependency was added.
+
+## T-032 Receivables Health Report — updated for review (5 December 2026)
+
+- Added the authenticated, tenant-scoped `GET /api/v1/receivables/health-report` endpoint for Owners and Finance Managers.
+- Reuses T-013 for D43 aging and payment-derived balances, the shared T-014 risk calculation with preloaded rows for the account distribution, T-015 for the top-20 priority ranking, and T-017 for 7-day and 30-day expected cash.
+- Risk distribution counts customers with at least one invoice dated on or before `report_date`; customers without an eligible invoice are excluded. Each expected-cash window exposes its availability and unavailable reason.
+- D43 disputed handling is explicit: disputed unpaid balances remain inside their aging bucket totals and are also returned as a separate subtotal.
+- The report handles empty and future-only data, fully paid portfolios, fewer than 20 chase accounts, tenant isolation, role denial, and payment relationships without duplicate counting.
+- Validation: full backend suite **640 passed, 29 skipped, 2 warnings**; focused T-032 suite **11 passed, 1 skipped**; Ruff lint and format checks passed. The PostgreSQL tenant-isolation test is configured for CI and skipped locally because `TEST_DATABASE_URL` is not set.
+- No migration or new dependency was added.
 
 ## T-049 Recommendations and Approval Gate — merged (4 December 2026; PR #128)
 
@@ -45,10 +68,12 @@
 
 - Added the customer-profile panel and authenticated BFF routes for recommendation listing/decisions and T-048 draft generation. Recommendations are filtered to the current customer; returned lifecycle status, reason, and citation metadata are shown without fabricating policy passages or recommendation memory use.
 - Approve, edit, and reject use the existing T-049 contracts. Editing requires a linked draft; separately generated T-048 drafts remain explicitly unlinked. Writes include the existing CSRF protection, and backend authorization remains authoritative.
+- The panel reads T-015's rule-based suggested action through the authenticated queue BFF. It displays both actions; when they differ, it shows the AI reasons and the queue urgency reasons so users can compare their separate explanations. Customers without a queue item receive an explicit unavailable state.
 - The four FR-33 conditions are kept separate from general UI states. Disputed status is shown only from returned customer invoice data; no-relevant-policy, conflicting-policy, and reminder-cap conditions remain unavailable because current response contracts cannot establish them.
-- **Remaining contract limits:** no recommendation-creation endpoint, no recommendation-specific memory field, citation metadata may omit passage text, no contract for reminder-cap state, and no manager-handoff endpoint. No backend or database changes were made.
-- **Validation:** `npm test -- --maxWorkers=1` passed (**36 files, 294 tests**); `npm run lint`, `npx tsc --noEmit`, `npm run build`, and `git diff --check` passed. The full test suite was run serially after a parallel run exceeded available system resources.
-- **Changed files:** `frontend/app/customers/[customerId]/page.tsx`, `frontend/app/customers/customer-page.test.tsx`, `frontend/app/customers/recommendation-panel.tsx`, `frontend/app/customers/recommendation-panel.test.tsx`, `frontend/app/customers/recommendation-data.ts`, `frontend/app/customers/recommendation-data.test.ts`, `frontend/app/bff/collection/recommendations/route.ts` and its test, `frontend/app/bff/collection/recommendations/[recommendationId]/[decision]/route.ts` and its test, `frontend/app/bff/customers/[customerId]/drafts/route.ts` and its test, `frontend/app/globals.css`, `frontend/app/globals.css.test.ts`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`, and `TEAM.md`.
+- **Remaining contract limits:** no recommendation-creation endpoint, no recommendation-specific memory field, citation metadata may omit passage text, no contract for reminder-cap state, and no manager-handoff endpoint. No backend implementation or database changes were made.
+- **Review-fix validation (5 December 2026):** Frontend: **36 files, 301 tests passed**; ESLint and `npx tsc --noEmit` passed. Backend in the CI-matched Python 3.11 runtime: **640 passed, 29 skipped, 2 warnings**; Ruff check and format passed. The optional production build compiled, but Next.js failed while parsing TypeScript's `--showConfig` output. A direct invocation produced valid JSON; the failure is in the Next.js build integration. A brittle tenant-isolation assertion in `backend/tests/test_health_report.py` was narrowed to its foreign customer and invoice identifiers after a generated UUID happened to contain the checked substring.
+- **Authenticated synthetic-data verification:** the PR frontend BFF returned the same recommendation and queue data as the real APIs (120 customers, 116 queue items). Four temporary synthetic recommendations exercised matching and differing actions, pending/approved/edited/rejected states, linked-draft edit, approval, rejection, duplicate-decision 409, unauthenticated 401, and invalid-CSRF 403; all fixtures were removed afterward. A draft-generation request reached the real endpoint but returned 502, so a successful provider-generated draft was not verified live. Component tests cover the rendered success and failure states. No browser surface was available for a live visual smoke check.
+- **Changed files:** `backend/tests/test_health_report.py`, `frontend/app/customers/[customerId]/page.tsx`, `frontend/app/customers/customer-page.test.tsx`, `frontend/app/customers/recommendation-panel.tsx`, `frontend/app/customers/recommendation-panel.test.tsx`, `frontend/app/customers/recommendation-data.ts`, `frontend/app/customers/recommendation-data.test.ts`, `frontend/app/bff/collection/recommendations/route.ts` and its test, `frontend/app/bff/collection/recommendations/[recommendationId]/[decision]/route.ts` and its test, `frontend/app/bff/customers/[customerId]/drafts/route.ts` and its test, `frontend/app/globals.css`, `frontend/app/globals.css.test.ts`, `frontend/app/i18n/dictionaries.ts`, `PROJECT_STATUS.md`, and `TEAM.md`.
 
 ## T-015 implementation and verification (2 December 2026) — MERGED
 

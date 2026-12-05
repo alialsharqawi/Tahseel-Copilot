@@ -25,11 +25,13 @@ describe("dashboard decimal formatters", () => {
   it.each([
     ["0", "0%"],
     ["0.375", "37.5%"],
+    ["0.3756", "37.6%"],
+    ["0.7049855044748016138551298826", "70.5%"],
     ["1", "100%"],
     ["-0.125", "-12.5%"],
     ["0.000001", "0.0001%"],
     ["12345678901234567890.123", "1234567890123456789012.3%"],
-  ])("formats exact percentage %s as %s", (value, expected) => {
+  ])("formats readable percentage %s as %s", (value, expected) => {
     expect(formatPercentage(value)).toBe(expected);
   });
 

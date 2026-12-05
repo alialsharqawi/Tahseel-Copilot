@@ -3,6 +3,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -109,6 +110,28 @@ const generatedDraft = {
   agent_run_id: "f142bf27-c404-47c7-b34d-916407bd1e7a",
 };
 
+function queueResponse(suggestedAction = "CALL") {
+  return {
+    report_date: "2026-12-04",
+    items: [
+      {
+        customer_id: customerId,
+        customer_name: "Example Customer",
+        tier: "regular",
+        risk_score: 40,
+        risk_level: "MEDIUM",
+        overdue_exposure: "750.00",
+        max_days_overdue: 12,
+        urgency_multiplier: "1.2",
+        urgency_reasons: ["follow_up_overdue"],
+        priority: 40,
+        suggested_action: suggestedAction,
+        requires_manager_review: false,
+      },
+    ],
+  };
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -130,11 +153,15 @@ function renderPanel(invoices = invoiceState) {
 function installResponses(
   recommendations: unknown = [recommendation],
   actionStatus = 200,
+  suggestedAction = "CALL",
 ) {
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
     if (url === "/bff/collection/recommendations") {
       return Promise.resolve(jsonResponse(recommendations));
+    }
+    if (url === "/bff/collection/queue") {
+      return Promise.resolve(jsonResponse(queueResponse(suggestedAction)));
     }
     if (
       url ===
@@ -217,6 +244,37 @@ afterEach(() => {
 });
 
 describe("customer AI recommendation panel", () => {
+  it("shows both matching actions without a difference explanation", async () => {
+    installResponses();
+    renderPanel();
+
+    const comparison = await screen.findByRole("region", {
+      name: "Action comparison",
+    });
+    expect(within(comparison).getByText("AI recommendation")).toBeTruthy();
+    expect(within(comparison).getByText("Rule-based suggested action")).toBeTruthy();
+    expect(within(comparison).getAllByText("Call")).toHaveLength(2);
+    expect(
+      screen.queryByText("These actions differ."),
+    ).toBeNull();
+  });
+
+  it("explains differing actions using both recommendation and queue reasons", async () => {
+    installResponses([recommendation], 200, "WAIT");
+    renderPanel();
+
+    expect(await screen.findByText("These actions differ.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "The AI recommendation is explained by its reasons and evidence; the queue action is based on its urgency rules. Compare both explanations before deciding.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Reasons for the AI recommendation")).toBeTruthy();
+    expect(screen.getByText("Invoice INV-1001 is overdue.")).toBeTruthy();
+    expect(screen.getByText("Reasons behind the queue action")).toBeTruthy();
+    expect(screen.getByText("Follow-up overdue")).toBeTruthy();
+  });
+
   it("filters recommendations by the profile customer and shows truthful evidence states", async () => {
     installResponses([
       recommendation,

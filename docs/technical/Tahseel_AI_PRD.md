@@ -1506,10 +1506,30 @@ DELETE /invoices/{id}/dispute          clear disputed (manager roles only)
 GET /receivables/summary
 GET /receivables/overdue
 GET /receivables/kpis                  days beyond terms, DSO, overdue ratio
-GET /receivables/health-report
+GET /receivables/health-report?report_date=YYYY-MM-DD
 ```
 
 Responses containing aging include the report date, the ordered bucket definitions, each bucket's outstanding total, and the disputed subtotal within each bucket. KPI responses return null/N/A for DSO when credit sales are zero and indicate when opening AR used the zero fallback.
+
+`GET /receivables/health-report` is an authenticated, Owner/Finance Manager-only
+tenant report. `report_date` is optional and defaults to the server date; T-032
+does not accept a tenant ID from the request. The response contains the report date,
+`data_state`, total and overdue receivables, D43 aging buckets, a risk distribution
+by the existing `LOW`, `MEDIUM`, `HIGH`, and `CRITICAL` categories, up to 20 priority
+accounts, and T-017 7-day and 30-day expected-cash windows. Risk distribution
+counts customers with at least one invoice dated on or before `report_date`; future-
+only and invoice-free customers are excluded. A portfolio with no eligible invoices
+has `data_state="empty"` and zero counts in every risk category. A portfolio with
+eligible invoices remains `available` even when all balances are settled.
+
+Each aging bucket includes its D43 lower/upper day bounds, outstanding total,
+disputed subtotal, account count, and invoice count. A disputed unpaid balance is
+included in the bucket total and also reported in `disputed_subtotal`; it is not
+added a second time. The top-20 list reuses T-015 priority ranking and T-013
+overdue, non-disputed exposure. Each expected-cash window exposes `availability`,
+`low`, `expected`, `high`, `confidence`, and `unavailable_reason`; when history is
+insufficient, the three amounts and confidence are null and the reason is
+`insufficient_history`. T-017 remains the source of expected-cash values.
 
 ### Executive Dashboard
 

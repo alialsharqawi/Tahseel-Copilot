@@ -663,7 +663,11 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
               <article className="customer-summary customer-summary-muted">
                 <h3>{t("customers.summary.priority")}</h3>
                 {unavailableCardValue(t("customers.unavailable"))}
-                <p>{t("customers.unavailable.priorityReason")}</p>
+                <p>
+                  <Link href="/queue">
+                    {t("customers.unavailable.priorityReason")}
+                  </Link>
+                </p>
               </article>
               <article className="customer-summary">
                 <h3>{t("customers.summary.pendingPromises")}</h3>
@@ -924,7 +928,13 @@ function CustomerProfilePage({ customerId }: { customerId: string }) {
                                   locale,
                                 )}
                               </td>
-                              <td>{t(invoiceStatusKeys[invoice.status])}</td>
+                              <td>
+                                {t(
+                                  invoice.balance === null
+                                    ? "customers.invoices.notYetRecorded"
+                                    : invoiceStatusKeys[invoice.status],
+                                )}
+                              </td>
                               <td dir="ltr">
                                 {invoice.days_overdue === null
                                   ? t("customers.invoices.notOverdue")

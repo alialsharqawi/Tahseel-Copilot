@@ -58,6 +58,21 @@ mapping, validates the preview, and explicitly confirms before any records are
 written. Optional payments files use the same privacy and conflict rules.
 Unknown or ambiguous columns may remain unmapped and require manual selection.
 
+## Receivables health report (T-032)
+
+`GET /api/v1/receivables/health-report?report_date=YYYY-MM-DD` returns the
+tenant-scoped receivables report for an optional as-of date (the server date when
+omitted). Only Owners and Finance Managers can access it.
+
+The response uses T-013 payment-derived balances and D43 aging buckets, includes
+disputed unpaid balances in every bucket total and separately in each disputed
+subtotal, reports the existing T-014 risk-category account distribution, ranks up
+to 20 collection accounts through T-015, and includes T-017 7-day and 30-day
+expected-cash windows. Risk distribution counts customers with at least one
+invoice dated on or before the report date; customers with no eligible invoices
+are excluded. Each forecast window returns `unavailable_reason` when history is
+insufficient. No report value is calculated by an LLM.
+
 ## LLM client (T-040)
 
 `services.llm_client.LLMClient` is the shared async OpenRouter chat-completions
@@ -258,6 +273,39 @@ Policy-rule default seeding is intentionally deferred until T-021 supplies appro
 tenant policy sources: the current synthetic policy corpus contains deliberate
 conflicts and is not authority for default tenant rules. No default rule values are
 seeded from those fixtures.
+
+## Agent financial tools
+
+The T-044 domain tools are available through the authenticated
+`POST /api/v1/customers/{customer_id}/agent/tools/ask` route. The request requires an
+explicit `report_date`; it is passed to the agent as trusted context. Customer
+tools are pinned to the route's customer. The separate memory-only
+`POST /api/v1/customers/{customer_id}/agent/ask` route registers only `recall_memory` and
+continues to return verbatim memory evidence.
+
+- `get_receivables`: wraps T-013 receivables calculation and preserves report date,
+  ordered D43 aging buckets, bucket totals, and disputed subtotals.
+- `calculate_risk`: wraps the tenant-scoped T-014 risk engine.
+- `calculate_priority`: wraps the tenant-scoped T-015 collection queue and returns
+  the existing priority, urgency, and suggested-action values for one customer.
+- `get_customer_history`: returns tenant-scoped invoices with engine-derived
+  balances and days overdue, overdue history as of the report date, payments,
+  promises and explicit broken-promise rows, collector notes, customer tier,
+  sales-rep field and latest sales-rep note, and a customer dispute summary. It
+  never writes memory.
+- `get_portfolio_kpis`: wraps T-013 for portfolio totals, aging, ADBT, and DSO.
+  DSO remains null for zero credit sales and preserves `opening_ar_assumed`.
+- `forecast_cash`: wraps the T-017 forecast engine and preserves its availability,
+  range, confidence, exclusion, and limitation fields.
+
+Model-supplied tenant, role, user, and run identifiers are discarded or ignored.
+Tenant and customer scope come only from the authenticated execution context and
+`TenantScopedDataAccess`. The tools are read-only and execute no customer-memory
+write operations. All financial values are serialized without agent-side
+recalculation. Each returned detail list is capped at 100 rows and marks
+truncation in the result. Exact calculations read at most 20,000 input rows per
+record type; a larger input fails as a tool error instead of returning partial
+financial totals. Portfolio forecast keys are capped at 100 as well.
 
 ## Customer memory
 

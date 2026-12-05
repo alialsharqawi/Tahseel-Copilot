@@ -403,6 +403,81 @@ class ExecutiveDashboardResponse(BaseModel):
     top_accounts: DashboardTopAccountsResponse
 
 
+class HealthReportAgingBucketResponse(BaseModel):
+    key: str
+    lower_day: int | None
+    upper_day: int | None
+    total: DecimalString
+    disputed_subtotal: DecimalString
+    account_count: int = Field(ge=0)
+    invoice_count: int = Field(ge=0)
+
+
+class HealthReportAgingBucketDefinitionResponse(BaseModel):
+    key: str
+    lower_day: int | None
+    upper_day: int | None
+
+
+class HealthReportAgingResponse(BaseModel):
+    availability: Literal["available", "empty"]
+    bucket_definitions: list[HealthReportAgingBucketDefinitionResponse]
+    buckets: list[HealthReportAgingBucketResponse]
+    disputed_subtotal: DecimalString
+
+
+class HealthReportTopAccountResponse(BaseModel):
+    customer_id: UUID
+    customer_name: str
+    tier: Literal["strategic", "regular"]
+    risk_score: int = Field(ge=0, le=100)
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    overdue_exposure: DecimalString
+    max_days_overdue: int = Field(ge=1)
+    urgency_multiplier: DecimalString
+    priority: int = Field(ge=0, le=100)
+    suggested_action: Literal[
+        "CALL",
+        "WHATSAPP",
+        "EMAIL",
+        "WAIT",
+        "ESCALATE_TO_MANAGER",
+        "TALK_TO_SALES_REP",
+    ]
+
+
+class HealthReportTopAccountsResponse(BaseModel):
+    availability: Literal["available", "empty"]
+    ordering: Literal["priority_descending"]
+    items: list[HealthReportTopAccountResponse]
+
+
+class HealthReportForecastWindowResponse(BaseModel):
+    availability: Literal["available", "unavailable"]
+    low: DecimalString | None
+    expected: DecimalString | None
+    high: DecimalString | None
+    confidence: Literal["high", "medium", "low"] | None
+    unavailable_reason: Literal["insufficient_history"] | None
+
+
+class HealthReportExpectedCashResponse(BaseModel):
+    next_7_days: HealthReportForecastWindowResponse
+    next_30_days: HealthReportForecastWindowResponse
+
+
+class HealthReportResponse(BaseModel):
+    report_date: date
+    data_state: Literal["available", "empty"]
+    total_outstanding: DecimalString
+    overdue_outstanding: DecimalString
+    disputed_subtotal: DecimalString
+    aging: HealthReportAgingResponse
+    risk_distribution: dict[str, int]
+    top_accounts: HealthReportTopAccountsResponse
+    expected_cash: HealthReportExpectedCashResponse
+
+
 class MemoryStrictSchema(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
@@ -528,11 +603,31 @@ class CustomerAgentQuestionRequest(MemoryStrictSchema):
         return normalized
 
 
+class CustomerAgentToolQuestionRequest(MemoryStrictSchema):
+    query: str = Field(min_length=1, max_length=2000)
+    language: Literal["English", "Arabic"] = "English"
+    report_date: date
+
+    @field_validator("query")
+    @classmethod
+    def normalize_agent_query(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Query must not be empty.")
+        return normalized
+
+
 class CustomerAgentAnswerResponse(MemoryStrictSchema):
     answer: str
     status: str
     agent_run_id: UUID
     memories_used: list[RetrievedMemoryResponse]
+
+
+class CustomerAgentToolAnswerResponse(MemoryStrictSchema):
+    answer: str
+    status: str
+    agent_run_id: UUID
 
 
 class PromiseCreateRequest(MemoryStrictSchema):

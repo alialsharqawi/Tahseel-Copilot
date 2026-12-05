@@ -20,12 +20,14 @@ const customers = [
 const noteId = "223e4567-e89b-12d3-a456-426614174003";
 const csrfToken = "a".repeat(64);
 const fetchMock = vi.fn<typeof fetch>();
-const { mockUsePathname } = vi.hoisted(() => ({
+const { mockUsePathname, mockRouterReplace } = vi.hoisted(() => ({
   mockUsePathname: vi.fn(),
+  mockRouterReplace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: mockUsePathname,
+  useRouter: () => ({ replace: mockRouterReplace }),
 }));
 
 function jsonResponse(body: unknown, status = 200): Response {

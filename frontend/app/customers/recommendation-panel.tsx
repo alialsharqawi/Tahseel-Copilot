@@ -20,6 +20,11 @@ import {
 } from "./customer-api";
 import type { CustomerInvoice, LoadState } from "./customer-data";
 import {
+  parseCollectionQueue,
+  type QueueItem,
+  type QueueUrgencyReason,
+} from "../queue/queue-data";
+import {
   parseGeneratedDraft,
   parseRecommendations,
   type GeneratedDraft,
@@ -36,6 +41,11 @@ type Props = {
 type RecommendationState =
   | { status: "loading" }
   | { status: "loaded"; data: Recommendation[] }
+  | { status: "error"; code: number | null };
+
+type RuleActionState =
+  | { status: "loading" }
+  | { status: "loaded"; item: QueueItem | null }
   | { status: "error"; code: number | null };
 
 type DecisionAction = "approve" | "edit" | "reject";
@@ -62,6 +72,14 @@ const actionKeys = {
   ESCALATE_TO_MANAGER: "recommendations.action.escalate",
   TALK_TO_SALES_REP: "recommendations.action.salesRep",
 } as const satisfies Record<RecommendationAction, TranslationKey>;
+
+const urgencyReasonKeys = {
+  broken_promise_recent: "queue.urgency.reason.brokenPromiseRecent",
+  escalation_trigger_crossed: "queue.urgency.reason.escalationTriggerCrossed",
+  promise_due_soon: "queue.urgency.reason.promiseDueSoon",
+  follow_up_overdue: "queue.urgency.reason.followUpOverdue",
+  default: "queue.urgency.reason.default",
+} as const satisfies Record<QueueUrgencyReason, TranslationKey>;
 
 const statusKeys = {
   pending: "recommendations.status.pending",
@@ -173,6 +191,9 @@ export function RecommendationPanel({
   const { locale, t } = useLocale();
   const [recommendations, setRecommendations] =
     useState<RecommendationState>({ status: "loading" });
+  const [ruleAction, setRuleAction] = useState<RuleActionState>({
+    status: "loading",
+  });
   const [retryCount, setRetryCount] = useState(0);
   const [busyRecommendationId, setBusyRecommendationId] = useState<
     string | null
@@ -248,6 +269,44 @@ export function RecommendationPanel({
         }
         const code = customerErrorCode(error);
         setRecommendations({ status: "error", code });
+        if (code === 401) {
+          await refreshSession();
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [authStatus, customerId, refreshSession, retryCount]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !customerId) {
+      return;
+    }
+
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const data = await requestCustomerJson("/bff/collection/queue", {
+          method: "GET",
+          signal: controller.signal,
+        });
+        const parsed = parseCollectionQueue(data);
+        if (parsed === null) {
+          setRuleAction({ status: "error", code: null });
+          return;
+        }
+        setRuleAction({
+          status: "loaded",
+          item:
+            parsed.items.find((item) => item.customer_id === customerId) ??
+            null,
+        });
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        const code = customerErrorCode(error);
+        setRuleAction({ status: "error", code });
         if (code === 401) {
           await refreshSession();
         }
@@ -545,6 +604,10 @@ export function RecommendationPanel({
             !isManager;
           const itemFeedback =
             feedback?.recommendationId === recommendation.id ? feedback : null;
+          const hasDifferentAction =
+            ruleAction.status === "loaded" &&
+            ruleAction.item !== null &&
+            ruleAction.item.suggested_action !== recommendation.action;
 
           return (
             <article
@@ -562,6 +625,49 @@ export function RecommendationPanel({
                   {t(statusKeys[recommendation.status])}
                 </span>
               </div>
+              <section
+                className="customer-ai-action-comparison"
+                aria-label={t("recommendations.actionComparison")}
+              >
+                <div>
+                  <h4>{t("recommendations.aiActionLabel")}</h4>
+                  <p>{t(actionKeys[recommendation.action])}</p>
+                </div>
+                <div>
+                  <h4>{t("recommendations.ruleActionLabel")}</h4>
+                  {ruleAction.status === "loading" ? (
+                    <p role="status">{t("recommendations.ruleActionLoading")}</p>
+                  ) : ruleAction.status === "error" ? (
+                    <p role="alert">{t("recommendations.ruleActionError")}</p>
+                  ) : ruleAction.item ? (
+                    <p>{t(actionKeys[ruleAction.item.suggested_action])}</p>
+                  ) : (
+                    <p role="status">{t("recommendations.ruleActionUnavailable")}</p>
+                  )}
+                </div>
+                {hasDifferentAction && ruleAction.status === "loaded" && ruleAction.item && (
+                  <div className="customer-ai-action-difference" role="status">
+                    <h4>{t("recommendations.actionDifference")}</h4>
+                    <p>{t("recommendations.actionDifferenceExplanation")}</p>
+                    <p>{t("recommendations.aiDifferenceReasons")}</p>
+                    {reasons.length > 0 ? (
+                      <ul>
+                        {reasons.map((reason, index) => (
+                          <li key={`${index}-${reason}`} dir="auto">{reason}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>{t("recommendations.reasonsUnavailable")}</p>
+                    )}
+                    <p>{t("recommendations.ruleDifferenceReasons")}</p>
+                    <ul>
+                      {ruleAction.item.urgency_reasons.map((reason) => (
+                        <li key={reason}>{t(urgencyReasonKeys[reason])}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </section>
               <p className="customer-ai-date">
                 {t("recommendations.created")}:{" "}
                 <time dateTime={recommendation.created_at}>
@@ -574,22 +680,24 @@ export function RecommendationPanel({
                 </p>
               )}
 
-              <section className="customer-ai-section">
-                <h4>{t("recommendations.reasons")}</h4>
-                {reasons.length > 0 ? (
-                  <ul>
-                    {reasons.map((reason, index) => (
-                      <li key={`${index}-${reason}`} dir="auto">
-                        {reason}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="customer-subtle">
-                    {t("recommendations.reasonsUnavailable")}
-                  </p>
-                )}
-              </section>
+              {!hasDifferentAction && (
+                <section className="customer-ai-section">
+                  <h4>{t("recommendations.reasons")}</h4>
+                  {reasons.length > 0 ? (
+                    <ul>
+                      {reasons.map((reason, index) => (
+                        <li key={`${index}-${reason}`} dir="auto">
+                          {reason}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="customer-subtle">
+                      {t("recommendations.reasonsUnavailable")}
+                    </p>
+                  )}
+                </section>
+              )}
 
               <section className="customer-ai-section">
                 <h4>{t("recommendations.evidence")}</h4>

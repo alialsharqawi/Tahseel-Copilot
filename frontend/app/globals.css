@@ -515,6 +515,24 @@ button:disabled {
   color: #37474f;
 }
 
+.shell-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.shell-account-actions button:focus-visible {
+  outline: 3px solid #4fc3f7;
+  outline-offset: 3px;
+}
+
+.shell-logout-error {
+  margin: 0;
+  color: #8a1f1f;
+  font-size: 0.85rem;
+}
+
 .shell-content {
   flex: 1;
   padding-block-end: 24px;
@@ -1150,6 +1168,54 @@ button:disabled {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.customer-ai-action-comparison {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.customer-ai-action-comparison > div {
+  min-inline-size: 0;
+  padding-block: 0.65rem;
+  padding-inline: 0.75rem;
+  border-inline-start: 3px solid #789184;
+  background: #fff;
+}
+
+.customer-ai-action-comparison h4 {
+  margin-block-end: 0.3rem;
+  color: #37474f;
+  font-size: 0.9rem;
+}
+
+.customer-ai-action-comparison p {
+  overflow-wrap: anywhere;
+}
+
+.customer-ai-action-difference {
+  grid-column: 1 / -1;
+  padding-block: 0.75rem;
+  padding-inline: 0.85rem;
+  border-inline-start: 4px solid #b26a1b;
+  background: #fff;
+  line-height: 1.5;
+}
+
+.customer-ai-action-difference > * + * {
+  margin-block-start: 0.5rem;
+}
+
+.customer-ai-action-difference ul {
+  padding-inline-start: 1.25rem;
+}
+
+@media (max-width: 34rem) {
+  .customer-ai-action-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .customer-ai-heading h2 {
