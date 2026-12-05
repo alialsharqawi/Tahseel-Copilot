@@ -14,12 +14,14 @@ const user = {
   created_at: "2026-12-01T10:00:00Z",
 };
 const fetchMock = vi.fn<typeof fetch>();
-const { mockUsePathname } = vi.hoisted(() => ({
+const { mockUsePathname, mockRouterReplace } = vi.hoisted(() => ({
   mockUsePathname: vi.fn(),
+  mockRouterReplace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: mockUsePathname,
+  useRouter: () => ({ replace: mockRouterReplace }),
 }));
 
 const baseItem = {

@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
 
+import { useAuth } from "./auth-provider";
 import { useLocale } from "../i18n/locale-provider";
 import type { TranslationKey } from "../i18n/dictionaries";
 import { getNavigationForRole, type Role } from "../navigation";
@@ -22,9 +23,27 @@ type ShellProps = {
 };
 
 export function Shell({ role, title, children }: ShellProps) {
+  const router = useRouter();
   const { locale, t } = useLocale();
+  const { logout } = useAuth();
   const pathname = usePathname();
   const items = getNavigationForRole(role);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
+
+  async function handleSignOut() {
+    setLogoutError(false);
+    setIsSigningOut(true);
+
+    try {
+      await logout();
+      router.replace("/");
+    } catch {
+      setLogoutError(true);
+    } finally {
+      setIsSigningOut(false);
+    }
+  }
 
   return (
     <div
@@ -67,6 +86,20 @@ export function Shell({ role, title, children }: ShellProps) {
             <span className="shell-chip">
               {t("dashboard.roleChip")} {t(roleLabelKeys[role])}
             </span>
+            <div className="shell-account-actions">
+              <button
+                type="button"
+                disabled={isSigningOut}
+                onClick={() => void handleSignOut()}
+              >
+                {t(isSigningOut ? "auth.logout.submitting" : "auth.logout")}
+              </button>
+              {logoutError && (
+                <p className="shell-logout-error" role="alert">
+                  {t("auth.logout.error")}
+                </p>
+              )}
+            </div>
             <LanguageSwitcher />
           </div>
         </header>
