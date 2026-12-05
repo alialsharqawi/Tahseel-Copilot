@@ -172,12 +172,27 @@ generated OpenAPI document at `http://localhost:8000/openapi.json` and Swagger U
 
 The SQLAlchemy models and Alembic migration target PostgreSQL with pgvector. From
 the repository root, start the database and backend after setting
-`POSTGRES_PASSWORD`:
+`POSTGRES_PASSWORD` and `TAHSEEL_APP_DB_PASSWORD` (they must differ):
 
 ```bash
 docker compose up -d db backend
 docker compose exec backend alembic upgrade head
 ```
+
+Migration `0008` creates the `tahseel_app` runtime role. It is a non-owner login
+with `NOSUPERUSER` and `NOBYPASSRLS`, no `CREATE` on `public`, and only `SELECT`
+and `INSERT` on `audit_logs`; `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, and
+`TRIGGER` are revoked. Applying the migration therefore requires a database user
+with `CREATEROLE` and database `CONNECT` grant authority. The role is cluster-wide,
+not per database.
+
+The application uses `APP_DATABASE_URL` when it is set and otherwise falls back to
+`DATABASE_URL`. Alembic always uses `DATABASE_URL`, so keep it on the owner/admin
+login. In Compose, `APP_DATABASE_URL` and `TAHSEEL_APP_DB_PASSWORD` are wired from
+the environment. If `APP_DATABASE_URL` is unset, the application runs as the owner
+and the database-level append-only guarantee is not active. Offline SQL rendering
+(`alembic upgrade --sql`) intentionally omits the role password; set it separately
+when applying rendered SQL.
 
 For a local Python environment, set `DATABASE_URL` to a
 `postgresql+psycopg://...` connection URL, then run these commands from `backend/`:
@@ -186,6 +201,10 @@ For a local Python environment, set `DATABASE_URL` to a
 alembic upgrade head
 alembic downgrade base
 ```
+
+Set `APP_DATABASE_URL` to the `tahseel_app` URL for application runs. Downgrading
+`0008` revokes the runtime role's privileges in the current database but does not
+drop the cluster-wide role; drop it manually after revoking it in every database.
 
 The initial migration enables the pgvector extension and creates all 19 tables.
 Embeddings use PostgreSQL's unbounded `VECTOR` type until the embedding model and
@@ -205,6 +224,11 @@ docker compose exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER
 ALTER USER :"pg_user" WITH PASSWORD :'pg_pw';
 SQL
 ```
+
+`TAHSEEL_APP_DB_PASSWORD` is applied when migration `0008` runs. Changing it after the
+migration has already been applied requires an explicit `ALTER ROLE tahseel_app WITH
+PASSWORD ...` (run as the owner/admin login); re-running `alembic upgrade head` is a
+no-op.
 
 ## Policy document ingestion (T-041)
 
@@ -426,6 +450,9 @@ Or run locally from `backend/` with `DATABASE_URL` set:
 python -m scripts.seed_demo
 ```
 
+The seed scripts use `DATABASE_URL` (owner/admin), like Alembic, rather than the
+least-privilege `APP_DATABASE_URL`.
+
 Repeat runs are non-destructive: existing tenant, user, settings, and receivables
 records with matching IDs are preserved without overwriting local edits. Existing
 policy documents and confirmed rule edits are also preserved; missing chunks and
@@ -439,7 +466,10 @@ and `--fixture` options.
 
 PostgreSQL integration tests use `TEST_DATABASE_URL`. It must point to a
 disposable PostgreSQL database with pgvector enabled; the migration integration
-test upgrades and downgrades its schema. CI provides an isolated database.
+test upgrades and downgrades its schema. The T-050 privilege tests also require
+`TAHSEEL_APP_DB_PASSWORD` and create or update the cluster-wide `tahseel_app` role,
+so prefer an isolated PostgreSQL cluster when the runtime role must not be reused.
+CI provides an isolated database and password.
 
 ## Lint
 

@@ -20,6 +20,7 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/tahseel
       TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/tahseel_test
+      TAHSEEL_APP_DB_PASSWORD: synthetic-test-app-password
     services:
       postgres:
         image: pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd

@@ -595,6 +595,12 @@ EXPECTED_INDEXES = {
     },
     "customer_notes": {"ix_customer_notes_tenant_id": ("tenant_id",)},
     "document_chunks": {"ix_document_chunks_tenant_id": ("tenant_id",)},
+    "collection_tasks": {
+        "uq_collection_tasks_tenant_recommendation_pending": (
+            "tenant_id",
+            "recommendation_id",
+        )
+    },
 }
 
 EXPECTED_NULLABLE_COLUMNS = {
@@ -889,6 +895,16 @@ def test_documented_enum_checks_indexes_and_unique_constraint() -> None:
     assert active_invoice_index.unique
     postgresql_options = active_invoice_index.dialect_options["postgresql"]
     assert str(postgresql_options["where"]) == "deleted_at IS NULL"
+
+    task_indexes = {
+        index.name: index for index in Base.metadata.tables["collection_tasks"].indexes
+    }
+    pending_task_index = task_indexes[
+        "uq_collection_tasks_tenant_recommendation_pending"
+    ]
+    assert pending_task_index.unique
+    task_postgresql_options = pending_task_index.dialect_options["postgresql"]
+    assert str(task_postgresql_options["where"]) == "status = 'pending'"
 
     invoice_unique_constraints = {
         constraint.name: tuple(column.name for column in constraint.columns)
