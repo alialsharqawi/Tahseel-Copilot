@@ -1,28 +1,27 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 
 import { useAuth } from "./components/auth-provider";
 import { LanguageSwitcher } from "./components/language-switcher";
-import { RoleNavigation } from "./components/role-navigation";
 import { useLocale } from "./i18n/locale-provider";
 
-const roleLabelKeys = {
-  owner: "auth.role.owner",
-  finance_manager: "auth.role.finance_manager",
-  collector: "auth.role.collector",
-} as const;
-
 export default function Home() {
+  const router = useRouter();
   const { locale, t } = useLocale();
-  const { status, user, login, logout, refreshSession } = useAuth();
+  const { status, user, login, refreshSession } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [tenantId, setTenantId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isSigningOut, setIsSigningOut] = useState(false);
   const [loginError, setLoginError] = useState(false);
-  const [logoutError, setLogoutError] = useState(false);
+
+  useEffect(() => {
+    if (status === "authenticated" && user) {
+      router.replace(user.role === "collector" ? "/queue" : "/dashboard");
+    }
+  }, [router, status, user]);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,19 +34,6 @@ export default function Home() {
       setLoginError(true);
     } finally {
       setIsSubmitting(false);
-    }
-  }
-
-  async function handleLogout() {
-    setLogoutError(false);
-    setIsSigningOut(true);
-
-    try {
-      await logout();
-    } catch {
-      setLogoutError(true);
-    } finally {
-      setIsSigningOut(false);
     }
   }
 
@@ -65,6 +51,12 @@ export default function Home() {
         {status === "loading" && (
           <section className="auth-panel" role="status" aria-live="polite">
             <p>{t("auth.session.loading")}</p>
+          </section>
+        )}
+
+        {status === "authenticated" && (
+          <section className="auth-panel" role="status" aria-live="polite">
+            <p>{t("auth.session.redirecting")}</p>
           </section>
         )}
 
@@ -127,30 +119,6 @@ export default function Home() {
           </section>
         )}
 
-        {status === "authenticated" && user && (
-          <section className="account-panel">
-            <div className="account-heading">
-              <div>
-                <h1>{t("auth.account.title")}</h1>
-                <p className="account-name">{user.name}</p>
-                <p>{user.email}</p>
-                <p>
-                  <span>{t("auth.account.role")}: </span>
-                  {t(roleLabelKeys[user.role])}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isSigningOut}
-                onClick={() => void handleLogout()}
-              >
-                {t(isSigningOut ? "auth.logout.submitting" : "auth.logout")}
-              </button>
-            </div>
-            {logoutError && <p role="alert">{t("auth.logout.error")}</p>}
-            <RoleNavigation role={user.role} />
-          </section>
-        )}
       </main>
     </>
   );

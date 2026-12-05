@@ -16,6 +16,13 @@ const user = {
 
 const csrfToken = "a".repeat(64);
 const fetchMock = vi.fn<typeof fetch>();
+const { mockRouterReplace } = vi.hoisted(() => ({
+  mockRouterReplace: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: mockRouterReplace }),
+}));
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -48,6 +55,7 @@ beforeEach(() => {
   window.localStorage.clear();
   document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
   fetchMock.mockReset();
+  mockRouterReplace.mockReset();
   fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -211,34 +219,17 @@ describe("Home authentication and localization", () => {
     ).toBeTruthy();
   });
 
-  it("shows the profile, role-based navigation, and allows logout", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ user }))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  it.each([
+    { authenticatedUser: user, route: "/dashboard" },
+    { authenticatedUser: { ...user, role: "COLLECTOR" }, route: "/queue" },
+  ])("sends an authenticated user to $route", async ({ authenticatedUser, route }) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ user: authenticatedUser }));
 
     renderHome();
 
-    expect(
-      await screen.findByRole("heading", { name: "Welcome back" }),
-    ).toBeTruthy();
-    expect(screen.getByText("Test User")).toBeTruthy();
-    expect(screen.getByText("test@example.com")).toBeTruthy();
-    expect(screen.getByText("Owner")).toBeTruthy();
-    expect(
-      screen.getByRole("navigation", { name: "Primary navigation" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Audit log" })).toBeTruthy();
-
-    document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-
-    expect(
-      await screen.findByRole("heading", { name: "Sign in to Tahseel" }),
-    ).toBeTruthy();
-    expect(fetchMock.mock.calls[1][0]).toBe("/bff/auth/logout");
-    expect(fetchMock.mock.calls[1][1]?.method).toBe("POST");
-    expect(fetchMock.mock.calls[1][1]?.headers).toEqual({
-      "X-CSRF-Token": csrfToken,
+    expect(await screen.findByText("Opening your workspace...")).toBeTruthy();
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith(route);
     });
   });
 
@@ -277,22 +268,9 @@ describe("Home authentication and localization", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(
-      await screen.findByRole("heading", { name: "Welcome back" }),
-    ).toBeTruthy();
-  });
-
-  it("displays logout failures accessibly and keeps the session active", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ user }))
-      .mockResolvedValueOnce(jsonResponse({ detail: "Unavailable" }, 503));
-
-    renderHome();
-    await screen.findByRole("heading", { name: "Welcome back" });
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Unable to sign out. Please try again.");
-    expect(screen.getByText("Test User")).toBeTruthy();
+    expect(await screen.findByText("Opening your workspace...")).toBeTruthy();
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/dashboard");
+    });
   });
 });

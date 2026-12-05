@@ -100,7 +100,12 @@ export function formatPercentage(value: DecimalString | null): string | null {
     .slice(0, percentDecimalPosition)
     .replace(/^0+(?=\d)/, "");
   const decimal = paddedDigits.slice(percentDecimalPosition).replace(/0+$/, "");
-  const amount = decimal ? `${integer}.${decimal}` : integer;
+  const exactAmount = decimal ? `${integer}.${decimal}` : integer;
+  const roundedAmount = roundedDecimal(integer, decimal, 0, 1);
+  const amount =
+    roundedAmount === "0.0"
+      ? exactAmount
+      : roundedAmount.replace(/\.0$/, "");
 
   return `${negative ? "-" : ""}${amount}%`;
 }
