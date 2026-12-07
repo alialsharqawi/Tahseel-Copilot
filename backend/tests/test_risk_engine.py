@@ -145,9 +145,7 @@ def test_no_recent_payments_without_overdue_invoices_awards_no_recent_points() -
     assert points(result, "recent_behavior") == 0
 
 
-def test_disputed_overdue_invoice_does_not_change_days_factor_but_triggers_recent_rule() -> (
-    None
-):
+def test_disputed_overdue_invoice_does_not_change_days_or_recent_factor() -> None:
     result = score(
         [
             invoice(
@@ -159,7 +157,7 @@ def test_disputed_overdue_invoice_does_not_change_days_factor_but_triggers_recen
     )
 
     assert points(result, "days_overdue") == 0
-    assert points(result, "recent_behavior") == 20
+    assert points(result, "recent_behavior") == 0
 
 
 def test_each_factor_is_capped_and_debt_amount_does_not_change_risk() -> None:

@@ -650,7 +650,7 @@ describe("ImportPage", () => {
     },
     {
       locale: "ar",
-      expected: "رقم الفاتورة INV/ A-07 موجود بالفعل لهذا المستأجر.",
+      expected: "رقم الفاتورة INV/ A-07 موجود بالفعل لهذه الشركة.",
     },
   ] as const)(
     "localizes existing-invoice validation in $locale and preserves the number",
@@ -811,5 +811,66 @@ describe("ImportPage", () => {
     expect(
       screen.getByRole("button", { name: "Review preview" }).hasAttribute("disabled"),
     ).toBe(true);
+  });
+
+  it("accepts .xlsm files, supports importing another file after confirmation, and surfaces 409/413 errors", async () => {
+    previewResponses = [
+      initialPreview,
+      validatedPreview,
+      { detail: "Payload too large" },
+    ];
+    previewStatuses = [200, 200, 413];
+    renderImportPage();
+
+    const fileInput = (await screen.findByLabelText(
+      "Receivables file",
+    )) as HTMLInputElement;
+    expect(fileInput.getAttribute("accept")).toBe(".csv,.xlsx,.xlsm");
+
+    // Initial mount must NOT hijack focus to the step heading
+    expect(document.activeElement).not.toBe(
+      screen.getByRole("heading", { name: "Upload" }),
+    );
+
+    fireEvent.change(fileInput, {
+      target: { files: [new File([""], "receivables.xlsm")] },
+    });
+    fireEvent.change(screen.getByLabelText("Report date"), {
+      target: { value: "2026-12-01" },
+    });
+    fireEvent.submit(fileInput.closest("form") as HTMLFormElement);
+
+    await screen.findByRole("heading", { name: "Map columns" });
+    fireEvent.change(
+      screen.getByLabelText("Tahseel field for Unrecognized Amount"),
+      { target: { value: "invoice_amount" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Validate mapping" }));
+    await screen.findByRole("heading", { name: "Validate" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Skip source row 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review preview" }));
+    await screen.findByRole("heading", { name: "Preview" });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and import" }));
+    await screen.findByRole("heading", { name: "Import complete" });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Import another file" }),
+    );
+    expect(await screen.findByRole("heading", { name: "Upload" })).toBeTruthy();
+
+    // Verify 413 file_too_large error state on the 3rd preview request
+    const nextFileInput = screen.getByLabelText("Receivables file");
+    fireEvent.change(nextFileInput, {
+      target: { files: [new File(["big"], "huge.csv", { type: "text/csv" })] },
+    });
+    fireEvent.change(screen.getByLabelText("Report date"), {
+      target: { value: "2026-12-01" },
+    });
+    fireEvent.submit(nextFileInput.closest("form") as HTMLFormElement);
+    expect(
+      await screen.findByText(
+        "The uploaded file exceeds the maximum allowed size. Split the file and try again.",
+      ),
+    ).toBeTruthy();
   });
 });

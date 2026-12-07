@@ -143,8 +143,12 @@ def test_managers_can_get_and_recalculate_risk_for_tenant_customers(
     client, access, user, customer_id, session = risk_client
     user["role"] = role
     access.records[Customer][0].assigned_collector = None
-    missing = client.get(f"/api/v1/customers/{customer_id}/risk")
-    assert missing.status_code == 404
+    live_initial = client.get(f"/api/v1/customers/{customer_id}/risk")
+    assert live_initial.status_code == 200, live_initial.text
+    live_body = live_initial.json()
+    assert live_body["id"] is None
+    assert live_body["is_live"] is True
+    assert session.commits == 0
 
     response = client.post(
         f"/api/v1/customers/{customer_id}/risk/recalculate",

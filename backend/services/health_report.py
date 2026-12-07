@@ -3,26 +3,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Literal, cast
+from typing import Literal
 from uuid import UUID
 
-from configuration.schemas import TenantSettingsSchema
-from core.forecast import PromiseInput as ForecastPromiseInput
 from core.forecast import calculate_forecast
 from core.receivables import (
-    InvoiceInput,
     InvoiceResult,
-    PaymentInput,
     calculate_receivables,
 )
-from db.models import Customer, Invoice, Payment, PromiseToPay, TenantSettings
+from core.risk import RiskScoreResult
+from db.models import Customer
 from db.tenant_access import TenantScopedDataAccess
-from services.priority import calculate_collection_queue
-from services.risk import (
-    RiskConfigurationNotFound,
-    calculate_customer_risk_from_records,
+from services.financial_loader import (
+    FinancialDataIntegrityError,
+    load_financial_data,
+    load_tenant_settings,
 )
-
+from services.priority import calculate_collection_queue
+from services.risk import calculate_customer_risk_from_records
 
 ZERO = Decimal("0")
 
@@ -61,57 +59,27 @@ def calculate_health_report(
     report_date: date,
 ) -> HealthReport:
     customers = access.list(Customer)
-    invoices = access.list(Invoice)
-    payments = access.list(Payment)
-    promises = access.list(PromiseToPay)
+    customer_ids = {customer.id for customer in customers}
+    settings = load_tenant_settings(access, fallback_default=False)
 
-    invoice_by_id = {invoice.id: invoice for invoice in invoices}
-    eligible_invoices = [
-        invoice for invoice in invoices if invoice.invoice_date <= report_date
-    ]
-
-    invoice_inputs = [
-        InvoiceInput(
-            customer_id=str(invoice.customer_id),
-            invoice_number=invoice.invoice_number,
-            invoice_date=invoice.invoice_date,
-            due_date=invoice.due_date,
-            amount=invoice.amount,
-            status=cast(Literal["open", "paid", "disputed"], invoice.status),
+    try:
+        financial_data = load_financial_data(
+            access,
+            report_date,
+            settings=settings,
         )
-        for invoice in invoices
-    ]
+    except FinancialDataIntegrityError as exc:
+        raise HealthReportDataIntegrityError(str(exc)) from exc
 
-    payment_inputs: list[PaymentInput] = []
-    forecast_payment_inputs: list[PaymentInput] = []
-    for payment in payments:
-        if payment.payment_date > report_date:
-            continue
-        invoice = invoice_by_id.get(payment.invoice_id)
-        if invoice is None:
+    for payment in financial_data.eligible_payments:
+        if payment.customer_id not in customer_ids:
             raise HealthReportDataIntegrityError(
                 "A payment does not match an invoice for the tenant customer."
             )
-        payment_input = PaymentInput(
-            customer_id=str(payment.customer_id),
-            invoice_number=invoice.invoice_number,
-            payment_date=payment.payment_date,
-            amount=payment.amount,
-        )
-        payment_inputs.append(payment_input)
-        if invoice.invoice_date > report_date:
-            continue
-        if payment.customer_id != invoice.customer_id or invoice.customer_id not in {
-            customer.id for customer in customers
-        }:
-            raise HealthReportDataIntegrityError(
-                "A payment does not match an invoice for the tenant customer."
-            )
-        forecast_payment_inputs.append(payment_input)
 
     receivables = calculate_receivables(
-        invoices=invoice_inputs,
-        payments=payment_inputs,
+        invoices=financial_data.invoice_inputs,
+        payments=financial_data.payment_inputs,
         report_date=report_date,
         period_start=report_date,
         period_end=report_date,
@@ -144,83 +112,48 @@ def calculate_health_report(
             )
         )
 
-    tenant_settings = access.get(TenantSettings, access.tenant_id)
-    if tenant_settings is None:
-        raise RiskConfigurationNotFound("Tenant risk settings are unavailable.")
-    settings = TenantSettingsSchema.model_validate(tenant_settings.settings)
-
     risk_distribution = {"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0}
-    invoices_by_customer: dict[UUID, list[Invoice]] = {}
-    for invoice in invoices:
-        invoices_by_customer.setdefault(invoice.customer_id, []).append(invoice)
-    payments_by_customer: dict[UUID, list[Payment]] = {}
-    for payment in payments:
-        if payment.payment_date <= report_date:
-            payments_by_customer.setdefault(payment.customer_id, []).append(payment)
-    promises_by_customer: dict[UUID, list[PromiseToPay]] = {}
-    for promise in promises:
-        promises_by_customer.setdefault(promise.customer_id, []).append(promise)
-
-    customers_with_eligible_invoices = {
-        invoice.customer_id for invoice in eligible_invoices
-    }
+    risk_results: dict[UUID, RiskScoreResult] = {}
+    customers_with_eligible_invoices = set(financial_data.invoices_by_customer)
     for customer in customers:
         if customer.id not in customers_with_eligible_invoices:
             continue
         risk = calculate_customer_risk_from_records(
             customer_id=customer.id,
-            invoices=invoices_by_customer.get(customer.id, []),
-            payments=payments_by_customer.get(customer.id, []),
-            promises=promises_by_customer.get(customer.id, []),
             report_date=report_date,
             settings=settings,
+            financial_data=financial_data,
         )
+        risk_results[customer.id] = risk
         risk_distribution[risk.level] += 1
 
-    queue = calculate_collection_queue(access, customers, report_date)
-
-    forecast_promise_inputs: list[ForecastPromiseInput] = []
-    for promise in promises:
-        if promise.created_at.date() > report_date:
-            continue
-        invoice = invoice_by_id.get(promise.invoice_id)
-        if invoice is None or promise.customer_id != invoice.customer_id:
-            raise HealthReportDataIntegrityError(
-                "A promise does not match an invoice for the tenant customer."
-            )
-        if invoice.invoice_date > report_date:
-            continue
-        forecast_promise_inputs.append(
-            ForecastPromiseInput(
-                customer_id=str(promise.customer_id),
-                invoice_number=invoice.invoice_number,
-                promised_amount=promise.promised_amount,
-                promise_date=promise.promise_date,
-                status=cast(Literal["pending", "kept", "broken"], promise.status),
-                resolved_at=promise.resolved_at.date()
-                if promise.resolved_at is not None
-                else None,
-            )
-        )
+    queue = calculate_collection_queue(
+        access,
+        customers,
+        report_date,
+        preloaded_settings=settings,
+        preloaded_financial_data=financial_data,
+        preloaded_risk_results=risk_results,
+    )
 
     forecast_7 = calculate_forecast(
-        invoices=invoice_inputs,
-        payments=forecast_payment_inputs,
-        promises=forecast_promise_inputs,
+        invoices=financial_data.invoice_inputs,
+        payments=financial_data.payment_inputs,
+        promises=financial_data.forecast_promise_inputs,
         as_of=report_date,
         window_days=7,
     )
     forecast_30 = calculate_forecast(
-        invoices=invoice_inputs,
-        payments=forecast_payment_inputs,
-        promises=forecast_promise_inputs,
+        invoices=financial_data.invoice_inputs,
+        payments=financial_data.payment_inputs,
+        promises=financial_data.forecast_promise_inputs,
         as_of=report_date,
         window_days=30,
     )
 
     return HealthReport(
         report_date=report_date,
-        data_state="available" if eligible_invoices else "empty",
+        data_state="available" if financial_data.eligible_invoices else "empty",
         total_outstanding=receivables.total_outstanding,
         overdue_outstanding=receivables.overdue_amount,
         aging_buckets=tuple(aging_buckets),

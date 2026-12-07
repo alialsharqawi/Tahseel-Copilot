@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { hasValidCsrfToken } from "../../lib/csrf";
+import { shouldUseSecureCookies } from "../../lib/auth";
 import { fetchBackend } from "../../lib/backend";
+import { hasValidCsrfToken } from "../../lib/csrf";
 
 export const runtime = "nodejs";
 
@@ -25,8 +26,16 @@ function errorResponse(
   );
 }
 
-function clearSession(response: NextResponse): void {
-  const secure = process.env.NODE_ENV === "production";
+export function csrfInvalidResponse(): NextResponse {
+  return errorResponse(
+    "Invalid CSRF token or request origin",
+    403,
+    "csrf_invalid",
+  );
+}
+
+function clearSession(response: NextResponse, request: NextRequest): void {
+  const secure = shouldUseSecureCookies(request);
 
   response.cookies.set(ACCESS_COOKIE, "", {
     httpOnly: true,
@@ -55,13 +64,10 @@ export async function proxyCustomerRequest(
   path: string,
   method: "GET" | "POST",
   body?: string,
+  options: { csrfValidated?: boolean } = {},
 ): Promise<NextResponse> {
-  if (method === "POST" && !hasValidCsrfToken(request)) {
-    return errorResponse(
-      "Invalid CSRF token or request origin",
-      403,
-      "csrf_invalid",
-    );
+  if (method === "POST" && !options.csrfValidated && !hasValidCsrfToken(request)) {
+    return csrfInvalidResponse();
   }
 
   const accessToken = request.cookies.get(ACCESS_COOKIE)?.value;
@@ -86,7 +92,7 @@ export async function proxyCustomerRequest(
 
   if (upstream.status === 401) {
     const response = errorResponse("Session expired or invalid", 401);
-    clearSession(response);
+    clearSession(response, request);
     return response;
   }
 

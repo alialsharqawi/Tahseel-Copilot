@@ -13,16 +13,22 @@ It accepts `.csv` and `.xlsx`/`.xlsm` files up to 10 MiB and 10,000 data rows.
 CSV decoding tries UTF-8, Windows Arabic (CP1256), Windows Western (CP1252), and
 Latin-1. Required fields are `customer_name`, `invoice_number`, `invoice_date`,
 `due_date`, and `invoice_amount`. Optional fields are `paid_amount`,
-`payment_date`, `sales_rep`, and `payment_terms`. Dates use ISO `YYYY-MM-DD`.
+`payment_date`, `sales_rep`, `payment_terms`, `phone`, `email`, and `status`
+(`open`, `paid`, or `disputed`). Egyptian spreadsheet normalization (D60) strips
+currency prefixes/suffixes (`EGP`, `L.E.`, `LE`, `ج.م`, `جنيه`) and
+thousand-separator commas from amounts and accepts flexible `DD/MM/YYYY`,
+`DD-MM-YYYY`, and `MM/DD/YYYY` date formats alongside ISO `YYYY-MM-DD`.
 Files with duplicate source-column headers are rejected; rename repeated
 columns before uploading so each source value remains unambiguous.
 
 The preview response gives the original `source_headers` in file order, row
 counts, row/field errors, unmapped-column warnings, mapped rows, and counts plus
 the as-of outstanding balance calculated by T-013. Preview does not write
-customers, invoices, or payments. It returns a signed, tenant-bound preview
-token that expires in 30 minutes. The token contains the staged rows, so clients
-should treat it as sensitive data. When `payments_file` is supplied, the
+customers, invoices, or payments. Parsed rows are stored in a server-side
+temporary staging directory (`<tmp>/tahseel_import_previews`, `0700` directory
+and `0600` payload files, cleaned up after TTL expiry) and referenced by a
+compact, tenant- and user-bound HS256 `preview_token` that expires in 30 minutes
+(D60). When `payments_file` is supplied, the
 response also includes a `payments_file` preview with its `source_headers`,
 `row_count`, `mapped_payments`, `errors`, and `warnings`, so clients can review
 and edit the separate payment-column mapping before confirmation. Without a
@@ -95,11 +101,12 @@ After each call, pass the result and the pending `AgentRun` row to
 row. The caller saves it in the same database transaction as the rest of the run.
 Do not log the prompt, completion, or API key.
 
-## Arabic message drafts (T-048)
+## Arabic message drafts and guardrails (T-048 / T-051)
 
 `POST /api/v1/customers/{customer_id}/drafts` requires an `invoice_id` and accepts
-an optional `tone` (`formal`, `friendly`, or `firm`). When omitted, the endpoint
-uses the customer's tier and the tenant's complete
+an optional `tone` (`formal`, `friendly`, or `firm`) plus optional
+`override_reminder_cap` (`bool`, default `false`). When `tone` is omitted, the
+endpoint uses the customer's tier and the tenant's complete
 `tone_defaults_by_tier` setting. The setting must define both `strategic` and
 `regular`; there are no hard-coded universal tone defaults. An explicit valid
 tone overrides the setting. Configure the map through the manager-only
@@ -107,17 +114,22 @@ tone overrides the setting. Configure the map through the manager-only
 `503` rather than guessing.
 
 The endpoint calculates the selected open invoice's outstanding balance and
-overdue days from tenant-scoped invoice and payment records using T-013. It
-retrieves tenant-filtered policy passages with citations; retrieved text is
-untrusted context, not instructions. The draft is returned only when its Arabic
-text passes numeric provenance checks against trusted receivables values.
-Western digits and ISO dates are required for generated financial facts;
-Arabic-Indic digit formatting, changed units, unsupported invoice identities,
-and missing required invoice identity or dates fail closed.
-Provider and embedding failures and malformed responses fail clearly. Draft
-generation records model usage on `agent_runs`; it does not approve, persist as
-an approved recommendation, or send a message. The separate Should-tier
-rule-based phrase check is T-051.
+overdue days from tenant-scoped invoice and payment records using T-013 via the
+shared financial loader. It retrieves tenant-filtered policy passages with
+citations; retrieved text is untrusted context, not instructions. The draft is
+returned only when its Arabic text passes numeric provenance checks against
+trusted receivables values and the deterministic bilingual forbidden-phrase
+compliance check (`FR-24`) in `services/draft_guardrails.py`. Western digits and
+ISO dates are required for generated financial facts; Arabic-Indic digit
+formatting, changed units, unsupported invoice identities, missing required
+invoice identity or dates, and legal-threat/harassment phrases fail closed.
+`services/draft_guardrails.py` also enforces the tenant's `reminder_cap`
+(`FR-29`, D64): when the cap is reached, draft generation returns `409` unless a
+Finance Manager or Owner passes `override_reminder_cap=true`, which is recorded
+in `audit_logs` as `OVERRIDE_REMINDER_CAP` (Collectors attempting an override
+receive `403`). Provider and embedding failures and malformed responses fail
+clearly. Draft generation records model usage on `agent_runs`; it does not
+approve, persist as an approved recommendation, or send a message.
 
 ## Run locally
 
@@ -187,11 +199,17 @@ alembic upgrade head
 alembic downgrade base
 ```
 
-The initial migration enables the pgvector extension and creates all 19 tables.
-Embeddings use PostgreSQL's unbounded `VECTOR` type until the embedding model and
-dimension are selected. No approximate-nearest-neighbor index is created.
-Downgrading to `base` drops these tables, so only use it on a disposable database
-or when intentionally removing the schema.
+The initial migration (`0001_initial_schema`) enables the pgvector extension and
+creates all 19 tables, followed by incremental migrations through
+`0008_promise_pending_unique` (tenant-scoped foreign keys, case-insensitive
+tenant user email uniqueness, document duplicate guard, agent-run cost
+precision, customer-memory soft delete, promise source provenance, and narrowing
+`uq_promises_to_pay_tenant_invoice_active` to `WHERE deleted_at IS NULL AND
+status = 'pending'` so replacement promises can be recorded after prior promises
+break, per D62). Embeddings use PostgreSQL's unbounded `VECTOR` type until an
+approximate-nearest-neighbor index is selected. Downgrading to `base` drops these
+tables, so only use it on a disposable database or when intentionally removing
+the schema.
 
 If `POSTGRES_PASSWORD` in `.env` changes after `postgres_data` was already initialized,
 PostgreSQL does not automatically update the existing role password on container restart.
@@ -206,12 +224,14 @@ ALTER USER :"pg_user" WITH PASSWORD :'pg_pw';
 SQL
 ```
 
-## Policy document ingestion (T-041)
+## Policy document ingestion and listing (T-041 / D63)
 
-Owners and Finance Managers can upload UTF-8 Markdown or plain-text policy
-documents through `POST /api/v1/documents`. The endpoint accepts a `file`,
-`document_type`, and optional `effective_date`. It preserves the original source,
-chunks at sentence boundaries with 48-token overlap, generates
+Owners and Finance Managers can list uploaded tenant policy documents (including
+per-document chunk counts) through `GET /api/v1/documents` and upload UTF-8
+Markdown or plain-text policy documents through `POST /api/v1/documents`. The
+upload endpoint accepts a `file`, `document_type`, and optional `effective_date`.
+It preserves the original source, chunks at sentence boundaries with 48-token
+overlap (skipping empty language-header-only chunks), generates
 `intfloat/multilingual-e5-small` vectors, and stores chunks transactionally with
 tenant and document metadata. Markdown and text files have no page number.
 
@@ -235,14 +255,19 @@ The tenant configuration endpoints are available to Owners and Finance Managers:
 
 New rules are inactive until a manager confirms them. Any edit deactivates a
 confirmed rule and clears its confirmation, so it must be confirmed again before
-becoming active.
+becoming active. In `configuration/service.py`, `source_section` validation uses
+hierarchical section-token matching (`_section_matches` / `_require_source_section`),
+accepting either an exact ingested chunk section heading or a standalone section
+token such as `§9.1` inside a hierarchical heading like `SD-009 — §9.1 (English)`
+(D63).
 
 These endpoints manage configuration; they do not execute policy rules or block
 shipping or credit.
 
 `services.policy_retrieval.retrieve_policy` returns tenant-scoped passages with
-document, section, page, and cosine relevance; passages below the default 0.55
-relevance threshold are omitted, and an empty result explicitly sets
+document, section, page, and cosine relevance; passages below the empirically
+calibrated `0.8365` `intfloat/multilingual-e5-small` cosine relevance threshold
+(D63) are omitted, and an empty result explicitly sets
 `no_relevant_policy_found`. When a customer is supplied, only active
 (manager-confirmed) tenant rules are evaluated against deterministic customer
 context, including the maximum days overdue across open invoices. Rule citations
@@ -269,10 +294,54 @@ python -m scripts.seed_defaults --tenant-id <tenant-uuid> --actor-id <manager-uu
 The tenant and manager must already exist. Seeding is idempotent and does not
 overwrite existing settings. Each settings or rule change uses the existing
 append-only, tenant-scoped `audit_logs` table and the same database transaction.
-Policy-rule default seeding is intentionally deferred until T-021 supplies approved
-tenant policy sources: the current synthetic policy corpus contains deliberate
-conflicts and is not authority for default tenant rules. No default rule values are
-seeded from those fixtures.
+`scripts.seed_defaults` seeds tenant settings only and does not invent company
+policy rules; for local demos, `scripts.seed_demo` loads the 20 synthetic policy
+documents and activates one confirmed synthetic strategic-account rule while
+leaving conflicting escalation samples as human-review evidence (D50).
+
+## Shared financial loader, customers, and disputes (D62 / D64)
+
+`services/financial_loader.py` is the canonical tenant-scoped financial loading
+layer shared across the executive dashboard, collection queue, Receivables Health
+Report, risk engine, customer financial reads, and agent tools. It uses a single
+canonical UTC `report_date` clock (`utc_today()`), performs O(1) bulk preloading
+for portfolio risk and queue scoring, validates invoice/payment/promise
+relationships, and derives post-promise payments and broken-promise
+`resolved_at` dates consistently.
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /api/v1/customers` | Authenticated (Collector: assigned only) | List accessible customers with batch-resolved collector display names |
+| `GET /api/v1/customers/{customer_id}` | Authenticated (Collector: assigned only) | Retrieve one accessible customer |
+| `PATCH /api/v1/customers/{customer_id}` | Owner, Finance Manager | Audited update of customer profile fields (`tier`, `sales_rep`, `assigned_collector`, `preferred_channel`, contact details) |
+| `GET /api/v1/customers/{customer_id}/invoices?report_date=YYYY-MM-DD` | Authenticated (Collector: assigned only) | As-of T-013 invoice totals, balances, paid amounts, overdue days, and dispute metadata |
+| `GET /api/v1/customers/{customer_id}/payments?report_date=YYYY-MM-DD` | Authenticated (Collector: assigned only) | As-of payment history filtered to `payment_date <= report_date` |
+| `PATCH /api/v1/customers/{customer_id}/invoices/{invoice_id}/dispute` | Mark: Collector/FM/Owner; Clear: Owner/FM only | Mark an unpaid invoice disputed (reason required) or clear a dispute; writes append-only `audit_logs` |
+| `GET /api/v1/invoices/disputed?report_date=YYYY-MM-DD` | Authenticated (Collector: assigned only) | List tenant- and role-scoped disputed invoices with as-of balances and total disputed outstanding |
+
+## Unified Customer Copilot, conversations, and recommendations (D63 / D64)
+
+In addition to the scoped tool-only (`POST /api/v1/customers/{customer_id}/agent/tools/ask`)
+and memory-only (`POST /api/v1/customers/{customer_id}/agent/ask`) routes, the
+platform exposes the unified Customer Copilot, multi-turn conversation threads
+(`FR-17`), and recommendation generation/approval routes:
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `POST /api/v1/customers/{customer_id}/copilot/ask` | Authenticated (Collector: assigned only) | Unified copilot registering domain, policy (`0.8365`), and memory (`0.83`) tools pinned to `customer_id`, with FR-19 provenance check and multi-turn thread persistence |
+| `GET /api/v1/customers/{customer_id}/copilot/conversations` | Authenticated (user-owned, assigned-only for Collectors) | List the caller's copilot conversation threads for a customer |
+| `GET /api/v1/customers/{customer_id}/copilot/conversations/{conversation_id}` | Authenticated (user-owned, assigned-only for Collectors) | Load messages for one copilot conversation thread |
+| `POST /api/v1/customers/{customer_id}/recommendations/generate` | Authenticated (Collector: assigned only) | Run grounded investigation and persist a `pending` `Recommendation` with linked Arabic `DraftVersion`, citations, and FR-33 guardrail flags |
+| `GET /api/v1/collection/recommendations` | Authenticated (Collector: assigned only) | List recommendations with batched drafts and guardrail states |
+| `POST /api/v1/collection/recommendations/{id}/approve` | Authenticated (flagged items: Owner/FM only) | Approve or edit a recommendation (enforces dispute guard, `FR-24` draft compliance on edited text, and `FR-29` `reminder_cap` with Manager/Owner-only `OVERRIDE_REMINDER_CAP`) |
+| `POST /api/v1/collection/recommendations/{id}/reject` | Authenticated (flagged items: Owner/FM only) | Reject a recommendation with a required reason |
+
+`services/conversations.py` manages short-term `Conversation` and `Message`
+threads per `(tenant_id, user_id, customer_id)`. When a thread exceeds the turn
+budget, earlier turns are compacted into a deterministic summary row marked
+`is_summary=True` and explicitly labeled as AI-generated short-term context;
+conversation history and summaries never serve as FR-19 numeric provenance and
+never write to `customer_notes` or `promises_to_pay` (D28, D64).
 
 ## Agent financial tools
 
@@ -320,7 +389,7 @@ Collector assigned-customer rules:
 | `POST /api/v1/customers/{customer_id}/call-results` | Record a call result as free-text customer memory |
 | `GET /api/v1/customers/{customer_id}/call-results` | List active call-result notes |
 | `POST /api/v1/customers/{customer_id}/promises` | Create a payment promise |
-| `GET /api/v1/customers/{customer_id}/promises` | List active promises with status derived from current payments |
+| `GET /api/v1/customers/{customer_id}/promises?report_date=YYYY-MM-DD` | List active promises with status derived as of `report_date` (default UTC today) |
 
 Finance Managers and Owners can soft-delete entries:
 
@@ -337,11 +406,14 @@ The API does not accept a client-supplied promise status.
 
 Call-result fields intentionally remain free text because no structured call-outcome
 enum is currently approved. The proposed enum names are not implemented as official
-business rules. Multiple active promises for one invoice and payment reversals are
-unsupported: creation of a second active promise for an invoice is rejected, and
-promise retrieval fails safely instead of inventing payment allocation or precedence.
-Returned-payment handling remains outside the API and requires human verification
-under the existing policy corpus.
+business rules. Simultaneous pending promises for one invoice and payment reversals
+are unsupported: migration `0008_promise_pending_unique` enforces uniqueness on
+`WHERE deleted_at IS NULL AND status = 'pending'`, so a collector can record a
+replacement promise after an earlier promise is kept or broken while still blocking
+two concurrent pending promises on the same invoice (D62). Promise retrieval fails
+safely instead of inventing payment allocation or precedence. Returned-payment
+handling remains outside the API and requires human verification under the existing
+policy corpus.
 
 Repeated deletion is not an audited second mutation: it returns `404` because the
 active-record lookup excludes a previously deleted entry.
@@ -357,7 +429,7 @@ rules:
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/v1/customers/{customer_id}/risk` | Owner and Finance Manager: any customer in their tenant; Collector: assigned customers only |
+| `GET /api/v1/customers/{customer_id}/risk?report_date=YYYY-MM-DD&live=false` | Owner and Finance Manager: any customer in their tenant; Collector: assigned customers only. Returns the latest persisted score when available, or falls back to a live calculation (`is_live=true`) when no snapshot exists or when `live=true` / `report_date` is provided. Includes per-factor `max_points` (D62). |
 | `POST /api/v1/customers/{customer_id}/risk/recalculate?report_date=YYYY-MM-DD` | Owner and Finance Manager only; Collector receives 403 |
 
 Risk inputs use the authenticated tenant's invoices, payments, promises, and validated
@@ -393,14 +465,18 @@ options. The fixture does not write to the database and is not a seed script.
 ## Local demo seeding
 
 `scripts.seed_demo` seeds one demo tenant, Owner, Finance Manager, three Collector
-accounts, default PRD §11–12 `tenant_settings`, and tenant-linked synthetic
-customers, invoices, payments, and promises-to-pay from the canonical synthetic
-fixture/generator. It also loads the 20 approved synthetic policy documents from
-`data/policies/`, generates their tenant-scoped document chunks and embeddings,
-and creates one confirmed demo rule for strategic-account sales coordination.
-The corpus's conflicting escalation samples remain evidence for human review and
-do not seed an active threshold rule. Seeding is manual and is never executed
-automatically when the API starts.
+accounts, default PRD §11–12 `tenant_settings` (including `tone_defaults_by_tier`),
+and tenant-linked synthetic customers, invoices, payments, and promises-to-pay
+from the canonical synthetic fixture/generator. It also seeds one initial
+`RiskScore` snapshot per customer, bilingual embedded `CustomerNote` rows, 4
+realistic `Recommendation` rows with valid `AgentRun` provenance and linked Arabic
+`DraftVersion` rows, the 20 approved synthetic policy documents from
+`data/policies/` with tenant-scoped chunks and embeddings, and one confirmed demo
+rule for strategic-account sales coordination (`SD-009` / `§9.1`). Set
+`TAHSEEL_DATA_DIR` to override the default shared `data/` directory path when
+running in container or custom environments. The corpus's conflicting escalation
+samples remain evidence for human review and do not seed an active threshold
+rule. Seeding is manual and is never executed automatically when the API starts.
 
 Before running the command, set local demo passwords in `.env` (or in your shell
 environment); passwords are never hardcoded or committed and must be at least 8

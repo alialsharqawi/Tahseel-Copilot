@@ -40,6 +40,14 @@ def _timestamp(value: date) -> str:
     return datetime.combine(value, datetime.min.time(), tzinfo=timezone.utc).isoformat()
 
 
+_DISPUTE_REASONS = (
+    "Synthetic quantity disagreement",
+    "Synthetic pricing variance on delivery note",
+    "Synthetic damaged goods credit claim",
+    "Synthetic invoice reference mismatch",
+)
+
+
 def _seasonal_invoice_date(
     rng: random.Random, reference_date: date, index: int
 ) -> date:
@@ -70,6 +78,94 @@ def _seasonal_invoice_date(
     ]
 
     return rng.choices(available_dates, weights=weights, k=1)[0]
+
+
+def _schedule_payment_plan(
+    *,
+    rng: random.Random,
+    archetype: str,
+    amount: Decimal,
+    invoice_date: date,
+    due_date: date,
+    reference_date: date,
+) -> list[tuple[date, Decimal]]:
+    """Build a natural payment schedule; payments after reference_date are omitted."""
+    if archetype == "reliable":
+        roll = rng.random()
+        if roll < 0.15:
+            delay = rng.randint(-4, -1)
+        elif roll < 0.80:
+            delay = rng.randint(0, 5)
+        else:
+            delay = rng.randint(6, 18)
+        settlement_date = max(invoice_date, due_date + timedelta(days=delay))
+        if rng.random() < 0.30 and (settlement_date - invoice_date).days >= 10:
+            ratio = Decimal(rng.choice(("0.40", "0.50")))
+            first_amount = (amount * ratio).quantize(CENT, rounding=ROUND_HALF_UP)
+            remainder = amount - first_amount
+            gap = rng.randint(6, min(20, (settlement_date - invoice_date).days))
+            first_date = max(invoice_date, settlement_date - timedelta(days=gap))
+            return [(first_date, first_amount), (settlement_date, remainder)]
+        return [(settlement_date, amount)]
+
+    if archetype == "late":
+        roll = rng.random()
+        if roll < 0.50:
+            delay = rng.randint(10, 35)
+        elif roll < 0.85:
+            delay = rng.randint(36, 65)
+        else:
+            delay = rng.randint(66, 85)
+        settlement_date = max(invoice_date, due_date + timedelta(days=delay))
+        if rng.random() < 0.55 and (settlement_date - invoice_date).days >= 12:
+            ratio = Decimal(rng.choice(("0.35", "0.45", "0.55")))
+            first_amount = (amount * ratio).quantize(CENT, rounding=ROUND_HALF_UP)
+            remainder = amount - first_amount
+            first_delay = rng.randint(1, max(1, delay - 8))
+            first_date = max(
+                invoice_date,
+                min(
+                    settlement_date - timedelta(days=3),
+                    due_date + timedelta(days=first_delay),
+                ),
+            )
+            return [(first_date, first_amount), (settlement_date, remainder)]
+        return [(settlement_date, amount)]
+
+    # chronic_late archetype: very late settlements creating a realistic Over-90 tail
+    # while keeping enough historical outcomes at high overdue ages for forecasting.
+    roll = rng.random()
+    if roll < 0.25:
+        delay = rng.randint(35, 70)
+    elif roll < 0.55:
+        delay = rng.randint(71, 102)
+    else:
+        delay = rng.randint(103, 125)
+    settlement_date = max(invoice_date, due_date + timedelta(days=delay))
+    if rng.random() < 0.65 and (settlement_date - invoice_date).days >= 15:
+        ratio = Decimal(rng.choice(("0.25", "0.35", "0.45")))
+        first_amount = (amount * ratio).quantize(CENT, rounding=ROUND_HALF_UP)
+        remainder = amount - first_amount
+        first_delay = rng.randint(8, max(8, delay - 12))
+        first_date = max(
+            invoice_date,
+            min(
+                settlement_date - timedelta(days=5),
+                due_date + timedelta(days=first_delay),
+            ),
+        )
+        return [(first_date, first_amount), (settlement_date, remainder)]
+    return [(settlement_date, amount)]
+
+
+def _dispute_probability(days_past_due: int) -> float:
+    if days_past_due <= 30:
+        return 0.065
+    if days_past_due <= 60:
+        return 0.055
+    if days_past_due <= 90:
+        return 0.04
+    return 0.006
 
 
 def generate_synthetic_data(
@@ -111,50 +207,7 @@ def generate_synthetic_data(
             }
         )
 
-    status_cycle: list[str] = ["paid"] * 975 + ["open"] * 375 + ["disputed"] * 150
-    rng.shuffle(status_cycle)
-
     invoices: list[dict[str, Any]] = []
-    for index in range(1500):
-        customer_index = index % 120
-        customer = customers[customer_index]
-        archetype = customer["archetype"]
-        invoice_date = _seasonal_invoice_date(rng, reference_date, index)
-        terms = int(str(customer["payment_terms"]).split()[-1])
-        due_date = invoice_date + timedelta(days=terms)
-        amount = Decimal(rng.randint(15000, 750000)).quantize(
-            CENT, rounding=ROUND_HALF_UP
-        )
-        if archetype == "chronic_late" and index % 4 == 0:
-            amount = (amount * Decimal("1.35")).quantize(CENT, rounding=ROUND_HALF_UP)
-
-        status = status_cycle[index]
-        invoices.append(
-            {
-                "id": str(_uuid(tenant_id, "invoice", index)),
-                "tenant_id": str(tenant_id),
-                "customer_id": customer["id"],
-                "invoice_number": f"SYN-{tenant_id.hex[:8].upper()}-{index + 1:04d}",
-                "invoice_date": _iso(invoice_date),
-                "due_date": _iso(due_date),
-                "amount": _money(amount),
-                "paid_amount": "0.00",
-                "status": status,
-                "dispute_reason": (
-                    "Synthetic quantity disagreement" if status == "disputed" else None
-                ),
-                "disputed_by": (
-                    customer["assigned_collector"] if status == "disputed" else None
-                ),
-                "disputed_at": (
-                    _timestamp(min(reference_date, due_date + timedelta(days=10)))
-                    if status == "disputed"
-                    else None
-                ),
-                "archetype": archetype,
-            }
-        )
-
     payments: list[dict[str, Any]] = []
     payment_index = 0
 
@@ -178,104 +231,96 @@ def generate_synthetic_data(
         )
         payment_index += 1
 
-    paid_invoices = [invoice for invoice in invoices if invoice["status"] == "paid"]
-    open_invoices = [invoice for invoice in invoices if invoice["status"] == "open"]
-    remaining_invoices = [
-        invoice for invoice in invoices if invoice["status"] != "paid"
-    ]
+    for index in range(1500):
+        customer_index = index % 120
+        customer = customers[customer_index]
+        archetype = customer["archetype"]
+        invoice_date = _seasonal_invoice_date(rng, reference_date, index)
+        terms = int(str(customer["payment_terms"]).split()[-1])
+        due_date = invoice_date + timedelta(days=terms)
+        amount = Decimal(rng.randint(15000, 750000)).quantize(
+            CENT, rounding=ROUND_HALF_UP
+        )
+        if archetype == "chronic_late" and index % 4 == 0:
+            amount = (amount * Decimal("1.35")).quantize(CENT, rounding=ROUND_HALF_UP)
 
-    extra_paid_invoices = rng.sample(paid_invoices, 925)
-    extra_paid_ids = {invoice["id"] for invoice in extra_paid_invoices}
-    for invoice in paid_invoices:
-        amount = _decimal(invoice["amount"])
-        invoice_date = date.fromisoformat(invoice["invoice_date"])
-        due_date = date.fromisoformat(invoice["due_date"])
-        archetype = invoice["archetype"]
-        if invoice["id"] in extra_paid_ids:
-            split = (amount * Decimal("0.40")).quantize(CENT, rounding=ROUND_HALF_UP)
-            remainder = amount - split
-            if archetype == "reliable":
-                delay = rng.randint(-3, 5)
-            elif archetype == "late":
-                delay = rng.randint(8, 30)
-            else:
-                delay = rng.randint(25, 60)
-            completion_date = max(
-                invoice_date,
-                min(reference_date, due_date + timedelta(days=delay)),
+        days_past_due = (reference_date - due_date).days
+        can_dispute = (reference_date - invoice_date).days >= 3
+        is_disputed = can_dispute and rng.random() < _dispute_probability(days_past_due)
+
+        dispute_reason: str | None = None
+        disputed_by: str | None = None
+        disputed_at: str | None = None
+        disputed_date: date | None = None
+        if is_disputed:
+            dispute_start = invoice_date + timedelta(days=2)
+            dispute_end = min(
+                reference_date,
+                max(dispute_start, due_date + timedelta(days=10)),
             )
-            first_date = max(
-                invoice_date,
-                completion_date - timedelta(days=rng.randint(1, 30)),
+            span_days = (dispute_end - dispute_start).days
+            disputed_date = dispute_start + timedelta(
+                days=rng.randint(0, max(span_days, 0))
             )
-            add_payment(
-                invoice,
-                split,
-                first_date,
-                rng.choice(("bank_transfer", "cash", "check")),
-            )
-            add_payment(
-                invoice,
-                remainder,
-                completion_date,
-                rng.choice(("bank_transfer", "cash", "check")),
-            )
-            invoice["paid_amount"] = _money(amount)
+            dispute_reason = rng.choice(_DISPUTE_REASONS)
+            disputed_by = customer["assigned_collector"]
+            disputed_at = _timestamp(disputed_date)
+
+        invoice = {
+            "id": str(_uuid(tenant_id, "invoice", index)),
+            "tenant_id": str(tenant_id),
+            "customer_id": customer["id"],
+            "invoice_number": f"SYN-{tenant_id.hex[:8].upper()}-{index + 1:04d}",
+            "invoice_date": _iso(invoice_date),
+            "due_date": _iso(due_date),
+            "amount": _money(amount),
+            "paid_amount": "0.00",
+            "status": "disputed" if is_disputed else "open",
+            "dispute_reason": dispute_reason,
+            "disputed_by": disputed_by,
+            "disputed_at": disputed_at,
+            "archetype": archetype,
+        }
+        invoices.append(invoice)
+
+        if is_disputed:
+            # Optionally record a partial payment made before the dispute was raised.
+            assert disputed_date is not None
+            if (disputed_date - invoice_date).days >= 2 and rng.random() < 0.25:
+                ratio = Decimal(rng.choice(("0.20", "0.30", "0.40")))
+                partial = (amount * ratio).quantize(CENT, rounding=ROUND_HALF_UP)
+                pre_dispute_days = (disputed_date - invoice_date).days
+                partial_date = invoice_date + timedelta(
+                    days=rng.randint(0, pre_dispute_days)
+                )
+                if partial_date <= reference_date:
+                    add_payment(
+                        invoice,
+                        partial,
+                        partial_date,
+                        rng.choice(("bank_transfer", "cash", "check")),
+                    )
             continue
 
-        if archetype == "reliable":
-            delay = rng.randint(-3, 5)
-        elif archetype == "late":
-            delay = rng.randint(8, 30)
-        else:
-            delay = rng.randint(25, 60)
-        payment_date = min(reference_date, due_date + timedelta(days=delay))
-        if payment_date < invoice_date:
-            payment_date = invoice_date
-
-        add_payment(
-            invoice,
-            amount,
-            payment_date,
-            rng.choice(("bank_transfer", "cash", "check")),
+        scheduled_payments = _schedule_payment_plan(
+            rng=rng,
+            archetype=archetype,
+            amount=amount,
+            invoice_date=invoice_date,
+            due_date=due_date,
+            reference_date=reference_date,
         )
-        invoice["paid_amount"] = _money(amount)
-
-    partial_count = 300
-    partial_invoices = rng.sample(open_invoices, partial_count)
-    for invoice in partial_invoices:
-        amount = _decimal(invoice["amount"])
-        invoice_date = date.fromisoformat(invoice["invoice_date"])
-        ratio = Decimal(rng.choice(("0.20", "0.35", "0.50", "0.65")))
-        paid = (amount * ratio).quantize(CENT, rounding=ROUND_HALF_UP)
-        first = (paid * Decimal("0.45")).quantize(CENT, rounding=ROUND_HALF_UP)
-        remainder = paid - first
-        first_date = min(
-            reference_date, invoice_date + timedelta(days=rng.randint(5, 35))
-        )
-        if first_date < invoice_date:
-            first_date = invoice_date
-        second_date = min(
-            reference_date, first_date + timedelta(days=rng.randint(5, 25))
-        )
-        if second_date < first_date:
-            second_date = first_date
-        add_payment(
-            invoice,
-            first,
-            first_date,
-            rng.choice(("bank_transfer", "cash", "check")),
-        )
-        add_payment(
-            invoice,
-            remainder,
-            second_date,
-            rng.choice(("bank_transfer", "cash", "check")),
-        )
-        invoice["paid_amount"] = _money(paid)
-
-    for invoice in remaining_invoices:
-        invoice["paid_amount"] = "0.00"
+        for scheduled_date, scheduled_amount in scheduled_payments:
+            # Never clamp future payments onto reference_date; if a payment has
+            # not happened by reference_date, the invoice remains open/partial.
+            if scheduled_date > reference_date:
+                continue
+            add_payment(
+                invoice,
+                scheduled_amount,
+                scheduled_date,
+                rng.choice(("bank_transfer", "cash", "check")),
+            )
 
     payment_totals = {invoice["id"]: Decimal("0.00") for invoice in invoices}
     for payment in payments:
@@ -283,23 +328,24 @@ def generate_synthetic_data(
 
     for invoice in invoices:
         invoice_paid = payment_totals[invoice["id"]]
+        invoice_amount = _decimal(invoice["amount"])
         invoice["paid_amount"] = _money(invoice_paid)
-        if invoice["status"] == "paid":
-            if invoice_paid != _decimal(invoice["amount"]):
+        if invoice["status"] == "disputed":
+            if invoice_paid >= invoice_amount:
                 raise ValueError(
-                    f"Paid invoice {invoice['invoice_number']} has an inconsistent total"
+                    f"Disputed invoice {invoice['invoice_number']} is fully paid"
                 )
-        elif invoice_paid >= _decimal(invoice["amount"]):
+        elif invoice_paid == invoice_amount:
+            invoice["status"] = "paid"
+        elif invoice_paid > invoice_amount:
             raise ValueError(
-                f"Non-paid invoice {invoice['invoice_number']} is fully paid"
+                f"Invoice {invoice['invoice_number']} paid amount exceeds amount"
             )
-        elif invoice_paid > 0:
-            invoice["status"] = (
-                "disputed" if invoice["status"] == "disputed" else "open"
-            )
+        else:
+            invoice["status"] = "open"
 
-    if len(payments) != 2500:
-        raise ValueError(f"Expected 2,500 payment records, generated {len(payments)}")
+    paid_invoices = [invoice for invoice in invoices if invoice["status"] == "paid"]
+    open_invoices = [invoice for invoice in invoices if invoice["status"] == "open"]
 
     customer_by_id = {customer["id"]: customer for customer in customers}
     payment_history: dict[str, list[dict[str, Any]]] = {
@@ -310,30 +356,114 @@ def generate_synthetic_data(
     for history in payment_history.values():
         history.sort(key=lambda payment: payment["payment_date"])
 
+    # Compute each customer's max overdue days on non-disputed open invoices so we
+    # can place pending promises on accounts that realistically trigger WAIT.
+    max_overdue_by_customer: dict[str, int] = {}
+    for invoice in open_invoices:
+        due = date.fromisoformat(invoice["due_date"])
+        if due < reference_date:
+            overdue_days = (reference_date - due).days
+            cid = invoice["customer_id"]
+            if overdue_days > max_overdue_by_customer.get(cid, 0):
+                max_overdue_by_customer[cid] = overdue_days
+
     grace_days = 2
-    kept_invoices = rng.sample(paid_invoices, 15)
+
+    kept_candidates = [
+        invoice
+        for invoice in paid_invoices
+        if (
+            max(
+                date.fromisoformat(p["payment_date"])
+                for p in payment_history[invoice["id"]]
+            )
+            - date.fromisoformat(invoice["invoice_date"])
+        ).days
+        >= 3
+    ]
+    kept_invoices = rng.sample(kept_candidates, 12)
+    used_invoice_ids = {invoice["id"] for invoice in kept_invoices}
+
+    # Pick broken promises on overdue open invoices, giving top chronic_late
+    # customers repeat broken promises so CRITICAL risk appears realistically.
     broken_candidates = [
         invoice
         for invoice in open_invoices
-        if date.fromisoformat(invoice["invoice_date"])
-        <= reference_date - timedelta(days=grace_days)
+        if invoice["id"] not in used_invoice_ids
+        and date.fromisoformat(invoice["due_date"])
+        <= reference_date - timedelta(days=grace_days + 3)
+        and date.fromisoformat(invoice["invoice_date"])
+        <= reference_date - timedelta(days=grace_days + 5)
     ]
-    broken_invoices = rng.sample(broken_candidates, 11)
-    pending_candidates = [
-        invoice
-        for invoice in open_invoices
-        if invoice not in broken_invoices and invoice not in kept_invoices
+    broken_candidates.sort(
+        key=lambda inv: (
+            0
+            if inv["archetype"] == "chronic_late"
+            else 1
+            if inv["archetype"] == "late"
+            else 2,
+            inv["due_date"],
+            inv["id"],
+        )
+    )
+    chronic_broken_by_cust: dict[str, list[dict[str, Any]]] = {}
+    for inv in broken_candidates:
+        if inv["archetype"] == "chronic_late":
+            chronic_broken_by_cust.setdefault(inv["customer_id"], []).append(inv)
+    broken_invoices: list[dict[str, Any]] = []
+    for cid in sorted(
+        chronic_broken_by_cust,
+        key=lambda c: (-len(chronic_broken_by_cust[c]), c),
+    ):
+        if len(chronic_broken_by_cust[cid]) >= 2 and len(broken_invoices) < 6:
+            broken_invoices.extend(chronic_broken_by_cust[cid][:2])
+    selected_broken_ids = {inv["id"] for inv in broken_invoices}
+    remaining_broken_pool = [
+        inv for inv in broken_candidates if inv["id"] not in selected_broken_ids
     ]
-    pending_invoices = rng.sample(pending_candidates, 4)
-    promises: list[dict[str, Any]] = []
+    needed_broken = max(0, 10 - len(broken_invoices))
+    broken_invoices.extend(
+        rng.sample(remaining_broken_pool[: max(20, needed_broken)], needed_broken)
+    )
+    used_invoice_ids.update(invoice["id"] for invoice in broken_invoices)
+    broken_customer_ids = {invoice["customer_id"] for invoice in broken_invoices}
 
+    # Pick pending promises on distinct regular non-CRITICAL customers with
+    # 1..60 days overdue so their queue suggested action evaluates to WAIT.
+    pending_by_customer: dict[str, list[dict[str, Any]]] = {}
+    for invoice in open_invoices:
+        cid = invoice["customer_id"]
+        if invoice["id"] in used_invoice_ids or cid in broken_customer_ids:
+            continue
+        customer = customer_by_id[cid]
+        if customer["tier"] != "regular":
+            continue
+        if customer["archetype"] == "chronic_late":
+            continue
+        due = date.fromisoformat(invoice["due_date"])
+        if due >= reference_date:
+            continue
+        if max_overdue_by_customer.get(cid, 0) > 65:
+            continue
+        pending_by_customer.setdefault(cid, []).append(invoice)
+
+    pending_customer_ids = sorted(pending_by_customer)
+    rng.shuffle(pending_customer_ids)
+    selected_pending_customers = pending_customer_ids[:8]
+    pending_invoices = [
+        rng.choice(pending_by_customer[cid]) for cid in selected_pending_customers
+    ]
+
+    promises: list[dict[str, Any]] = []
     for promise_index, invoice in enumerate(
         kept_invoices + broken_invoices + pending_invoices
     ):
         customer = customer_by_id[invoice["customer_id"]]
         invoice_amount = _decimal(invoice["amount"])
         invoice_date = date.fromisoformat(invoice["invoice_date"])
-        if promise_index < 15:
+        due_date = date.fromisoformat(invoice["due_date"])
+
+        if promise_index < len(kept_invoices):
             status = "kept"
             promised_amount = invoice_amount
             completion_date = max(
@@ -341,31 +471,67 @@ def generate_synthetic_data(
                 for payment in payment_history[invoice["id"]]
             )
             promise_date = max(
-                invoice_date,
-                completion_date - timedelta(days=grace_days),
+                invoice_date + timedelta(days=1),
+                completion_date - timedelta(days=rng.randint(0, grace_days)),
             )
             resolved_at = completion_date
-        elif promise_index < 26:
-            status = "broken"
-            promised_amount = invoice_amount
-            promise_date = max(
+            created_date = max(
                 invoice_date,
                 min(
-                    reference_date - timedelta(days=grace_days),
-                    date.fromisoformat(invoice["due_date"]),
+                    promise_date - timedelta(days=1),
+                    promise_date - timedelta(days=rng.randint(3, 12)),
                 ),
             )
+        elif promise_index < len(kept_invoices) + len(broken_invoices):
+            status = "broken"
+            promised_amount = invoice_amount
+            broken_slot = promise_index - len(kept_invoices)
+            if broken_slot < 4:
+                # Recent broken promise (resolved within last 7 days) for urgency.
+                min_pdate = max(
+                    invoice_date + timedelta(days=1),
+                    reference_date - timedelta(days=6 + grace_days),
+                )
+                max_pdate = reference_date - timedelta(days=grace_days)
+                span = max((max_pdate - min_pdate).days, 0)
+                promise_date = min_pdate + timedelta(days=rng.randint(0, span))
+            else:
+                earliest = max(invoice_date + timedelta(days=1), due_date)
+                latest = reference_date - timedelta(days=grace_days + 3)
+                if earliest > latest:
+                    earliest = invoice_date + timedelta(days=1)
+                    latest = max(earliest, reference_date - timedelta(days=grace_days))
+                span = max((latest - earliest).days, 0)
+                promise_date = earliest + timedelta(days=rng.randint(0, span))
             resolved_at = promise_date + timedelta(days=grace_days)
+            created_date = max(
+                invoice_date,
+                min(
+                    promise_date - timedelta(days=1),
+                    promise_date - timedelta(days=rng.randint(3, 10)),
+                ),
+            )
         else:
             status = "pending"
-            promised_amount = (invoice_amount * Decimal("0.30")).quantize(
-                CENT, rounding=ROUND_HALF_UP
+            pending_slot = promise_index - len(kept_invoices) - len(broken_invoices)
+            # Ensure promised_amount strictly exceeds any already-paid amount so
+            # derive_promise_status classifies it as pending rather than kept.
+            paid_so_far = _decimal(invoice["paid_amount"])
+            remaining = invoice_amount - paid_so_far
+            promised_amount = min(
+                invoice_amount,
+                paid_so_far
+                + (remaining * Decimal("0.75")).quantize(CENT, rounding=ROUND_HALF_UP),
             )
-            promise_date = max(
-                reference_date + timedelta(days=1),
-                invoice_date,
-            )
+            if promised_amount <= paid_so_far:
+                promised_amount = invoice_amount
+            offset_days = rng.randint(1, 3) if pending_slot < 5 else rng.randint(4, 7)
+            promise_date = reference_date + timedelta(days=offset_days)
             resolved_at = None
+            created_date = max(
+                invoice_date,
+                reference_date - timedelta(days=rng.randint(1, 5)),
+            )
 
         promises.append(
             {
@@ -377,6 +543,7 @@ def generate_synthetic_data(
                 "promise_date": _iso(promise_date),
                 "status": status,
                 "recorded_by": customer["assigned_collector"],
+                "created_at": _timestamp(created_date),
                 "resolved_at": (
                     datetime.combine(
                         resolved_at,
@@ -462,14 +629,13 @@ def validate_synthetic_data(fixture: dict[str, Any]) -> None:
         amount = _decimal(payment["amount"])
         if amount <= 0:
             raise ValueError("Payment amount must be positive")
-        if date.fromisoformat(payment["payment_date"]) < date.fromisoformat(
-            invoice["invoice_date"]
-        ):
+        payment_date = date.fromisoformat(payment["payment_date"])
+        if payment_date < date.fromisoformat(invoice["invoice_date"]):
             raise ValueError("Payment predates its invoice")
+        if payment_date > reference_date:
+            raise ValueError("Payment date cannot be after reference_date")
         payment_totals[invoice["id"]] += amount
-        payment_history[invoice["id"]].append(
-            (date.fromisoformat(payment["payment_date"]), amount)
-        )
+        payment_history[invoice["id"]].append((payment_date, amount))
 
     for history in payment_history.values():
         history.sort(key=lambda payment: payment[0])
@@ -480,6 +646,8 @@ def validate_synthetic_data(fixture: dict[str, Any]) -> None:
         if invoice["customer_id"] not in customer_by_id:
             raise ValueError("Invoice references an unknown customer")
         invoice_date = date.fromisoformat(invoice["invoice_date"])
+        if invoice_date > reference_date:
+            raise ValueError("Invoice date cannot be after reference_date")
         if date.fromisoformat(invoice["due_date"]) < invoice_date:
             raise ValueError("Invoice due date cannot precede its invoice date")
         if invoice["status"] == "disputed":
@@ -528,6 +696,17 @@ def validate_synthetic_data(fixture: dict[str, Any]) -> None:
             raise ValueError("Promise predates its invoice")
         if promised_amount <= 0 or promised_amount > _decimal(invoice["amount"]):
             raise ValueError("Promised amount is outside invoice bounds")
+        if promise.get("created_at") is not None:
+            created_date = datetime.fromisoformat(promise["created_at"]).date()
+            if (
+                created_date < invoice_date
+                or created_date > reference_date
+                or created_date >= promise_date
+            ):
+                raise ValueError(
+                    "Promise created_at must fall on or after invoice_date, "
+                    "on or before reference_date, and strictly before promise_date"
+                )
 
         payment_cutoff = promise_date + timedelta(days=grace_days)
         paid_by_cutoff = sum(
@@ -539,21 +718,44 @@ def validate_synthetic_data(fixture: dict[str, Any]) -> None:
             Decimal("0.00"),
         )
         if promise["status"] == "pending":
-            if promise_date <= reference_date or promise["resolved_at"] is not None:
+            if (
+                promise_date <= reference_date
+                or promise["resolved_at"] is not None
+                or paid_by_cutoff >= promised_amount
+            ):
                 raise ValueError(
-                    "Pending promise must have a future date and no resolution"
+                    "Pending promise must have a future date, unpaid promise amount, "
+                    "and no resolution"
                 )
         elif promise["status"] == "kept":
-            if paid_by_cutoff < promised_amount or not promise["resolved_at"]:
+            if (
+                promise_date > reference_date
+                or paid_by_cutoff < promised_amount
+                or not promise["resolved_at"]
+            ):
                 raise ValueError("Kept promise lacks timely payment evidence")
             resolved_date = datetime.fromisoformat(promise["resolved_at"]).date()
-            if resolved_date < promise_date or resolved_date > payment_cutoff:
+            if (
+                resolved_date < promise_date
+                or resolved_date > payment_cutoff
+                or resolved_date > reference_date
+            ):
                 raise ValueError("Kept promise resolution is outside its grace period")
         else:
-            if payment_cutoff > reference_date or paid_by_cutoff >= promised_amount:
+            if (
+                promise_date > reference_date
+                or payment_cutoff > reference_date
+                or paid_by_cutoff >= promised_amount
+            ):
                 raise ValueError(
                     "Broken promise is not past due with unpaid promise amount"
                 )
+            if promise["resolved_at"] is not None:
+                resolved_date = datetime.fromisoformat(promise["resolved_at"]).date()
+                if resolved_date > reference_date:
+                    raise ValueError(
+                        "Broken promise resolution cannot be after reference_date"
+                    )
 
 
 def write_fixture(

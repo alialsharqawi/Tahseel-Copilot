@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { hasValidCsrfToken } from "../../../../../lib/csrf";
 import {
+  csrfInvalidResponse,
   isCustomerId,
   proxyCustomerRequest,
 } from "../../../../customers/proxy";
@@ -26,6 +28,10 @@ export async function POST(
   request: NextRequest,
   context: RouteContext,
 ): Promise<NextResponse> {
+  if (!hasValidCsrfToken(request)) {
+    return csrfInvalidResponse();
+  }
+
   const { recommendationId, decision } = await context.params;
   if (
     !isCustomerId(recommendationId) ||
@@ -61,8 +67,11 @@ export async function POST(
     }
   } else if (
     (body.edited_text !== undefined &&
-      (typeof body.edited_text !== "string" || !body.edited_text.trim())) ||
-    (body.reason !== undefined && typeof body.reason !== "string") ||
+      (typeof body.edited_text !== "string" ||
+        !body.edited_text.trim() ||
+        body.edited_text.length > 5000)) ||
+    (body.reason !== undefined &&
+      (typeof body.reason !== "string" || body.reason.length > 5000)) ||
     (body.edited_text !== undefined &&
       (typeof body.reason !== "string" || !body.reason.trim()))
   ) {
@@ -74,5 +83,6 @@ export async function POST(
     `/api/v1/collection/recommendations/${recommendationId}/${decision}`,
     "POST",
     JSON.stringify(body),
+    { csrfValidated: true },
   );
 }

@@ -73,10 +73,17 @@ def test_ids_and_versions_are_indivisible_exact_strings() -> None:
 
 
 def test_ambiguous_grouping_not_split_or_guessed() -> None:
-    nums = extract_numbers("1,234 customers")
-    assert len([n for n in nums if n[1] == KIND_NUMBER]) == 1
-    token = next(n for n in nums if n[1] == KIND_NUMBER)
-    assert token[0] == "1,234" and token[3] is None  # ambiguous, not normalized
+    # Standard Western comma-thousands grouping (1,234 / 1,234.56 / 50,000) is normalized.
+    grouped = extract_numbers("1,234 customers")
+    assert len([n for n in grouped if n[1] == KIND_NUMBER]) == 1
+    grouped_token = next(n for n in grouped if n[1] == KIND_NUMBER)
+    assert grouped_token[0] == "1,234" and grouped_token[3] == "1234"
+
+    # European / non-standard comma decimals remain ambiguous and are not guessed.
+    ambiguous = extract_numbers("1.234,56 customers")
+    assert len([n for n in ambiguous if n[1] == KIND_NUMBER]) == 1
+    token = next(n for n in ambiguous if n[1] == KIND_NUMBER)
+    assert token[0] == "1.234,56" and token[3] is None
 
 
 def test_number_words_and_range_endpoints_cannot_bypass_provenance() -> None:
@@ -145,17 +152,25 @@ def test_no_arithmetic_derived_values_not_invented() -> None:
     assert not post_check("Total is 300.", prov).passed  # derived must come from a tool
 
 
-def test_ambiguous_1_234_fails_match_not_guessed() -> None:
-    prov = _prov({"count": 1234})
-    result = post_check("1,234 customers.", prov)
-    assert not result.passed
-    assert result.checked[0].reason == "ambiguous_format"
+def test_standard_comma_grouping_matches_while_ambiguous_comma_decimal_fails() -> None:
+    prov = _prov({"count": 1234, "total": "1250000.00", "partial": "1234.56"})
+    assert post_check("1,234 customers.", prov).passed
+    assert post_check("1,234.56.", prov).passed
+    assert post_check("1,250,000.00.", prov).passed
+
+    ambiguous = post_check("1.234,56.", prov)
+    assert not ambiguous.passed
+    assert ambiguous.checked[0].reason == "ambiguous_format"
+
+    ambiguous_short = post_check("12,34.", _prov({"count": 1234}))
+    assert not ambiguous_short.passed
+    assert ambiguous_short.checked[0].reason == "ambiguous_format"
 
 
 def test_ambiguous_value_can_be_restated_canonical_on_repair() -> None:
-    prov = _prov({"count": 1234})
-    assert not post_check("1,234 customers.", prov).passed
-    assert post_check("1234 customers.", prov, repair_attempted=True).passed
+    prov = _prov({"amount": "1234.56"})
+    assert not post_check("1.234,56.", prov).passed
+    assert post_check("1234.56.", prov, repair_attempted=True).passed
 
 
 def test_dates_match_whole_typed_value_iso() -> None:
@@ -364,9 +379,11 @@ def test_european_locale_grouping_positive_and_negative() -> None:
 
 
 def test_grouping_normalization_only_with_schema_locale() -> None:
-    # without schema-established locale, `1,234` stays ambiguous
-    assert not post_check("1,234.", _prov({"amount": 1234})).passed
-    assert not any(p.kind == KIND_NUMBER for p in _prov({"amount": "1,234"}))
+    # Standard Western comma-thousands grouping is accepted directly.
+    assert post_check("1,234.", _prov({"amount": 1234})).passed
+    # Without schema-established locale, European `1.234,56` stays ambiguous.
+    assert not post_check("1.234,56.", _prov({"amount": "1234.56"})).passed
+    assert not any(p.kind == KIND_NUMBER for p in _prov({"amount": "1.234,56"}))
 
 
 def test_arabic_indic_digits_are_not_implicitly_normalized() -> None:

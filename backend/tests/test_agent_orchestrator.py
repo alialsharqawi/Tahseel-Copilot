@@ -935,7 +935,7 @@ def test_numeric_post_check_fail_then_single_text_only_repair_success() -> None:
     assert result.answer == "I don't have enough data to determine this."
     repair_call = llm.calls[2]
     assert repair_call["tools"] is None  # no tool calls in repair
-    assert repair_call["tool_choice"] == "none"
+    assert "tool_choice" not in repair_call  # never send tool_choice when tools=None
     # repair actions recorded; no raw values in audit
     actions = [v["action"] for m, v in access.inserted if m is AuditLog]
     assert "agent.post_check" in actions and "agent.post_check.repair" in actions
@@ -962,18 +962,18 @@ def test_repair_cannot_introduce_a_provenance_number() -> None:
     assert result.repair_attempted is True
 
 
-def test_repair_ambiguous_1_234_restated_canonical() -> None:
+def test_repair_ambiguous_value_restated_canonical() -> None:
     access = FakeAccess()
 
-    # custom fake tool returning count
+    # custom fake tool returning amount
     async def handler(args, context):  # noqa: ANN001, ANN202
-        return {"count": 1234}
+        return {"amount": "1234.56"}
 
     registry = ToolRegistry()
     registry.register(
         Tool(
             name="fake_lookup",
-            description="synthetic count",
+            description="synthetic amount",
             input_schema={
                 "type": "object",
                 "properties": {},
@@ -981,8 +981,8 @@ def test_repair_ambiguous_1_234_restated_canonical() -> None:
             },
             output_schema={
                 "type": "object",
-                "properties": {"count": {"type": "integer"}},
-                "required": ["count"],
+                "properties": {"amount": {"type": "string"}},
+                "required": ["amount"],
             },
             handler=handler,
             read_only=True,
@@ -991,13 +991,13 @@ def test_repair_ambiguous_1_234_restated_canonical() -> None:
     llm = FakeLLM(
         [
             {"content": None, "tool_calls": [_tool_call("fake_lookup", {}, "c1")]},
-            {"content": "1,234 customers."},  # ambiguous; not guessed
-            {"content": "1234 customers."},  # repair restates canonical
+            {"content": "Amount is 1.234,56."},  # ambiguous European decimal
+            {"content": "Amount is 1234.56."},  # repair restates canonical
         ]
     )
-    result = _run(llm, registry, access, question="How many customers?")
+    result = _run(llm, registry, access, question="What is the amount?")
     assert result.status == STATUS_COMPLETED
-    assert result.answer == "1234 customers."
+    assert result.answer == "Amount is 1234.56."
 
 
 def test_repair_does_not_guess_mixed_separator_value() -> None:

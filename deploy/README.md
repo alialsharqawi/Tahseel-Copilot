@@ -21,9 +21,10 @@ docker compose ps
 Compose starts the backend after the database is healthy, the frontend after the
 backend is healthy, and Caddy after both app services are healthy. The database health
 check uses `pg_isready`; the backend, frontend, and proxy check their health endpoints.
-The backend and database share the `database` network. Caddy bridges separate
-`backend_proxy` and `frontend_proxy` networks to reach each app; the frontend and
-backend do not share a network with each other. On first database initialization, the SQL file in `database/init/` enables `vector`.
+The backend and database share the `database` network. Caddy bridges the
+`backend_proxy` and `frontend_proxy` networks to reach each app, and the frontend
+joins both `frontend_proxy` and `backend_proxy` so its server-side BFF routes can
+reach `http://backend:8000` over the internal Docker network (`BACKEND_INTERNAL_URL`). On first database initialization, the SQL file in `database/init/` enables `vector`.
 PostgreSQL only runs initialization files and sets the initial `POSTGRES_PASSWORD` when
 its data directory is empty; if `POSTGRES_PASSWORD` is changed later in `.env`, sync
 the database role password manually instead of deleting `postgres_data`.
@@ -56,9 +57,14 @@ application ports to the public network.
    docker compose ps
    ```
 
-Caddy routes `/` to the frontend, `/api/*` to the backend after removing the `/api`
-prefix, and `/health` directly to the backend. Requests on HTTP are redirected to
-HTTPS. For a public DNS name, Caddy obtains and renews a publicly trusted certificate
+Caddy routes `/` to `frontend:3000`, `/health` directly to `backend:8000`, and
+`/api/*` to `backend:8000` while preserving the `/api` prefix (only `/api/health`
+rewrites to `/health`). Upload routes enforce explicit request-body size limits
+(`6MiB` on `/api/v1/documents` policy uploads and `22MiB` on `/api/v1/imports/*`
+and `/bff/imports/*` receivables imports, returning HTTP `413` if exceeded), and
+Caddy sets standard security response headers (`X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`).
+Requests on HTTP are redirected to HTTPS. For a public DNS name, Caddy obtains and renews a publicly trusted certificate
 automatically. Certificate/account state is persisted in the `caddy_data` volume;
 keep that volume when updating the stack. For local use, the default `DOMAIN=localhost`
 uses Caddy's local CA and may require trusting that CA in the client.

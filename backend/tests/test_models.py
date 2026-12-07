@@ -888,7 +888,9 @@ def test_documented_enum_checks_indexes_and_unique_constraint() -> None:
     active_invoice_index = promise_indexes["uq_promises_to_pay_tenant_invoice_active"]
     assert active_invoice_index.unique
     postgresql_options = active_invoice_index.dialect_options["postgresql"]
-    assert str(postgresql_options["where"]) == "deleted_at IS NULL"
+    assert (
+        str(postgresql_options["where"]) == "deleted_at IS NULL AND status = 'pending'"
+    )
 
     invoice_unique_constraints = {
         constraint.name: tuple(column.name for column in constraint.columns)

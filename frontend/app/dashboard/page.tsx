@@ -1,17 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 
 import { Shell } from "../components/shell";
 import { useAuth } from "../components/auth-provider";
 import { useLocale } from "../i18n/locale-provider";
 import type { TranslationKey } from "../i18n/dictionaries";
+import { formatNumber } from "../i18n/formatters";
 import {
   formatMoneyCompact,
   formatPercentage,
   formatWholeDecimal,
 } from "./formatters";
+import {
+  AgingBarChart,
+  ExpectedCashRangeBar,
+  RiskDistributionChart,
+} from "./charts";
 
 type DateRange = {
   reportDate: string;
@@ -26,6 +38,28 @@ type DashboardMetric = {
   availability: Availability;
   value: DecimalString | null;
   reason: string | null;
+};
+
+type DashboardForecastWindow = {
+  availability?: Availability;
+  low: DecimalString | null;
+  expected: DecimalString | null;
+  high: DecimalString | null;
+  confidence: string | null;
+  excluded_disputed_amount?: DecimalString | null;
+  unforecasted_amount?: DecimalString | null;
+};
+
+type DashboardRiskBucket = {
+  count: number;
+  exposure: DecimalString;
+};
+
+type DashboardRiskDistribution = {
+  low: DashboardRiskBucket;
+  medium: DashboardRiskBucket;
+  high: DashboardRiskBucket;
+  critical: DashboardRiskBucket;
 };
 
 type DashboardResponse = {
@@ -50,18 +84,8 @@ type DashboardResponse = {
   expected_cash: {
     availability: Availability;
     reason: string | null;
-    next_7_days: {
-      low: DecimalString | null;
-      expected: DecimalString | null;
-      high: DecimalString | null;
-      confidence: string | null;
-    };
-    next_30_days: {
-      low: DecimalString | null;
-      expected: DecimalString | null;
-      high: DecimalString | null;
-      confidence: string | null;
-    };
+    next_7_days: DashboardForecastWindow;
+    next_30_days: DashboardForecastWindow;
   };
   aging: {
     availability: "available";
@@ -83,6 +107,59 @@ type DashboardResponse = {
       disputed_overdue_amount: DecimalString;
     }>;
   };
+  risk_distribution?: DashboardRiskDistribution | null;
+};
+
+type HealthReportAgingBucket = {
+  key: string;
+  lower_day: number | null;
+  upper_day: number | null;
+  total: DecimalString;
+  disputed_subtotal: DecimalString;
+  account_count: number;
+  invoice_count: number;
+};
+
+type HealthReportTopAccount = {
+  customer_id: string;
+  customer_name: string;
+  tier: string;
+  risk_score: number;
+  risk_level: string;
+  overdue_exposure: DecimalString;
+  max_days_overdue: number;
+  priority: number;
+  suggested_action: string;
+};
+
+type HealthReportForecastWindow = {
+  availability: Availability;
+  low: DecimalString | null;
+  expected: DecimalString | null;
+  high: DecimalString | null;
+  confidence: string | null;
+};
+
+type HealthReportResponse = {
+  report_date: string;
+  data_state: "available" | "empty";
+  total_outstanding: DecimalString;
+  overdue_outstanding: DecimalString;
+  disputed_subtotal: DecimalString;
+  aging: {
+    availability: "available" | "empty";
+    buckets: HealthReportAgingBucket[];
+    disputed_subtotal: DecimalString;
+  };
+  risk_distribution: Record<string, number>;
+  top_accounts: {
+    availability: "available" | "empty";
+    items: HealthReportTopAccount[];
+  };
+  expected_cash: {
+    next_7_days: HealthReportForecastWindow;
+    next_30_days: HealthReportForecastWindow;
+  };
 };
 
 type LoadState = "loading" | "loaded" | "error";
@@ -102,6 +179,12 @@ function isNullableDecimalString(
   return value === null || isDecimalString(value);
 }
 
+function isOptionalNullableDecimalString(
+  value: unknown,
+): value is DecimalString | null | undefined {
+  return value === undefined || isNullableDecimalString(value);
+}
+
 function isAvailability(value: unknown): value is Availability {
   return value === "available" || value === "unavailable";
 }
@@ -112,6 +195,28 @@ function isDashboardMetric(value: unknown): value is DashboardMetric {
     isAvailability(value.availability) &&
     isNullableDecimalString(value.value) &&
     (value.reason === null || typeof value.reason === "string")
+  );
+}
+
+function isRiskBucket(value: unknown): value is DashboardRiskBucket {
+  return (
+    isRecord(value) &&
+    typeof value.count === "number" &&
+    Number.isInteger(value.count) &&
+    value.count >= 0 &&
+    isDecimalString(value.exposure)
+  );
+}
+
+function isRiskDistribution(
+  value: unknown,
+): value is DashboardRiskDistribution {
+  return (
+    isRecord(value) &&
+    isRiskBucket(value.low) &&
+    isRiskBucket(value.medium) &&
+    isRiskBucket(value.high) &&
+    isRiskBucket(value.critical)
   );
 }
 
@@ -147,17 +252,23 @@ function isDashboardResponse(value: unknown): value is DashboardResponse {
     !isRecord(value.top_accounts) ||
     value.top_accounts.availability !== "available" ||
     value.top_accounts.ordering !== "overdue_amount_descending" ||
-    !Array.isArray(value.top_accounts.items)
+    !Array.isArray(value.top_accounts.items) ||
+    (value.risk_distribution !== undefined &&
+      value.risk_distribution !== null &&
+      !isRiskDistribution(value.risk_distribution))
   ) {
     return false;
   }
 
   const isForecastWindow = (window: unknown): boolean =>
     isRecord(window) &&
+    (window.availability === undefined || isAvailability(window.availability)) &&
     isNullableDecimalString(window.low) &&
     isNullableDecimalString(window.expected) &&
     isNullableDecimalString(window.high) &&
-    (window.confidence === null || typeof window.confidence === "string");
+    (window.confidence === null || typeof window.confidence === "string") &&
+    isOptionalNullableDecimalString(window.excluded_disputed_amount) &&
+    isOptionalNullableDecimalString(window.unforecasted_amount);
 
   return (
     isForecastWindow(value.expected_cash.next_7_days) &&
@@ -178,6 +289,56 @@ function isDashboardResponse(value: unknown): value is DashboardResponse {
         typeof account.customer_name === "string" &&
         isDecimalString(account.overdue_amount) &&
         isDecimalString(account.disputed_overdue_amount),
+    )
+  );
+}
+
+function isHealthReportResponse(value: unknown): value is HealthReportResponse {
+  if (
+    !isRecord(value) ||
+    typeof value.report_date !== "string" ||
+    (value.data_state !== "available" && value.data_state !== "empty") ||
+    !isDecimalString(value.total_outstanding) ||
+    !isDecimalString(value.overdue_outstanding) ||
+    !isDecimalString(value.disputed_subtotal) ||
+    !isRecord(value.aging) ||
+    !Array.isArray(value.aging.buckets) ||
+    !isRecord(value.risk_distribution) ||
+    !isRecord(value.top_accounts) ||
+    !Array.isArray(value.top_accounts.items) ||
+    !isRecord(value.expected_cash) ||
+    !isRecord(value.expected_cash.next_7_days) ||
+    !isRecord(value.expected_cash.next_30_days)
+  ) {
+    return false;
+  }
+
+  const isWindow = (window: unknown): boolean =>
+    isRecord(window) &&
+    isAvailability(window.availability) &&
+    isNullableDecimalString(window.low) &&
+    isNullableDecimalString(window.expected) &&
+    isNullableDecimalString(window.high);
+
+  return (
+    isWindow(value.expected_cash.next_7_days) &&
+    isWindow(value.expected_cash.next_30_days) &&
+    value.aging.buckets.every(
+      (bucket) =>
+        isRecord(bucket) &&
+        typeof bucket.key === "string" &&
+        isDecimalString(bucket.total) &&
+        isDecimalString(bucket.disputed_subtotal) &&
+        typeof bucket.account_count === "number" &&
+        typeof bucket.invoice_count === "number",
+    ) &&
+    value.top_accounts.items.every(
+      (account) =>
+        isRecord(account) &&
+        typeof account.customer_id === "string" &&
+        typeof account.customer_name === "string" &&
+        isDecimalString(account.overdue_exposure) &&
+        typeof account.priority === "number",
     )
   );
 }
@@ -222,11 +383,12 @@ function MoneyAmount({
   currency: string;
 }) {
   const exactAmount = `${currency} ${value}`;
+  const isArabicCurrency = /[\u0600-\u06FF]/.test(currency);
 
   return (
-    <span
+    <bdi
       className="dashboard-money"
-      dir="ltr"
+      dir={isArabicCurrency ? "rtl" : "ltr"}
       tabIndex={0}
       aria-label={exactAmount}
       data-exact={exactAmount}
@@ -235,12 +397,33 @@ function MoneyAmount({
       <span aria-hidden="true">
         {formatMoneyCompact(value, currency)}
       </span>
-    </span>
+    </bdi>
   );
 }
 
+const confidenceLabelKeys: Record<string, TranslationKey> = {
+  high: "dashboard.expectedCash.confidence.high",
+  medium: "dashboard.expectedCash.confidence.medium",
+  low: "dashboard.expectedCash.confidence.low",
+};
+
+function formatConfidenceLabel(
+  confidence: string | null,
+  t: (key: TranslationKey) => string,
+): { label: string; level: string | null } {
+  if (confidence === null) {
+    return { label: t("dashboard.notAvailable"), level: null };
+  }
+  const normalized = confidence.trim().toLowerCase();
+  const key = confidenceLabelKeys[normalized];
+  if (key) {
+    return { label: t(key), level: normalized };
+  }
+  return { label: confidence, level: null };
+}
+
 function formatBucketLabel(
-  bucket: DashboardResponse["aging"]["buckets"][number],
+  bucket: { key: string; lower_day: number | null; upper_day: number | null },
   t: (key: TranslationKey) => string,
 ): string {
   if (bucket.key === "Current") {
@@ -255,8 +438,23 @@ function formatBucketLabel(
   return `${bucket.lower_day}–${bucket.upper_day} ${t("dashboard.aging.days")}`;
 }
 
+const riskBucketMeta: Array<{
+  key: keyof DashboardRiskDistribution;
+  upperKey: string;
+  labelKey: TranslationKey;
+}> = [
+  {
+    key: "critical",
+    upperKey: "CRITICAL",
+    labelKey: "customers.riskLevel.critical",
+  },
+  { key: "high", upperKey: "HIGH", labelKey: "customers.riskLevel.high" },
+  { key: "medium", upperKey: "MEDIUM", labelKey: "customers.riskLevel.medium" },
+  { key: "low", upperKey: "LOW", labelKey: "customers.riskLevel.low" },
+];
+
 export default function ExecutiveDashboardPage() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const { status: authStatus, user, refreshSession } = useAuth();
   const [initialDates] = useState(defaultDateRange);
   const [draftDates, setDraftDates] = useState<DateRange>(initialDates);
@@ -266,20 +464,26 @@ export default function ExecutiveDashboardPage() {
   const [loadError, setLoadError] = useState<LoadError>("failed");
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [healthReportOpen, setHealthReportOpen] = useState(false);
+  const [healthReportState, setHealthReportState] = useState<
+    "idle" | "loading" | "loaded" | "error"
+  >("idle");
+  const [healthReport, setHealthReport] = useState<HealthReportResponse | null>(
+    null,
+  );
+  const refreshedOn401Ref = useRef<string | null>(null);
 
   const canViewDashboard =
     user?.role === "owner" || user?.role === "finance_manager";
 
   useEffect(() => {
-    if (
-      authStatus !== "authenticated" ||
-      !canViewDashboard
-    ) {
+    if (authStatus !== "authenticated" || !canViewDashboard) {
       return;
     }
 
     const controller = new AbortController();
     const dates = appliedDates;
+    const requestKey = `${dates.reportDate}|${dates.periodStart}|${dates.periodEnd}|${retryCount}`;
 
     async function loadDashboard() {
       const query = new URLSearchParams({
@@ -301,8 +505,11 @@ export default function ExecutiveDashboardPage() {
 
         if (response.status === 401) {
           setDashboard(null);
-          setLoadState("loading");
-          await refreshSession();
+          if (refreshedOn401Ref.current !== requestKey) {
+            refreshedOn401Ref.current = requestKey;
+            setLoadState("loading");
+            await refreshSession();
+          }
           if (!controller.signal.aborted) {
             setLoadError("unauthorized");
             setLoadState("error");
@@ -331,6 +538,7 @@ export default function ExecutiveDashboardPage() {
           return;
         }
 
+        refreshedOn401Ref.current = null;
         setDashboard(data);
         setLoadState("loaded");
       } catch {
@@ -368,17 +576,65 @@ export default function ExecutiveDashboardPage() {
       return;
     }
 
+    refreshedOn401Ref.current = null;
     setDateError(false);
     setDashboard(null);
+    setHealthReport(null);
+    setHealthReportState("idle");
+    setHealthReportOpen(false);
     setLoadState("loading");
     setAppliedDates({ ...draftDates });
   }
 
   const retryDashboard = useCallback(() => {
+    refreshedOn401Ref.current = null;
     setDashboard(null);
     setLoadState("loading");
     setRetryCount((current) => current + 1);
   }, []);
+
+  const toggleHealthReport = useCallback(async () => {
+    if (healthReportOpen) {
+      setHealthReportOpen(false);
+      return;
+    }
+    setHealthReportOpen(true);
+    if (healthReport && healthReport.report_date === appliedDates.reportDate) {
+      return;
+    }
+
+    setHealthReportState("loading");
+    try {
+      const response = await fetch(
+        `/bff/receivables/health-report?report_date=${encodeURIComponent(
+          appliedDates.reportDate,
+        )}`,
+        {
+          method: "GET",
+          cache: "no-store",
+          credentials: "same-origin",
+        },
+      );
+      if (response.status === 401) {
+        await refreshSession({ preserveOnUnauthorized: true });
+        setHealthReportState("error");
+        return;
+      }
+      if (!response.ok) {
+        setHealthReportState("error");
+        return;
+      }
+      const data: unknown = await response.json();
+      if (!isHealthReportResponse(data)) {
+        setHealthReportState("error");
+        return;
+      }
+      setHealthReport(data);
+      setHealthReportState("loaded");
+    } catch {
+      setHealthReportState("error");
+    }
+  }, [appliedDates.reportDate, healthReport, healthReportOpen, refreshSession]);
 
   const loadErrorKey = {
     forbidden: "dashboard.error.forbidden",
@@ -535,37 +791,43 @@ export default function ExecutiveDashboardPage() {
                             t("dashboard.na"),
                         )}
                       </p>
+                      <p className="dashboard-subtotal-note">
+                        {t("dashboard.metric.disputedOutstanding")}:{" "}
+                        <MoneyAmount
+                          value={dashboard.kpis.disputed_outstanding}
+                          currency={t("dashboard.currency")}
+                        />
+                      </p>
                     </article>
                     <article className="dashboard-card kpi">
                       <h2>{t("dashboard.metric.highRiskExposure")}</h2>
                       <p className="dashboard-value">
                         {dashboard.kpis.high_risk_exposure.availability === "available" &&
-                        dashboard.kpis.high_risk_exposure.value !== null
-                          ? <MoneyAmount
-                              value={dashboard.kpis.high_risk_exposure.value}
-                              currency={t("dashboard.currency")}
-                            />
-                          : t("dashboard.notAvailable")}
+                        dashboard.kpis.high_risk_exposure.value !== null ? (
+                          <MoneyAmount
+                            value={dashboard.kpis.high_risk_exposure.value}
+                            currency={t("dashboard.currency")}
+                          />
+                        ) : (
+                          t("dashboard.notAvailable")
+                        )}
                       </p>
                       <p className="dashboard-subtitle">
                         {t("dashboard.metric.subtitleHighRisk")}
                       </p>
                     </article>
-                    <article className="dashboard-card kpi">
+                    <article className="dashboard-card kpi kpi-adbt">
                       <h2>{t("dashboard.metric.adbt")}</h2>
-                      <p
-                        className="dashboard-value"
-                        dir={
-                          dashboard.kpis.adbt_days === null
-                            ? undefined
-                            : "ltr"
-                        }
-                      >
-                        {dashboard.kpis.adbt_days === null
-                          ? t("dashboard.notAvailable")
-                          : `${formatWholeDecimal(dashboard.kpis.adbt_days)} ${t(
+                      <p className="dashboard-value">
+                        {dashboard.kpis.adbt_days === null ? (
+                          t("dashboard.notAvailable")
+                        ) : (
+                          <bdi dir="ltr">
+                            {`${formatWholeDecimal(dashboard.kpis.adbt_days)} ${t(
                               "dashboard.days",
                             )}`}
+                          </bdi>
+                        )}
                       </p>
                       <p className="dashboard-subtitle">
                         {dashboard.kpis.dso.value === null
@@ -595,49 +857,146 @@ export default function ExecutiveDashboardPage() {
                                 : t("dashboard.expectedCash.thirtyDays")}
                             </h3>
                             {(() => {
-                              const window =
+                              const forecastWindow =
                                 days === 7
                                   ? dashboard.expected_cash.next_7_days
                                   : dashboard.expected_cash.next_30_days;
-                              const expected = window.expected;
+                              const expected = forecastWindow.expected;
+                              const windowAvailable =
+                                forecastWindow.availability !== undefined
+                                  ? forecastWindow.availability === "available"
+                                  : dashboard.expected_cash.availability ===
+                                    "available";
                               const available =
-                                dashboard.expected_cash.availability === "available" &&
-                                expected !== null;
+                                windowAvailable && expected !== null;
+                              const confidenceInfo = available
+                                ? formatConfidenceLabel(
+                                    forecastWindow.confidence,
+                                    t,
+                                  )
+                                : {
+                                    label: t("dashboard.notAvailable"),
+                                    level: null,
+                                  };
+                              const currency = t("dashboard.currency");
+                              const hasRange =
+                                available &&
+                                expected !== null &&
+                                forecastWindow.low !== null &&
+                                forecastWindow.high !== null;
 
                               return (
                                 <>
-                                  <p>
-                                    {available && expected !== null
-                                      ? <MoneyAmount
-                                          value={expected}
-                                          currency={t("dashboard.currency")}
-                                        />
-                                      : t("dashboard.notAvailable")}
+                                  <p className="dashboard-forecast-value">
+                                    {available && expected !== null ? (
+                                      <MoneyAmount
+                                        value={expected}
+                                        currency={currency}
+                                      />
+                                    ) : (
+                                      t("dashboard.notAvailable")
+                                    )}
                                   </p>
+                                  {hasRange &&
+                                    forecastWindow.low !== null &&
+                                    forecastWindow.high !== null &&
+                                    expected !== null && (
+                                      <ExpectedCashRangeBar
+                                        low={forecastWindow.low}
+                                        expected={expected}
+                                        high={forecastWindow.high}
+                                        lowLabel={t(
+                                          "dashboard.expectedCash.lowLabel",
+                                        )}
+                                        expectedLabel={t(
+                                          "dashboard.expectedCash.expectedLabel",
+                                        )}
+                                        highLabel={t(
+                                          "dashboard.expectedCash.highLabel",
+                                        )}
+                                        ariaLabel={t(
+                                          "dashboard.expectedCash.rangeBarLabel",
+                                        )
+                                          .replace(
+                                            "{low}",
+                                            formatMoneyCompact(
+                                              forecastWindow.low,
+                                              currency,
+                                            ),
+                                          )
+                                          .replace(
+                                            "{high}",
+                                            formatMoneyCompact(
+                                              forecastWindow.high,
+                                              currency,
+                                            ),
+                                          )
+                                          .replace(
+                                            "{expected}",
+                                            formatMoneyCompact(
+                                              expected,
+                                              currency,
+                                            ),
+                                          )}
+                                        rtl={locale === "ar"}
+                                      />
+                                    )}
                                   <p>
                                     {t("dashboard.expectedCash.range")}:{" "}
-                                    {available &&
-                                    window.low !== null &&
-                                    window.high !== null
-                                      ? <>
-                                          <MoneyAmount
-                                            value={window.low}
-                                            currency={t("dashboard.currency")}
-                                          />{" "}
-                                          –{" "}
-                                          <MoneyAmount
-                                            value={window.high}
-                                            currency={t("dashboard.currency")}
-                                          />
-                                        </>
-                                      : t("dashboard.notAvailable")}
+                                    {hasRange &&
+                                    forecastWindow.low !== null &&
+                                    forecastWindow.high !== null ? (
+                                      <>
+                                        <MoneyAmount
+                                          value={forecastWindow.low}
+                                          currency={currency}
+                                        />{" "}
+                                        –{" "}
+                                        <MoneyAmount
+                                          value={forecastWindow.high}
+                                          currency={currency}
+                                        />
+                                      </>
+                                    ) : (
+                                      t("dashboard.notAvailable")
+                                    )}
                                   </p>
-                                  <p>
+                                  <p className="dashboard-confidence-row">
                                     {t("dashboard.expectedCash.confidence")}:{" "}
-                                    {available && window.confidence !== null
-                                      ? window.confidence
-                                      : t("dashboard.notAvailable")}
+                                    {confidenceInfo.level ? (
+                                      <span
+                                        className="confidence-pill"
+                                        data-confidence={confidenceInfo.level}
+                                      >
+                                        {confidenceInfo.label}
+                                      </span>
+                                    ) : (
+                                      confidenceInfo.label
+                                    )}
                                   </p>
+                                  {forecastWindow.excluded_disputed_amount && (
+                                    <p className="dashboard-subtotal-note">
+                                      {t(
+                                        "dashboard.expectedCash.excludedDisputed",
+                                      )}
+                                      :{" "}
+                                      <MoneyAmount
+                                        value={
+                                          forecastWindow.excluded_disputed_amount
+                                        }
+                                        currency={t("dashboard.currency")}
+                                      />
+                                    </p>
+                                  )}
+                                  {forecastWindow.unforecasted_amount && (
+                                    <p className="dashboard-subtotal-note">
+                                      {t("dashboard.expectedCash.unforecasted")}:{" "}
+                                      <MoneyAmount
+                                        value={forecastWindow.unforecasted_amount}
+                                        currency={t("dashboard.currency")}
+                                      />
+                                    </p>
+                                  )}
                                 </>
                               );
                             })()}
@@ -648,8 +1007,26 @@ export default function ExecutiveDashboardPage() {
 
                     <section className="dashboard-card">
                       <h2>{t("dashboard.aging.title")}</h2>
-                      <div className="dashboard-table-scroll">
-                        <table>
+                      <AgingBarChart
+                        buckets={dashboard.aging.buckets.map((bucket) => ({
+                          key: bucket.key,
+                          label: formatBucketLabel(bucket, t),
+                          total: bucket.total,
+                          disputed: bucket.disputed,
+                        }))}
+                        currency={t("dashboard.currency")}
+                        ariaLabel={t("dashboard.aging.chartLabel")}
+                        totalLegend={t("dashboard.aging.legendTotal")}
+                        disputedLegend={t("dashboard.aging.legendDisputed")}
+                        rtl={locale === "ar"}
+                      />
+                      <div
+                        className="dashboard-table-scroll"
+                        role="region"
+                        aria-label={t("dashboard.aging.title")}
+                        tabIndex={0}
+                      >
+                        <table className="dashboard-table">
                           <thead>
                             <tr>
                               <th scope="col">{t("dashboard.aging.bucket")}</th>
@@ -686,13 +1063,47 @@ export default function ExecutiveDashboardPage() {
                     </section>
                   </div>
 
+                  {dashboard.risk_distribution && (() => {
+                    const riskDistribution = dashboard.risk_distribution;
+                    return (
+                      <section className="dashboard-card dashboard-section">
+                        <h2>{t("dashboard.riskDistribution.title")}</h2>
+                        <RiskDistributionChart
+                          tiers={riskBucketMeta.map(({ key, labelKey }) => {
+                            const bucket = riskDistribution[key];
+                            return {
+                              key,
+                              label: t(labelKey),
+                              count: bucket.count,
+                              accountsLabel: t(
+                                "dashboard.riskDistribution.accounts",
+                              ).replace(
+                                "{count}",
+                                formatNumber(bucket.count, locale),
+                              ),
+                              exposure: bucket.exposure,
+                            };
+                          })}
+                          currency={t("dashboard.currency")}
+                          ariaLabel={t("dashboard.riskDistribution.chartLabel")}
+                          rtl={locale === "ar"}
+                        />
+                      </section>
+                    );
+                  })()}
+
                   <section className="dashboard-card dashboard-section">
                     <h2>{t("dashboard.topAccounts.title")}</h2>
                     {dashboard.top_accounts.items.length === 0 ? (
                       <p>{t("dashboard.topAccounts.empty")}</p>
                     ) : (
-                      <div className="dashboard-table-scroll">
-                        <table>
+                      <div
+                        className="dashboard-table-scroll"
+                        role="region"
+                        aria-label={t("dashboard.topAccounts.title")}
+                        tabIndex={0}
+                      >
+                        <table className="dashboard-table">
                           <thead>
                             <tr>
                               <th scope="col">{t("dashboard.topAccounts.rank")}</th>
@@ -713,7 +1124,15 @@ export default function ExecutiveDashboardPage() {
                               .map((account, index) => (
                                 <tr key={account.customer_id}>
                                   <td>{index + 1}</td>
-                                  <th scope="row">{account.customer_name}</th>
+                                  <th scope="row">
+                                    <Link
+                                      href={`/customers/${encodeURIComponent(
+                                        account.customer_id,
+                                      )}`}
+                                    >
+                                      {account.customer_name}
+                                    </Link>
+                                  </th>
                                   <td>
                                     <MoneyAmount
                                       value={account.overdue_amount}
@@ -736,6 +1155,248 @@ export default function ExecutiveDashboardPage() {
                       </div>
                     )}
                   </section>
+
+                  <section className="dashboard-card dashboard-section">
+                    <div className="workspace-actions">
+                      <button
+                        type="button"
+                        className="workspace-btn-secondary"
+                        aria-expanded={healthReportOpen}
+                        onClick={() => void toggleHealthReport()}
+                      >
+                        {healthReportOpen
+                          ? t("dashboard.healthReport.hide")
+                          : t("dashboard.healthReport.toggle")}
+                      </button>
+                    </div>
+
+                    {healthReportOpen && (
+                      <div className="dashboard-health-report health-report-panel">
+                        <h2>{t("dashboard.healthReport.title")}</h2>
+                        {healthReportState === "loading" && (
+                          <p role="status" aria-live="polite">
+                            {t("dashboard.healthReport.loading")}
+                          </p>
+                        )}
+                        {healthReportState === "error" && (
+                          <p className="dashboard-error" role="alert">
+                            {t("dashboard.healthReport.error")}
+                          </p>
+                        )}
+                        {healthReportState === "loaded" && healthReport && (
+                          <>
+                            <p className="dashboard-subtotal-note">
+                              {t("dashboard.healthReport.asOf")}:{" "}
+                              <bdi dir="ltr">{healthReport.report_date}</bdi>
+                            </p>
+
+                            <div>
+                              <h3>{t("dashboard.riskDistribution.title")}</h3>
+                              <div className="dashboard-risk-grid">
+                                {riskBucketMeta.map(({ upperKey, labelKey }) => (
+                                  <div
+                                    key={upperKey}
+                                    className="dashboard-risk-card"
+                                  >
+                                    <strong>{t(labelKey)}</strong>
+                                    <span>
+                                      {t(
+                                        "dashboard.riskDistribution.accounts",
+                                      ).replace(
+                                        "{count}",
+                                        formatNumber(
+                                          healthReport.risk_distribution[
+                                            upperKey
+                                          ] ?? 0,
+                                          locale,
+                                        ),
+                                      )}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div>
+                              <h3>{t("dashboard.healthReport.agingSummary")}</h3>
+                              <div
+                                className="dashboard-table-scroll"
+                                role="region"
+                                aria-label={t(
+                                  "dashboard.healthReport.agingSummary",
+                                )}
+                                tabIndex={0}
+                              >
+                                <table className="dashboard-table">
+                                  <thead>
+                                    <tr>
+                                      <th scope="col">
+                                        {t("dashboard.aging.bucket")}
+                                      </th>
+                                      <th scope="col">
+                                        {t("dashboard.aging.total")}
+                                      </th>
+                                      <th scope="col">
+                                        {t("dashboard.aging.disputed")}
+                                      </th>
+                                      <th scope="col">
+                                        {t("dashboard.healthReport.agingSummary")}
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {healthReport.aging.buckets.map((bucket) => (
+                                      <tr key={bucket.key}>
+                                        <th scope="row">
+                                          {formatBucketLabel(bucket, t)}
+                                        </th>
+                                        <td>
+                                          <MoneyAmount
+                                            value={bucket.total}
+                                            currency={t("dashboard.currency")}
+                                          />
+                                        </td>
+                                        <td>
+                                          <MoneyAmount
+                                            value={bucket.disputed_subtotal}
+                                            currency={t("dashboard.currency")}
+                                          />
+                                        </td>
+                                        <td>
+                                          {t(
+                                            "dashboard.healthReport.accountsInvoices",
+                                          )
+                                            .replace(
+                                              "{accounts}",
+                                              formatNumber(
+                                                bucket.account_count,
+                                                locale,
+                                              ),
+                                            )
+                                            .replace(
+                                              "{invoices}",
+                                              formatNumber(
+                                                bucket.invoice_count,
+                                                locale,
+                                              ),
+                                            )}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+
+                            <div>
+                              <h3>{t("dashboard.healthReport.forecast")}</h3>
+                              <ul>
+                                <li>
+                                  {t("dashboard.expectedCash.sevenDays")}:{" "}
+                                  {healthReport.expected_cash.next_7_days
+                                    .availability === "available" &&
+                                  healthReport.expected_cash.next_7_days
+                                    .expected !== null ? (
+                                    <MoneyAmount
+                                      value={
+                                        healthReport.expected_cash.next_7_days
+                                          .expected
+                                      }
+                                      currency={t("dashboard.currency")}
+                                    />
+                                  ) : (
+                                    t("dashboard.healthReport.unavailable")
+                                  )}
+                                </li>
+                                <li>
+                                  {t("dashboard.expectedCash.thirtyDays")}:{" "}
+                                  {healthReport.expected_cash.next_30_days
+                                    .availability === "available" &&
+                                  healthReport.expected_cash.next_30_days
+                                    .expected !== null ? (
+                                    <MoneyAmount
+                                      value={
+                                        healthReport.expected_cash.next_30_days
+                                          .expected
+                                      }
+                                      currency={t("dashboard.currency")}
+                                    />
+                                  ) : (
+                                    t("dashboard.healthReport.unavailable")
+                                  )}
+                                </li>
+                              </ul>
+                            </div>
+
+                            {healthReport.top_accounts.items.length > 0 && (
+                              <div>
+                                <h3>
+                                  {t("dashboard.healthReport.topPriority")}
+                                </h3>
+                                <div
+                                  className="dashboard-table-scroll"
+                                  role="region"
+                                  aria-label={t(
+                                    "dashboard.healthReport.topPriority",
+                                  )}
+                                  tabIndex={0}
+                                >
+                                  <table className="dashboard-table">
+                                    <thead>
+                                      <tr>
+                                        <th scope="col">
+                                          {t("dashboard.topAccounts.customer")}
+                                        </th>
+                                        <th scope="col">
+                                          {t("dashboard.healthReport.priority")}
+                                        </th>
+                                        <th scope="col">
+                                          {t("dashboard.topAccounts.overdue")}
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {healthReport.top_accounts.items
+                                        .slice(0, 10)
+                                        .map((account) => (
+                                          <tr key={account.customer_id}>
+                                            <th scope="row">
+                                              <Link
+                                                href={`/customers/${encodeURIComponent(
+                                                  account.customer_id,
+                                                )}`}
+                                              >
+                                                {account.customer_name}
+                                              </Link>
+                                            </th>
+                                            <td>
+                                              <bdi dir="ltr">
+                                                {formatNumber(
+                                                  account.priority,
+                                                  locale,
+                                                )}
+                                              </bdi>
+                                            </td>
+                                            <td>
+                                              <MoneyAmount
+                                                value={account.overdue_exposure}
+                                                currency={t(
+                                                  "dashboard.currency",
+                                                )}
+                                              />
+                                            </td>
+                                          </tr>
+                                        ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </section>
                 </>
               )}
             </>
@@ -745,4 +1406,3 @@ export default function ExecutiveDashboardPage() {
     </>
   );
 }
-

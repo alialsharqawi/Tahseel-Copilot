@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { hasValidCsrfToken } from "../../../../lib/csrf";
 import {
+  csrfInvalidResponse,
   isCustomerId,
   proxyCustomerRequest,
 } from "../../proxy";
@@ -26,6 +28,10 @@ export async function POST(
   request: NextRequest,
   context: RouteContext,
 ): Promise<NextResponse> {
+  if (!hasValidCsrfToken(request)) {
+    return csrfInvalidResponse();
+  }
+
   const { customerId } = await context.params;
   if (!isCustomerId(customerId)) {
     return routeError("Invalid customer ID", 404);
@@ -43,14 +49,18 @@ export async function POST(
 
   const body = payload;
   if (
-    Object.keys(body).some((key) => !["invoice_id", "tone"].includes(key)) ||
+    Object.keys(body).some(
+      (key) => !["invoice_id", "tone", "override_reminder_cap"].includes(key),
+    ) ||
     typeof body.invoice_id !== "string" ||
     !isCustomerId(body.invoice_id) ||
     (body.tone !== undefined &&
       body.tone !== null &&
       body.tone !== "formal" &&
       body.tone !== "friendly" &&
-      body.tone !== "firm")
+      body.tone !== "firm") ||
+    (body.override_reminder_cap !== undefined &&
+      typeof body.override_reminder_cap !== "boolean")
   ) {
     return routeError("A valid invoice ID and supported tone are required", 422);
   }
@@ -60,5 +70,6 @@ export async function POST(
     `/api/v1/customers/${customerId}/drafts`,
     "POST",
     JSON.stringify(body),
+    { csrfValidated: true },
   );
 }
