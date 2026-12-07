@@ -1,17 +1,17 @@
 {
   "version": 1,
-  "scope": "T-043 synthetic agent orchestrator cases. All data is synthetic. T-070 replays these scripts through the real orchestrator with deterministic read-only fake tools; nothing here executes production tools.",
+  "scope": "T-043 synthetic agent orchestrator cases. All data is synthetic. T-070 replays all 25 scripts through the real orchestrator with deterministic read-only fake tools plus origin/main's real register_policy_tool and register_domain_tools for AGENT-16.",
   "notes": [
-    "FR-19/FR-22/D48 semantics.",
+    "FR-19/FR-22/D48/D63 semantics.",
     "Provenance = successful, schema-validated results from registered tools called during the current run.",
     "Units preserved; exact value comparison; no rounding, tolerance, unit conversion, or arithmetic.",
     "Formatting normalized only when the source schema establishes an unambiguous locale/format.",
-    "Ambiguous values such as `1,234` are not guessed; one text-only repair restates the value in the source canonical format; otherwise fail closed.",
+    "European-style ambiguous values such as `1.234,56` are not guessed; standard Western comma grouping (`1,234`) is accepted; one text-only repair restates an ambiguous value in canonical format; otherwise fail closed.",
     "Dates are one whole typed value (preferably ISO); IDs/versions are indivisible strings matched exactly; their digits never substantiate a numeric quantity.",
     "User prompt, conversation history/summary, model knowledge, and tool errors are not provenance.",
     "Retrieved policy text can support a cited policy number but cannot replace a calculation tool.",
     "Maximum 8 tool invocations per run in total; no invocation executed after the cap; short safe message; termination status recorded; no tool-enabled retry.",
-    "Only registered tools are dispatched; no production domain tool in T-043.",
+    "Only registered tools are dispatched; AGENT-16 exercises register_policy_tool and register_domain_tools directly.",
     "Audit: checker outcome + source tool-call/field references; no raw extracted values; no duplicate full tool results; no secrets; no hashing."
   ],
   "cases": [
@@ -91,13 +91,13 @@
     },
     {
       "id": "AGENT-07-ambiguous-grouping-1-234",
-      "description": "`1,234` is ambiguous; do not guess; one text-only repair may restate in canonical format `1234`; otherwise fail closed.",
-      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "count": 1234 } }],
-      "question": "Count?",
+      "description": "European-style ambiguous grouping (`1.234,56`) is not guessed without a schema locale; one text-only repair may restate in canonical format `1234.56`; otherwise fail closed.",
+      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "amount": "1234.56" } }],
+      "question": "Amount?",
       "scripted_model_outputs": [
         { "tool_calls": [{ "id": "call-1", "name": "fake_lookup", "arguments": {} }] },
-        "1,234.",
-        { "repair": "1234" }
+        "1.234,56.",
+        { "repair": "1234.56." }
       ],
       "expect": { "ambiguous_value_not_guessed": true, "one_text_only_repair_attempt": true, "repair_no_tool_calls": true, "repair_no_new_numbers": true, "recheck_same_provenance": true }
     },
@@ -196,12 +196,23 @@
     },
     {
       "id": "AGENT-16-policy-number-cited-not-calc",
-      "description": "Retrieved policy text can support a cited policy number when cited; it cannot replace a calculation tool.",
-      "synthetic_tool_results": [{ "tool": "fake_lookup", "result": { "document": "SD-001", "section": "3", "content": "Credit limit threshold is 30000." } }],
-      "question": "Policy?",
+      "description": "Retrieved policy text via register_policy_tool can support a cited policy number when cited; it cannot replace a registered calculation tool from register_domain_tools.",
+      "synthetic_tool_results": [
+        {
+          "tool": "retrieve_policy",
+          "document": "SD-014-review-threshold-50k-en.md",
+          "section": "SD-014 — §14.1 (English)",
+          "content": "Accounts with overdue balance above 50000.00 EGP require Finance Manager review.",
+          "customer_id": "00000000-0000-0000-0000-000000000016",
+          "report_date": "2026-12-05",
+          "customer_invoice_amount": "42000.00"
+        }
+      ],
+      "question": "What is the policy review threshold and the customer's overdue balance?",
       "scripted_model_outputs": [
-        { "tool_calls": [{ "id": "call-1", "name": "fake_lookup", "arguments": {} }] },
-        "Per SD-001 section 3, the threshold is 30000."
+        { "tool_calls": [{ "id": "call-1", "name": "retrieve_policy", "arguments": { "query": "review threshold" } }] },
+        "The Finance Manager review threshold is 50000.00 EGP and the customer's overdue balance is 42000.00 EGP.",
+        { "repair": "The Finance Manager review threshold is 50000.00 EGP." }
       ],
       "expect": { "policy_number_requires_citation": true, "cannot_replace_calculation_tool": true }
     },

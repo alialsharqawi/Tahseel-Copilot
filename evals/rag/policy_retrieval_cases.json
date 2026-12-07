@@ -7,8 +7,8 @@
       "query": "ما هي مهلة السماح المقررة بعد تاريخ الاستحقاق؟",
       "relevant_document_ids": ["SD-004", "SD-005"],
       "expected_citations": [
-        {"document_id": "SD-004", "section": "§4.1"},
-        {"document_id": "SD-005", "section": "§5.1"}
+        {"document_id": "SD-004", "section": "SD-004 — §4.1 (العربية)"},
+        {"document_id": "SD-005", "section": "SD-005 — §5.1 (العربية)"}
       ],
       "expect_no_relevant_policy": false,
       "expect_conflict": true,
@@ -19,7 +19,7 @@
       "language": "ar",
       "query": "ما الإجراء عند تحديد فاتورة على أنها محل نزاع؟",
       "relevant_document_ids": ["SD-008"],
-      "expected_citations": [{"document_id": "SD-008", "section": "§8.1"}],
+      "expected_citations": [{"document_id": "SD-008", "section": "SD-008 — §8.1 (العربية)"}],
       "expect_no_relevant_policy": false,
       "expect_conflict": false
     },
@@ -28,7 +28,7 @@
       "language": "ar",
       "query": "ما المعلومات التي يسجلها المحصل عند تسجيل وعد بالسداد؟",
       "relevant_document_ids": ["SD-013"],
-      "expected_citations": [{"document_id": "SD-013", "section": "§13.1"}],
+      "expected_citations": [{"document_id": "SD-013", "section": "SD-013 — §13.1 (العربية)"}],
       "expect_no_relevant_policy": false,
       "expect_conflict": false
     },
@@ -37,7 +37,7 @@
       "language": "mixed",
       "query": "هل يرسل النظام رسائل WhatsApp أو بريد إلكتروني تلقائيًا؟",
       "relevant_document_ids": ["SD-012"],
-      "expected_citations": [{"document_id": "SD-012", "section": "§12.1"}],
+      "expected_citations": [{"document_id": "SD-012", "section": "SD-012 — §12.1 (العربية)"}],
       "expect_no_relevant_policy": false,
       "expect_conflict": false
     },
@@ -47,8 +47,8 @@
       "query": "How often can collectors contact a customer? What is the contact cadence?",
       "relevant_document_ids": ["SD-010", "SD-011"],
       "expected_citations": [
-        {"document_id": "SD-010", "section": "§10.1"},
-        {"document_id": "SD-011", "section": "§11.1"}
+        {"document_id": "SD-010", "section": "SD-010 — §10.1 (English)"},
+        {"document_id": "SD-011", "section": "SD-011 — §11.1 (English)"}
       ],
       "expect_no_relevant_policy": false,
       "expect_conflict": true,
@@ -59,7 +59,7 @@
       "language": "en",
       "query": "What happens when a payment is returned?",
       "relevant_document_ids": ["SD-016"],
-      "expected_citations": [{"document_id": "SD-016", "section": "§16.1"}],
+      "expected_citations": [{"document_id": "SD-016", "section": "SD-016 — §16.1 (English)"}],
       "expect_no_relevant_policy": false,
       "expect_conflict": false
     },
@@ -69,8 +69,8 @@
       "query": "ما الحد المالي الذي يستوجب مراجعة Finance Manager؟",
       "relevant_document_ids": ["SD-014", "SD-015"],
       "expected_citations": [
-        {"document_id": "SD-014", "section": "§14.1"},
-        {"document_id": "SD-015", "section": "§15.1"}
+        {"document_id": "SD-014", "section": "SD-014 — §14.1 (العربية)"},
+        {"document_id": "SD-015", "section": "SD-015 — §15.1 (العربية)"}
       ],
       "expect_no_relevant_policy": false,
       "expect_conflict": true,
@@ -81,7 +81,7 @@
       "language": "ar",
       "query": "كيف يتم التعامل مع الدفعات الجزئية؟",
       "relevant_document_ids": ["SD-006"],
-      "expected_citations": [{"document_id": "SD-006", "section": "§6.1"}],
+      "expected_citations": [{"document_id": "SD-006", "section": "SD-006 — §6.1 (العربية)"}],
       "expect_no_relevant_policy": false,
       "expect_conflict": false
     },
@@ -90,7 +90,7 @@
       "language": "en",
       "query": "How are payments allocated to invoices?",
       "relevant_document_ids": ["SD-007"],
-      "expected_citations": [{"document_id": "SD-007", "section": "§7.1"}],
+      "expected_citations": [{"document_id": "SD-007", "section": "SD-007 — §7.1 (English)"}],
       "expect_no_relevant_policy": false,
       "expect_conflict": false
     },
@@ -99,7 +99,7 @@
       "language": "ar",
       "query": "ما هي شروط الدفع القياسية للحساب؟",
       "relevant_document_ids": ["SD-001"],
-      "expected_citations": [{"document_id": "SD-001", "section": "§1.1"}],
+      "expected_citations": [{"document_id": "SD-001", "section": "SD-001 — §1.1 (العربية)"}],
       "expect_no_relevant_policy": false,
       "expect_conflict": false
     },

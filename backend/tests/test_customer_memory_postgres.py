@@ -158,7 +158,7 @@ def test_persisted_payments_recalculate_promise_status_without_get_writes(
     assert views[0].status == "kept"
     assert views[0].resolved_at == datetime(2026, 12, 2, tzinfo=timezone.utc)
     assert promise.status == "broken"
-    assert promise.resolved_at is None
+    assert promise.resolved_at == datetime(2026, 12, 2, tzinfo=timezone.utc)
 
     second_payment.amount = Decimal("50.00")
     database_session.flush()
@@ -201,7 +201,7 @@ def test_persisted_payments_recalculate_promise_status_without_get_writes(
     stored = database_session.get(PromiseToPay, promise.id)
     assert stored is promise
     assert stored.status == "broken"
-    assert stored.resolved_at is None
+    assert stored.resolved_at == datetime(2026, 12, 2, tzinfo=timezone.utc)
 
 
 def test_tenant_specific_promise_grace_period_is_used(

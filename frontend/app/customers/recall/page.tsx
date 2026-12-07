@@ -11,6 +11,8 @@ import Link from "next/link";
 
 import { Shell } from "../../components/shell";
 import { useAuth } from "../../components/auth-provider";
+import type { TranslationKey } from "../../i18n/dictionaries";
+import { formatDate } from "../../i18n/formatters";
 import { useLocale } from "../../i18n/locale-provider";
 
 type Customer = { id: string; name: string };
@@ -22,7 +24,11 @@ type UsedMemory = {
   created_at: string;
   citation: { type: "customer_note"; note_id: string };
 };
-type Answer = { answer: string; memories_used: UsedMemory[] };
+type Answer = {
+  answer: string;
+  status?: string;
+  memories_used: UsedMemory[];
+};
 
 class CustomerRequestError extends Error {
   constructor(readonly status: number) {
@@ -55,6 +61,7 @@ function isAnswer(value: unknown, customerId: string): value is Answer {
   if (
     !isRecord(value) ||
     typeof value.answer !== "string" ||
+    (value.status !== undefined && typeof value.status !== "string") ||
     !Array.isArray(value.memories_used)
   ) {
     return false;
@@ -79,6 +86,19 @@ function isAnswer(value: unknown, customerId: string): value is Answer {
   });
 }
 
+function answerStatusWarningKey(status: string | undefined): TranslationKey | null {
+  if (!status || status === "completed") {
+    return null;
+  }
+  if (status === "tool_limit_exceeded") {
+    return "customers.recall.statusToolLimit";
+  }
+  if (status === "unverified_numbers") {
+    return "customers.recall.statusUnverified";
+  }
+  return "customers.recall.statusFailed";
+}
+
 export default function CustomersPage() {
   const { status, user, refreshSession } = useAuth();
   const { locale, t } = useLocale();
@@ -89,7 +109,7 @@ export default function CustomersPage() {
   const [loadingCustomers, setLoadingCustomers] = useState(true);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<
-    "load" | "ask" | "forbidden" | null
+    "load" | "ask" | "forbidden" | "csrf" | "unauthorized" | null
   >(null);
   const askRequestId = useRef(0);
   const activeAskController = useRef<AbortController | null>(null);
@@ -121,7 +141,11 @@ export default function CustomersPage() {
           : (data[0]?.id ?? ""),
       );
     } catch (requestError) {
-      if (requestError instanceof CustomerRequestError && requestError.status === 401) {
+      if (
+        requestError instanceof CustomerRequestError &&
+        requestError.status === 401
+      ) {
+        setError("unauthorized");
         await refreshSession();
       } else {
         setError(
@@ -151,7 +175,13 @@ export default function CustomersPage() {
             : (data[0]?.id ?? ""),
         );
       } catch (requestError) {
-        if (requestError instanceof CustomerRequestError && requestError.status === 401) {
+        if (
+          requestError instanceof CustomerRequestError &&
+          requestError.status === 401
+        ) {
+          if (active) {
+            setError("unauthorized");
+          }
           await refreshSession();
         } else if (active) {
           setError(
@@ -181,8 +211,13 @@ export default function CustomersPage() {
 
   async function askAgent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!selectedCustomer || asking) return;
+
     const csrfToken = readCsrfToken();
-    if (!selectedCustomer || !csrfToken || asking) return;
+    if (!csrfToken) {
+      setError("csrf");
+      return;
+    }
 
     const requestId = ++askRequestId.current;
     const controller = new AbortController();
@@ -210,11 +245,14 @@ export default function CustomersPage() {
       );
       if (requestId !== askRequestId.current) return;
       if (response.status === 401) {
-        await refreshSession();
+        setError("unauthorized");
+        await refreshSession({ preserveOnUnauthorized: true });
         return;
       }
       if (response.status === 403) {
-        setError("forbidden");
+        const csrfInvalid =
+          response.headers.get("x-tahseel-error-code") === "csrf_invalid";
+        setError(csrfInvalid ? "csrf" : "forbidden");
         return;
       }
       const data: unknown = await response.json();
@@ -235,25 +273,49 @@ export default function CustomersPage() {
   }
 
   if (status === "loading") {
-    return <section className="dashboard-message" role="status">{t("auth.session.loading")}</section>;
+    return (
+      <section className="dashboard-message" role="status">
+        {t("auth.session.loading")}
+      </section>
+    );
   }
   if (status === "unauthenticated") {
-    return <section className="dashboard-message"><p>{t("dashboard.authRequired")}</p><Link href="/">{t("dashboard.signIn")}</Link></section>;
+    return (
+      <section className="dashboard-message">
+        <p>{t("dashboard.authRequired")}</p>
+        <Link href="/">{t("dashboard.signIn")}</Link>
+      </section>
+    );
   }
   if (status !== "authenticated") {
-    return <section className="dashboard-message" role="alert">{t("auth.session.error")}</section>;
+    return (
+      <section className="dashboard-message" role="alert">
+        {t("auth.session.error")}
+      </section>
+    );
   }
+
+  const warningKey = answer ? answerStatusWarningKey(answer.status) : null;
 
   return (
     <Shell role={user?.role ?? "collector"} title="customers.recall.title">
       <section className="memory-workspace" aria-busy={loadingCustomers || asking}>
+        <p>
+          <Link className="customer-back-link" href="/customers">
+            {t("customers.recall.back")}
+          </Link>
+        </p>
         {loadingCustomers ? (
           <p role="status">{t("customers.recall.loading")}</p>
         ) : error === "load" ? (
           <div className="dashboard-message" role="alert">
             <p>{t("customers.loadError")}</p>
-            <button type="button" onClick={() => void loadCustomers()}>{t("auth.session.retry")}</button>
+            <button type="button" onClick={() => void loadCustomers()}>
+              {t("auth.session.retry")}
+            </button>
           </div>
+        ) : customers.length === 0 && error === "unauthorized" ? (
+          <p role="alert">{t("customers.recall.unauthorized")}</p>
         ) : customers.length === 0 && error === "forbidden" ? (
           <p role="alert">{t("customers.accessDenied")}</p>
         ) : customers.length === 0 ? (
@@ -276,9 +338,13 @@ export default function CustomersPage() {
                   }}
                   required
                 >
-                  <option value="" disabled>{t("customers.selectPlaceholder")}</option>
+                  <option value="" disabled>
+                    {t("customers.selectPlaceholder")}
+                  </option>
                   {customers.map((customer) => (
-                    <option key={customer.id} value={customer.id}>{customer.name}</option>
+                    <option key={customer.id} value={customer.id}>
+                      {customer.name}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -299,13 +365,32 @@ export default function CustomersPage() {
               </button>
             </form>
 
-            {asking && <p role="status" aria-live="polite">{t("customers.asking")}</p>}
+            {asking && (
+              <p role="status" aria-live="polite">
+                {t("customers.asking")}
+              </p>
+            )}
+            {error === "csrf" && (
+              <p role="alert">{t("customers.recall.csrfError")}</p>
+            )}
+            {error === "unauthorized" && (
+              <p role="alert">{t("customers.recall.unauthorized")}</p>
+            )}
             {error === "ask" && <p role="alert">{t("customers.askError")}</p>}
-            {error === "forbidden" && <p role="alert">{t("customers.accessDenied")}</p>}
+            {error === "forbidden" && (
+              <p role="alert">{t("customers.accessDenied")}</p>
+            )}
             {answer && (
               <section className="memory-answer" aria-live="polite">
                 <h2>{t("customers.answer")}</h2>
-                <p className="memory-answer-text" dir="auto">{answer.answer}</p>
+                {warningKey && (
+                  <p className="customer-ai-review" role="alert">
+                    {t(warningKey)}
+                  </p>
+                )}
+                <p className="memory-answer-text" dir="auto">
+                  {answer.answer}
+                </p>
                 <div className="memory-sources">
                   <h3>{t("customers.memoriesUsed")}</h3>
                   {answer.memories_used.length === 0 ? (
@@ -317,12 +402,16 @@ export default function CustomersPage() {
                           <blockquote dir="auto">{memory.text}</blockquote>
                           <p>
                             <time dateTime={memory.created_at}>
-                              {new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(memory.created_at))}
+                              {formatDate(new Date(memory.created_at), locale)}
                             </time>
                             <span className="memory-citation">
                               {" · "}
                               <a href={`#note-${memory.id}`}>
-                                {memory.citation.type}: {memory.citation.note_id}
+                                {memory.citation.type === "customer_note"
+                                  ? t("customers.recall.citationType.customerNote")
+                                  : memory.citation.type}
+                                :{" "}
+                                <bdi dir="ltr">{memory.citation.note_id}</bdi>
                               </a>
                             </span>
                           </p>

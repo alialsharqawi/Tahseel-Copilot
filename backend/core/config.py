@@ -23,6 +23,14 @@ def get_database_url() -> str:
     return database_url.strip()
 
 
+def get_app_database_url() -> str:
+    """Return the least-privilege runtime URL, falling back to DATABASE_URL."""
+    app_database_url = os.getenv("APP_DATABASE_URL", "")
+    if app_database_url and app_database_url.strip():
+        return app_database_url.strip()
+    return get_database_url()
+
+
 def get_auth_secret_key() -> str:
     """Return the signing key for bearer tokens without altering secret characters."""
     secret_key = os.getenv("APP_SECRET_KEY", "")

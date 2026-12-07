@@ -41,7 +41,9 @@ class TenantAccessStub:
         model: type[object],
         *conditions: object,
         limit: int | None = None,
+        for_update: bool = False,
     ) -> list[object]:
+        _ = for_update
         records = [
             record
             for record in self.records.get(model, {}).values()
@@ -79,9 +81,13 @@ class TenantAccessStub:
 class SessionStub:
     def __init__(self) -> None:
         self.commits = 0
+        self.rollbacks = 0
 
     def commit(self) -> None:
         self.commits += 1
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
 
     def refresh(self, _record: object) -> None:
         return None
@@ -281,6 +287,45 @@ def test_policy_rule_create_accepts_an_existing_source_section() -> None:
     assert created.confirmed_by is None
     assert created.confirmed_at is None
     assert [entry.action for entry in access.list(AuditLog)] == ["policy_rule.create"]
+
+
+def test_policy_rule_create_matches_hierarchical_chunk_section_strictly() -> None:
+    tenant_id = uuid4()
+    actor_id = uuid4()
+    access = TenantAccessStub(tenant_id)
+    document = _document(tenant_id)
+    access.records.setdefault(Document, {})[document.id] = document
+    en_chunk = _chunk(tenant_id, document.id, "SD-009 — §9.1 (English)")
+    ar_chunk = _chunk(tenant_id, document.id, "SD-009 — §9.1 (العربية)")
+    access.records.setdefault(DocumentChunk, {})[en_chunk.id] = en_chunk
+    access.records[DocumentChunk][ar_chunk.id] = ar_chunk
+    service = TenantConfigurationService(access)
+
+    # Standalone section reference matches enriched hierarchical chunk sections.
+    created_short = service.create_policy_rule(
+        actor_id,
+        _policy_payload(document.id).model_copy(update={"source_section": "§9.1"}),
+    )
+    assert created_short.source_section == "§9.1"
+
+    # Full hierarchical section string also matches exactly.
+    created_full = service.create_policy_rule(
+        actor_id,
+        _policy_payload(document.id).model_copy(
+            update={"source_section": "SD-009 — §9.1 (English)"}
+        ),
+    )
+    assert created_full.source_section == "SD-009 — §9.1 (English)"
+
+    # Prefix/partial and nonexistent sections remain strictly rejected.
+    for invalid_section in ("§9", "§9.10", "§99.9"):
+        with pytest.raises(ValueError, match="Source section not found"):
+            service.create_policy_rule(
+                actor_id,
+                _policy_payload(document.id).model_copy(
+                    update={"source_section": invalid_section}
+                ),
+            )
 
 
 def test_policy_rule_create_update_and_confirmation_are_audited() -> None:

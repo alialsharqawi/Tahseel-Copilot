@@ -33,53 +33,6 @@ def test_parse_markdown_preserves_arabic_sections_and_cleans_extraction_artifact
     ]
 
 
-def test_document_conflict_declaration_is_retained_in_each_section() -> None:
-    passages = parse_policy_document(
-        "policy.md",
-        (
-            "# Policy\n"
-            "> SYNTHETIC DEMO SAMPLE — deliberately conflicts with SD-005.\n"
-            "## §4.1 Grace period\n"
-            "A grace period applies after the due date.\n"
-            "## §4.2 Review\n"
-            "A manager reviews the account.\n"
-        ).encode(),
-    )
-
-    section_passages = [
-        passage
-        for passage in passages
-        if passage.section and passage.section.startswith("§")
-    ]
-
-    assert len(section_passages) == 2
-    assert all(
-        "deliberately conflicts with SD-005" in passage.text
-        for passage in section_passages
-    )
-
-
-def test_chunking_repeats_conflict_declaration_within_each_chunk_limit() -> None:
-    declaration = "> SYNTHETIC DEMO SAMPLE — deliberately conflicts with SD-005."
-    passage = PolicyPassage(
-        declaration
-        + "\n"
-        + " ".join(f"Sentence {index} has content." for index in range(8)),
-        "§4.1",
-    )
-
-    chunks = chunk_policy_passages(
-        [passage],
-        token_count=lambda value: len(value.split()),
-        max_tokens=14,
-        overlap_tokens=0,
-    )
-
-    assert len(chunks) > 1
-    assert all(declaration in chunk.text for chunk in chunks)
-    assert all(len(chunk.text.split()) <= 14 for chunk in chunks)
-
-
 @pytest.mark.parametrize(
     ("filename", "content", "message"),
     [

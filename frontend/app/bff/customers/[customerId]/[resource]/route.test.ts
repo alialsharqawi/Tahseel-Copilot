@@ -129,19 +129,45 @@ describe("customer resource BFF routes", () => {
     },
   );
 
-  it("requires CSRF validation before forwarding memory writes", async () => {
+  it("requires CSRF validation before parsing JSON or forwarding memory writes", async () => {
     mockHasValidCsrfToken.mockReturnValue(false);
 
     const response = await POST(
       createRequest("notes", "POST", {
         token: "valid-token",
-        body: JSON.stringify({ text: "Follow-up" }),
+        body: "{not-valid-json",
       }),
       { params: Promise.resolve({ customerId, resource: "notes" }) },
     );
 
     expect(response.status).toBe(403);
     expect(response.headers.get("x-tahseel-error-code")).toBe("csrf_invalid");
+    expect(mockFetchBackend).not.toHaveBeenCalled();
+  });
+
+  it("rejects unexpected extra keys in notes, call-results, and promises with 422", async () => {
+    const noteExtra = await POST(
+      createRequest("notes", "POST", {
+        token: "valid-token",
+        body: JSON.stringify({ text: "Follow-up", extra: "bad" }),
+      }),
+      { params: Promise.resolve({ customerId, resource: "notes" }) },
+    );
+    const promiseExtra = await POST(
+      createRequest("promises", "POST", {
+        token: "valid-token",
+        body: JSON.stringify({
+          invoice_id: "472ce490-3471-4f5f-87fd-76a519639e59",
+          promised_amount: "500.00",
+          promise_date: "2026-12-10",
+          tenant_id: "injected",
+        }),
+      }),
+      { params: Promise.resolve({ customerId, resource: "promises" }) },
+    );
+
+    expect(noteExtra.status).toBe(422);
+    expect(promiseExtra.status).toBe(422);
     expect(mockFetchBackend).not.toHaveBeenCalled();
   });
 

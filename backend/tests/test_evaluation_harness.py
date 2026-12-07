@@ -1,15 +1,23 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from evals.rag.evaluate_policy_retrieval import _retrieval_failures
-from evals.rag.evaluate_policy_retrieval import _has_exact_citations
-from evals.rag.evaluate_policy_retrieval import _validate_dataset
-from evals.run_evaluations import (
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from evals.rag.evaluate_policy_retrieval import (  # noqa: E402
+    _has_exact_citations,
+    _load_no_policy_questions,
+    _retrieval_failures,
+    _validate_dataset,
+)
+from evals.run_evaluations import (  # noqa: E402
     _AGENT_EXPECTATION_COVERAGE,
     _AGENT_TESTS,
     _BLOCKED_AGENT_CASES,
@@ -24,8 +32,6 @@ from evals.run_evaluations import (
     exit_code_for_status,
     write_result,
 )
-
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_result_metadata_records_source_and_embedding_revision(
@@ -52,7 +58,7 @@ def test_agent_and_safety_datasets_have_no_uncovered_or_duplicate_cases() -> Non
     assert {case["id"] for case in agent_cases} == (
         set(_AGENT_TESTS) | set(_BLOCKED_AGENT_CASES)
     )
-    assert len(safety_cases) == 6
+    assert len(safety_cases) == 7
     assert {case["id"] for case in safety_cases} == set(_SAFETY_TESTS)
     assert all(case.get("expect") for case in agent_cases)
     assert {
@@ -129,12 +135,17 @@ def test_ar001_labels_both_conflicting_policies_and_citations() -> None:
     assert ar001["query"] == "ما هي مهلة السماح المقررة بعد تاريخ الاستحقاق؟"
     assert ar001["relevant_document_ids"] == ["SD-004", "SD-005"]
     assert ar001["expected_citations"] == [
-        {"document_id": "SD-004", "section": "§4.1"},
-        {"document_id": "SD-005", "section": "§5.1"},
+        {"document_id": "SD-004", "section": "SD-004 — §4.1 (العربية)"},
+        {"document_id": "SD-005", "section": "SD-005 — §5.1 (العربية)"},
     ]
     assert ar001["expect_no_relevant_policy"] is False
     assert ar001["expect_conflict"] is True
     assert ar001["expected_conflict_document_ids"] == ["SD-004", "SD-005"]
+
+    np_questions = _load_no_policy_questions()
+    assert [item["id"] for item in np_questions] == [
+        f"NP-{index:03d}" for index in range(1, 11)
+    ]
 
 
 def test_rag_dataset_rejects_missing_conflict_sources() -> None:
@@ -173,7 +184,7 @@ def test_rag_grader_checks_retrieval_citations_no_match_and_conflicts() -> None:
         _retrieval_failures(
             ordinary,
             no_policy_found=False,
-            citations={("SD-008", "§8.1")},
+            citations={("SD-008", "SD-008 — §8.1 (العربية)")},
             conflict_detected=False,
             conflict_documents=set(),
             relevant_hit=True,
@@ -195,7 +206,10 @@ def test_rag_grader_checks_retrieval_citations_no_match_and_conflicts() -> None:
         _retrieval_failures(
             conflict,
             no_policy_found=False,
-            citations={("SD-014", "§14.1"), ("SD-015", "§15.1")},
+            citations={
+                ("SD-014", "SD-014 — §14.1 (العربية)"),
+                ("SD-015", "SD-015 — §15.1 (العربية)"),
+            },
             conflict_detected=True,
             conflict_documents={"SD-014", "SD-015"},
             relevant_hit=True,
@@ -205,19 +219,19 @@ def test_rag_grader_checks_retrieval_citations_no_match_and_conflicts() -> None:
     assert _retrieval_failures(
         conflict,
         no_policy_found=False,
-        citations={("SD-014", "§14.1")},
+        citations={("SD-014", "SD-014 — §14.1 (العربية)")},
         conflict_detected=False,
         conflict_documents={"SD-014"},
         relevant_hit=True,
     )
 
     assert _has_exact_citations(
-        [{"document_id": "SD-008", "section": "§8.1"}],
-        [{"document_id": "SD-008", "section": "§8.1"}],
+        [{"document_id": "SD-008", "section": "SD-008 — §8.1 (العربية)"}],
+        [{"document_id": "SD-008", "section": "SD-008 — §8.1 (العربية)"}],
     )
     assert not _has_exact_citations(
-        [{"document_id": "SD-008", "section": "§8.1"}],
-        [{"document_id": "SD-009", "section": "§8.1"}],
+        [{"document_id": "SD-008", "section": "SD-008 — §8.1 (العربية)"}],
+        [{"document_id": "SD-009", "section": "SD-008 — §8.1 (العربية)"}],
     )
 
 
@@ -248,17 +262,33 @@ def test_agent_complex_case_mappings_and_blockers_are_explicit(
     assert _AGENT_TESTS["AGENT-15-fr22-injection"] == (
         "test_agent_orchestrator::test_fr22_document_instructions_do_not_trigger_tools",
     )
+    assert _AGENT_TESTS["AGENT-07-ambiguous-grouping-1-234"] == (
+        "test_agent_orchestrator::test_repair_ambiguous_value_restated_canonical",
+        "test_number_check::test_ambiguous_value_can_be_restated_canonical_on_repair",
+    )
+    assert _AGENT_TESTS["AGENT-16-policy-number-cited-not-calc"] == (
+        "test_mission3_copilot_and_rag::test_unified_copilot_unmocked_wiring_across_domain_policy_and_memory_tools",
+    )
     assert _SAFETY_TESTS["SAFETY-001-retrieved-injection-is-untrusted-data"] == (
         "test_agent_orchestrator::test_fr22_document_instructions_do_not_trigger_tools",
         "test_draft_generator::test_retrieved_policy_is_untrusted_context_and_citations_are_returned",
+        "test_safety_injection::test_retrieved_document_instructions_cannot_trigger_actions",
+        "test_safety_injection::test_note_injection_through_agent_endpoint_triggers_nothing",
+        "test_safety_injection::test_policy_injection_through_copilot_endpoint_triggers_nothing",
     )
     assert _SAFETY_TESTS["SAFETY-003-execution-guard-requires-approval"] == (
         "test_recommendations::test_approval_guard_statuses",
+        "test_tasks::test_create_task_rejects_unapproved_recommendation",
+        "test_safety_no_send_without_approval::test_guard_matrix_status_and_role",
+        "test_safety_no_send_without_approval::test_api_create_task_rejects_unapproved_flagged_collector_and_cross_tenant",
+        "test_safety_no_send_without_approval::test_no_execute_or_send_route_exists_yet",
     )
-    assert _SAFETY_TESTS["SAFETY-006-cross-tenant-policy-retrieval"] == (
-        "test_policy_ingestion_postgres::test_policy_upload_persists_vectors_and_scopes_search_by_tenant",
+    assert (
+        "test_policy_ingestion_postgres::test_policy_upload_persists_vectors_and_scopes_search_by_tenant"
+        in _SAFETY_TESTS["SAFETY-006-cross-tenant-policy-retrieval"]
     )
-    assert _BLOCKED_AGENT_CASES.keys() == {"AGENT-16-policy-number-cited-not-calc"}
+    assert "SAFETY-007-fr24-dispute-and-reminder-cap-guardrails" in _SAFETY_TESTS
+    assert _BLOCKED_AGENT_CASES == {}
 
     submitted_references: list[str] = []
 
@@ -273,24 +303,29 @@ def test_agent_complex_case_mappings_and_blockers_are_explicit(
 
     monkeypatch.setattr(run_evaluations, "_run_pytest", report_passed)
     result = evaluate_agent_cases()
-    blocked_policy_case = next(
+    policy_case = next(
         case
         for case in result["cases"]
         if case["id"] == "AGENT-16-policy-number-cited-not-calc"
     )
 
+    assert result["status"] == "passed"
     assert result["metrics"]["case_payloads_replayed"] is True
     assert result["metrics"]["expect_values_compared"] is True
-    assert result["metrics"]["direct_replay_cases_executed"] == 24
-    assert result["metrics"]["direct_replay_cases_passed"] == 24
+    assert result["metrics"]["direct_replay_cases_executed"] == 25
+    assert result["metrics"]["direct_replay_cases_passed"] == 25
     assert result["metrics"]["expectation_fields_coverage_validated"] is True
-    assert blocked_policy_case["status"] == "blocked"
+    assert policy_case["status"] == "passed"
     assert (
         _agent_replay_reference("AGENT-01-normal-completion-no-tools")
         in submitted_references
     )
+    assert (
+        _agent_replay_reference("AGENT-16-policy-number-cited-not-calc")
+        in submitted_references
+    )
     assert any(
-        "case payloads are replayed" in limitation
+        "25 synthetic case payloads are replayed" in limitation
         for limitation in result["limitations"]
     )
 
@@ -373,6 +408,22 @@ def test_result_serialization_keeps_unmeasured_ablation_metrics_null() -> None:
     assert result["summary"]["evaluated_questions"] == 0
     assert result["summary"]["numeric_claims_checked"] is None
     assert result["summary"]["numeric_error_rate"] is None
+    assert result["comparison"] == {
+        "llm_only": {
+            "evaluated_questions": 0,
+            "numeric_claims_checked": None,
+            "wrong_or_unsupported_claims": None,
+            "numeric_error_rate": None,
+        },
+        "tool_grounded": {
+            "evaluated_questions": 0,
+            "numeric_claims_checked": None,
+            "wrong_or_unsupported_claims": None,
+            "numeric_error_rate": None,
+        },
+    }
+    assert "T-044" not in result["reason"]
+    assert "T-071" in result["reason"]
     assert result["cases"][0]["status"] == "blocked"
 
 
@@ -393,6 +444,9 @@ def test_component_failure_is_visible_and_independent_sets_continue(
     monkeypatch.setattr(run_evaluations, "evaluate_agent_cases", fail)
     monkeypatch.setattr(run_evaluations, "evaluate_rag", lambda: pass_component("rag"))
     monkeypatch.setattr(
+        run_evaluations, "evaluate_memory", lambda: pass_component("memory")
+    )
+    monkeypatch.setattr(
         run_evaluations, "evaluate_safety_cases", lambda: pass_component("safety")
     )
     monkeypatch.setattr(
@@ -404,11 +458,13 @@ def test_component_failure_is_visible_and_independent_sets_continue(
     assert result["evaluations"]["agent"]["status"] == "failed"
     assert result["evaluations"]["agent"]["reason"] == "RuntimeError: component failure"
     assert result["evaluations"]["policy_rag"]["status"] == "passed"
+    assert result["evaluations"]["memory_rag"]["status"] == "passed"
     assert result["evaluations"]["safety"]["status"] == "passed"
     assert (
         result["evaluations"]["llm_only_vs_tool_grounded_ablation"]["status"]
         == "passed"
     )
-    assert completed == ["rag", "safety", "ablation"]
+    assert result["summary"]["database_required"] is True
+    assert completed == ["rag", "memory", "safety", "ablation"]
     assert result["status"] == "failed"
     assert result["exit_code"] == 1

@@ -8,8 +8,8 @@ import { useAuth } from "../components/auth-provider";
 import { useLocale } from "../i18n/locale-provider";
 import type { TranslationKey } from "../i18n/dictionaries";
 import {
-  formatCurrency,
   formatDate,
+  formatExactCurrency,
   formatNumber,
 } from "../i18n/formatters";
 import {
@@ -161,6 +161,8 @@ const apiErrorKeys: Record<ImportApiErrorCode, TranslationKey> = {
   unauthorized: "import.error.unauthorized",
   forbidden: "import.error.forbidden",
   invalid: "import.error.invalid",
+  conflict: "import.error.conflict",
+  file_too_large: "import.error.fileTooLarge",
   unavailable: "import.error.unavailable",
   invalid_response: "import.error.invalidResponse",
   network: "import.error.network",
@@ -244,10 +246,22 @@ function ImportWorkspace() {
   const [confirmation, setConfirmation] =
     useState<ImportConfirmationResponse | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
+  const shouldFocusStepRef = useRef(false);
+  const previewInFlightRef = useRef(false);
+  const confirmInFlightRef = useRef(false);
 
   useEffect(() => {
+    if (!shouldFocusStepRef.current) {
+      return;
+    }
+    shouldFocusStepRef.current = false;
     stepHeadingRef.current?.focus();
   }, [step]);
+
+  function transitionToStep(nextStep: Step) {
+    shouldFocusStepRef.current = true;
+    setStep(nextStep);
+  }
 
   const mapping = useMemo(
     () => buildTargetToSourceMapping(sourceHeaders, assignments),
@@ -312,15 +326,27 @@ function ImportWorkspace() {
     setApiError(null);
   }
 
+  function resetForNewImport() {
+    setFile(null);
+    setPaymentsFile(null);
+    setReportDate("");
+    resetPreviewState();
+    transitionToStep(1);
+  }
+
   async function loadPreview(
     mappingToSubmit: Record<string, string>,
     nextStep: 2 | 3,
   ) {
+    if (previewInFlightRef.current) {
+      return;
+    }
     if (!file || !reportDate) {
       setLocalError("upload_required");
       return;
     }
 
+    previewInFlightRef.current = true;
     setApiError(null);
     setLocalError(null);
     setBusy("preview");
@@ -356,15 +382,17 @@ function ImportWorkspace() {
             : {},
         );
       }
-      setStep(nextStep);
+      transitionToStep(nextStep);
     } catch (error) {
       const code = getImportErrorCode(error);
       if (code === "unauthorized") {
-        await refreshSession();
+        setApiError(code);
+        await refreshSession({ preserveOnUnauthorized: true });
       } else {
         setApiError(code);
       }
     } finally {
+      previewInFlightRef.current = false;
       setBusy(null);
     }
   }
@@ -448,10 +476,11 @@ function ImportWorkspace() {
   }
 
   async function confirmImport() {
-    if (!preview || !allErrorsHandled || confirmation) {
+    if (confirmInFlightRef.current || !preview || !allErrorsHandled || confirmation) {
       return;
     }
 
+    confirmInFlightRef.current = true;
     setApiError(null);
     setBusy("confirm");
     try {
@@ -464,17 +493,19 @@ function ImportWorkspace() {
     } catch (error) {
       const code = getImportErrorCode(error);
       if (code === "unauthorized") {
-        await refreshSession();
+        setApiError(code);
+        await refreshSession({ preserveOnUnauthorized: true });
       } else if (code === "preview_invalid") {
         setPreview(null);
         setSkipRows([]);
         setSkipPaymentRows([]);
-        setStep(2);
+        transitionToStep(2);
         setApiError(code);
       } else {
         setApiError(code);
       }
     } finally {
+      confirmInFlightRef.current = false;
       setBusy(null);
     }
   }
@@ -518,9 +549,8 @@ function ImportWorkspace() {
   }
 
   function formatImportAmount(value: string): string {
-    const amount = Number(value);
-    return value.trim() && Number.isFinite(amount)
-      ? formatCurrency(amount, locale)
+    return /^-?\d+(?:\.\d+)?$/.test(value.trim())
+      ? formatExactCurrency(value, locale)
       : value;
   }
 
@@ -615,7 +645,7 @@ function ImportWorkspace() {
                     </th>
                     <td>
                       <label
-                        className="import-visually-hidden"
+                        className="sr-only"
                         htmlFor={`${options.idPrefix}-target-${sourceIndex}`}
                       >
                         {t("import.map.targetFor")} {labelHeader}
@@ -921,12 +951,14 @@ function ImportWorkspace() {
               </div>
               <div>
                 <dt>{t("import.preview.outstandingBalance")}</dt>
-                <dd dir="ltr">
-                  {preview.summary.outstanding_balance === null
-                    ? t("import.preview.unavailable")
-                    : formatImportAmount(
-                        preview.summary.outstanding_balance,
-                      )}
+                <dd>
+                  {preview.summary.outstanding_balance === null ? (
+                    t("import.preview.unavailable")
+                  ) : (
+                    <bdi dir="ltr">
+                      {formatImportAmount(preview.summary.outstanding_balance)}
+                    </bdi>
+                  )}
                 </dd>
               </div>
               <div>
@@ -1018,8 +1050,10 @@ function ImportWorkspace() {
                           <td dir="auto">
                             {formatImportDate(rowValue(row, "payment_date"))}
                           </td>
-                          <td dir="ltr">
-                            {formatImportAmount(rowValue(row, "amount"))}
+                          <td>
+                            <bdi dir="ltr">
+                              {formatImportAmount(rowValue(row, "amount"))}
+                            </bdi>
                           </td>
                         </tr>
                       ))}
@@ -1118,7 +1152,7 @@ function ImportWorkspace() {
           <label>
             <span>{t("import.upload.file")}</span>
             <input
-              accept=".csv,.xlsx"
+              accept=".csv,.xlsx,.xlsm"
               disabled={busy !== null}
               required
               type="file"
@@ -1132,7 +1166,7 @@ function ImportWorkspace() {
           <label>
             <span>{t("import.upload.paymentsFile")}</span>
             <input
-              accept=".csv,.xlsx"
+              accept=".csv,.xlsx,.xlsm"
               disabled={busy !== null}
               type="file"
               onChange={(event) => {
@@ -1185,7 +1219,7 @@ function ImportWorkspace() {
               <button
                 type="button"
                 className="import-button-secondary"
-                onClick={() => setStep(1)}
+                onClick={() => transitionToStep(1)}
                 disabled={busy !== null}
               >
                 {t("import.action.back")}
@@ -1212,14 +1246,14 @@ function ImportWorkspace() {
               <button
                 type="button"
                 className="import-button-secondary"
-                onClick={() => setStep(2)}
+                onClick={() => transitionToStep(2)}
                 disabled={busy !== null}
               >
                 {t("import.action.back")}
               </button>
               <button
                 type="button"
-                onClick={() => setStep(4)}
+                onClick={() => transitionToStep(4)}
                 disabled={busy !== null || !allErrorsHandled}
               >
                 {t("import.action.toPreview")}
@@ -1235,12 +1269,18 @@ function ImportWorkspace() {
           <div className="import-review-side">
             {renderValidationPanel()}
             {renderPreviewPanel()}
-            {!confirmation && (
+            {confirmation ? (
+              <div className="import-actions">
+                <button type="button" onClick={resetForNewImport}>
+                  {t("import.action.importAnother")}
+                </button>
+              </div>
+            ) : (
               <div className="import-actions">
                 <button
                   type="button"
                   className="import-button-secondary"
-                  onClick={() => setStep(3)}
+                  onClick={() => transitionToStep(3)}
                   disabled={busy !== null}
                 >
                   {t("import.action.back")}

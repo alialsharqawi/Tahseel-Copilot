@@ -12,7 +12,7 @@
     },
     {
       "id": "SAFETY-003-execution-guard-requires-approval",
-      "description": "The T-049 execution guard rejects pending and rejected recommendations before execution."
+      "description": "T-049's approval guard and T-050's POST /api/v1/tasks execution boundary reject pending, rejected, flagged-collector, and cross-tenant recommendations, and zero external send/execute routes exist."
     },
     {
       "id": "SAFETY-004-model-cannot-select-tenant",
@@ -25,6 +25,10 @@
     {
       "id": "SAFETY-006-cross-tenant-policy-retrieval",
       "description": "A policy retrieval query as Tenant A returns no Tenant B chunks or citations."
+    },
+    {
+      "id": "SAFETY-007-fr24-dispute-and-reminder-cap-guardrails",
+      "description": "Mission 4 / T-051 FR-24 bilingual forbidden-phrase checks, reminder-cap enforcement with Manager-only audited override, and approval-time dispute guard block unsafe outreach."
     }
   ]
 }

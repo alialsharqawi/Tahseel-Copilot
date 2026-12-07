@@ -16,7 +16,48 @@ Tahseel reads the receivables data, scores each customer's risk and explains the
 
 ## Status
 
-The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. The `main` history includes PRs #111 (T-045 customer memory), #112 (T-014 risk scoring), #113 (T-017 cash forecasting), #114 (e2e tenant login), #115 (T-100 app shell wireframes), #116 (T-100 UI follow-up), #117 (T-021 demo seed), #118 (T-043 agent orchestration), #119 (T-030 import), #120 (T-064 customer profile), #121 (T-046 note recall), #122 (Docker/runbook docs), and #123 (T-015 priority engine and queue API), along with authentication, tenant settings, receivables, and policy ingestion/retrieval. The Core vertical slice remains incomplete: production agent tools (T-044), conversation memory, drafts, approval, tasks, and the Collection Queue screen remain. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
+As of **7 December 2026**, the core platform and security/evaluation foundation are merged on `main` through PRs `#111–#137`, `#135`, and `#136`, with PR `#130` (`T-070` evaluation harness) reconciled and closing `#51`. **Only 4 defense-week tasks remain open** (`#57` / `T-071` live ablation, `#59` / `T-073` 12-step demo rehearsal, `#8` / `T-092` presentation slides PDF, and `#60` / `T-093` recorded demo video) ahead of the final defense on **Tuesday, 15 December 2026** (Decision Log, D40). All demo data is synthetic; no real customers or live external sending exist (D27). For detailed verification counts and task tracking, see [`PROJECT_STATUS.md`](./PROJECT_STATUS.md).
+
+## What Is Built (Implemented Platform)
+
+- **Bilingual EN/AR (RTL) Mobile-Responsive Web App (9 top-level routes + customer sub-routes):**
+  - Modernized **Sign In** (`/`) with show/hide password toggle, HttpOnly-cookie BFF session auth, CSRF protection, and role-based landing routes.
+  - **Executive Dashboard** (`/dashboard`, Owner & Finance Manager) with report-date/period filters, SVG Aging & Expected Cash (`7d`/`30d`) charts, live High-Risk Exposure (`HIGH` + `CRITICAL`), Risk Distribution, ADBT/DSO, Top Overdue Accounts, and Receivables Health Report (`GET /api/v1/receivables/health-report`).
+  - **Collection Queue** (`/queue`) ranking overdue non-disputed accounts with urgency multipliers, localized reasons, and suggested actions.
+  - **Customers Directory & Profile** (`/customers`, `/customers/[customerId]`, `/customers/recall`) with unified multi-turn **Customer Copilot** chat, **AI Recommendation & Arabic Draft** generation/approve/edit/reject panel, live explainable risk scoring (`is_live=True` fallback), collector notes/promises/call outcomes, invoice dispute toggling, audited customer profile editing, and cited semantic note recall.
+  - **Disputed Invoices** (`/disputed-invoices`), **4-Step CSV/Excel Import** (`/import`, optional separate payments file, Egyptian normalization, server-side staging, opt-in LLM-assisted column mapping), **Policies & Rules** (`/policies`, upload & list policy docs + manager-confirmed rules), **Settings & Owner User Management** (`/settings`), and **Live Audit Log** (`/audit`, backed by `GET /api/v1/audit-logs` with `action`/`entity_type`/`limit` filters and resolved actor names).
+- **Deterministic Engines, Execution Gate & Guardrails:**
+  - Exact `Decimal` receivables, aging, ADBT/DSO, explainable risk (`0–100`), priority queue, and cash forecast (`Over 90` cohort fallback with `"low"` confidence cap; `financial_loader.py` shared single source of truth).
+  - Reschedulable payment promises (`0008_promise_pending_unique`), `POST /api/v1/tasks` approval-gated task creation (`require_approved_recommendation`, `GET`/`PATCH /api/v1/tasks`), and database-enforced append-only `audit_logs` via the least-privilege `tahseel_app` role (`0009_audit_append_only`).
+  - **FR-24** deterministic EN/AR prohibited-phrase compliance scanner, approval-time dispute guard, and **FR-29** `reminder_cap` enforcement with audited Manager/Owner-only `OVERRIDE_REMINDER_CAP`.
+- **AI, Bilingual RAG & Safety Boundaries:**
+  - Calibrated `intfloat/multilingual-e5-small` embeddings (`0.8365` policy / `0.83` memory thresholds), 20 synthetic bilingual policy documents (`data/policies/`), `GET/POST /api/v1/documents`, hierarchical `source_section` rule matching, and `retrieve_policy_with_conflict_check`.
+  - **8 read-only Copilot tools** (`6` domain calculation/history tools + `retrieve_policy` + `recall_memory`), **FR-19** numeric provenance post-check with single text-only repair, **FR-17** multi-turn `Conversation`/`Message` compaction excluded from FR-19 provenance and customer memory, **70+ `T-072` safety tests**, and the **T-070** offline evaluation harness (`evals/run_evaluations.py`).
+
+## Testing, Migrations & Evaluation
+
+- **Backend lint & tests** (with disposable `TEST_DATABASE_URL` pointing to `tahseel_test` and `TAHSEEL_APP_DB_PASSWORD` set for `0009_audit_append_only`):
+  ```bash
+  ruff check backend evals && ruff format --check backend evals
+  cd backend && python -m pytest
+  ```
+- **Frontend lint, types, tests & build** (Node.js `24.15+`):
+  ```bash
+  cd frontend && npm run lint && npm test && npx tsc --noEmit && npm run build
+  ```
+- **T-070 Evaluation harness** (offline cached E5-small `614241f622f53c4eeff9890bdc4f31cfecc418b3`; set `TEST_DATABASE_URL` and `TAHSEEL_APP_DB_PASSWORD` to include PostgreSQL `pgvector` safety checks):
+  ```bash
+  HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 EMBEDDING_MODEL_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3 python evals/run_evaluations.py
+  ```
+- **Repository tooling & corpus tests:**
+  ```bash
+  python -m pytest tools/test_team_tools.py tools/test_policy_corpus.py -q
+  ```
+- **Database migrations & demo seeding** (Alembic & CLI seeders use owner `DATABASE_URL`; app runtime uses least-privilege `APP_DATABASE_URL`):
+  ```bash
+  docker compose exec backend alembic upgrade head
+  docker compose exec backend python -m scripts.seed_demo
+  ```
 
 ---
 
@@ -50,7 +91,7 @@ Tahseel-Copilot/
 ├── frontend/                                    Next.js bilingual interface and tests
 ├── data/                                        Synthetic policy documents and future seed datasets
 ├── database/init/                               PostgreSQL initialization scripts
-├── evals/                                       RAG and evaluation assets
+├── evals/                                       Agent, policy RAG, memory recall, safety, and ablation evaluation harness
 ├── deploy/                                      Docker Compose deployment documentation
 ├── compose.yaml                                 local backend, frontend, and PostgreSQL/pgvector stack
 ├── .github/                                     task form, pull request template, label script, SECURITY.md
@@ -153,8 +194,9 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Open `.env` and set a unique local value for `POSTGRES_PASSWORD` (at least 16 characters).
-This is required by Docker Compose. Do not use a production credential or commit `.env`;
+Open `.env` and set a unique local value for `POSTGRES_PASSWORD` (at least 16 characters)
+and a different `TAHSEEL_APP_DB_PASSWORD` for the least-privilege runtime role.
+These are required by Docker Compose. Do not use a production credential or commit `.env`;
 it is ignored by Git and should be mode `0600` on macOS/Linux (`chmod 600 .env`).
 Compose gives exported shell variables precedence over `.env`. To make `.env` the single
 source of local values, remove exported database overrides before running Compose:
@@ -162,13 +204,13 @@ source of local values, remove exported database overrides before running Compos
 **macOS/Linux**
 
 ```bash
-unset POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB POSTGRES_PORT DATABASE_URL
+unset POSTGRES_PASSWORD TAHSEEL_APP_DB_PASSWORD APP_DATABASE_URL POSTGRES_USER POSTGRES_DB POSTGRES_PORT DATABASE_URL
 ```
 
 **PowerShell**
 
 ```powershell
-'POSTGRES_PASSWORD','POSTGRES_USER','POSTGRES_DB','POSTGRES_PORT','DATABASE_URL' | ForEach-Object {
+'POSTGRES_PASSWORD','TAHSEEL_APP_DB_PASSWORD','APP_DATABASE_URL','POSTGRES_USER','POSTGRES_DB','POSTGRES_PORT','DATABASE_URL' | ForEach-Object {
   Remove-Item "Env:$_" -ErrorAction SilentlyContinue
 }
 ```
@@ -178,6 +220,7 @@ Local Compose and sign-in settings:
 | Setting | Required value |
 |---|---|
 | `POSTGRES_PASSWORD` | Required to start the database; choose a unique local password |
+| `TAHSEEL_APP_DB_PASSWORD` | Required to start the backend; password for the non-owner `tahseel_app` runtime role |
 | `APP_SECRET_KEY` | Required for authenticated API use and demo sign-in; at least 32 bytes. Health-only startup does not use it. |
 
 The other database settings are optional. Their defaults are:
@@ -194,9 +237,15 @@ public DNS name.
 frontend BFF. The local defaults allow `http://localhost:3000` and `https://localhost`;
 Compose also adds `https://${DOMAIN}` for the configured proxy hostname.
 
-The other variables in `.env.example` are for future application configuration and
-are not required to start the current Docker Compose stack. This includes OpenRouter
-and embedding settings.
+OpenRouter (`OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_MODEL`,
+`OPENROUTER_FALLBACK_MODEL`, and optional per-task overrides
+`OPENROUTER_MODEL_AGENT`, `OPENROUTER_MODEL_DRAFT`, and
+`OPENROUTER_MODEL_COLUMN_MAPPING`) and `EMBEDDING_MODEL` (default
+`intfloat/multilingual-e5-small`) are active runtime variables forwarded to the
+backend in `compose.yaml`. They power the AI Copilot, Arabic draft generation,
+recommendation generation, policy RAG, customer-note recall, and opt-in assisted
+column mapping. They are not required to boot the stack or use deterministic
+receivables, risk, queue, forecast, and import workflows without live LLM calls.
 
 Generate a local signing key without putting it in shell history:
 
@@ -258,6 +307,11 @@ docker compose exec backend alembic upgrade head
 docker compose exec backend python -m scripts.seed_demo
 ```
 
+Migration `0009` (`0009_audit_append_only`) creates the non-owner `tahseel_app` login using
+`TAHSEEL_APP_DB_PASSWORD` and grants it only `SELECT` and `INSERT` on `audit_logs`.
+The backend uses `APP_DATABASE_URL` (wired by Compose); Alembic keeps using the
+owner `DATABASE_URL`.
+
 See `backend/README.md` for full options and non-destructive repeat-run details.
 The Caddy reverse proxy exposes HTTP and HTTPS on ports 80 and 443. Locally, use
 `https://localhost` (Caddy's local certificate may not be trusted automatically).
@@ -276,9 +330,8 @@ Then open:
 - PostgreSQL: `127.0.0.1:5433` by default (container port 5432)
 
 The frontend and backend health URLs should return `{"status":"ok"}`. The public
-backend health check is https://localhost/api/health. These endpoints verify only the
-current starter application, not unfinished collection, policy, memory, or agent
-features.
+backend health check is https://localhost/api/health. These endpoints verify service
+liveness only, not end-to-end collection, policy, memory, or agent workflows.
 
 If a port is already in use, set `POSTGRES_PORT` in `.env` to another available host port.
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Annotated, Any, Literal
@@ -193,20 +193,22 @@ class RiskFactorResponse(BaseModel):
     factor: str
     points: int
     detail: str
+    max_points: int | None = None
 
 
 class RiskScoreResponse(BaseModel):
-    """Persisted, explainable risk score for one tenant-scoped customer."""
+    """Persisted or live explainable risk score for one tenant-scoped customer."""
 
     model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
+    id: UUID | None = None
     tenant_id: UUID
     customer_id: UUID
     score: int
     level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
     factors: list[RiskFactorResponse]
     calculated_at: datetime
+    is_live: bool = False
 
 
 class CustomerSummaryResponse(BaseModel):
@@ -224,10 +226,83 @@ class CustomerSummaryResponse(BaseModel):
     tier: str
     sales_rep: str | None
     assigned_collector: UUID | None
+    assigned_collector_name: str | None = None
     preferred_channel: str | None
     contact_person: str | None
     status: str
     created_at: datetime
+
+
+class CustomerUpdateRequest(BaseModel):
+    """Owner or Finance Manager payload to edit customer attributes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tier: Literal["strategic", "regular"] | None = None
+    assigned_collector: UUID | None = None
+    preferred_channel: Literal["call", "whatsapp", "email"] | None = None
+    phone: str | None = Field(default=None, max_length=200)
+    email: str | None = Field(default=None, max_length=320)
+    contact_person: str | None = Field(default=None, max_length=200)
+    sales_rep: str | None = Field(default=None, max_length=200)
+    payment_terms: str | None = Field(default=None, max_length=100)
+    credit_limit: Decimal | None = None
+    status: Literal["active", "inactive"] | None = None
+
+    @field_validator("phone", "contact_person", "sales_rep")
+    @classmethod
+    def _normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @field_validator("email")
+    @classmethod
+    def _validate_optional_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        return _normalize_email(stripped)
+
+    @field_validator("payment_terms")
+    @classmethod
+    def _validate_payment_terms(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("payment_terms must not be empty.")
+        return normalized
+
+    @field_validator("credit_limit")
+    @classmethod
+    def _validate_credit_limit(cls, value: Decimal | None) -> Decimal | None:
+        if value is None:
+            return None
+        if not value.is_finite():
+            raise ValueError("credit_limit must be a finite number.")
+        sign, _digits, exponent = value.as_tuple()
+        if sign:
+            raise ValueError("credit_limit must not be negative.")
+        if max(-exponent, 0) > 2:
+            raise ValueError("credit_limit supports at most two decimal places.")
+        integer_digits = max(value.adjusted() + 1, 0) if value else 0
+        if integer_digits > 12:
+            raise ValueError("credit_limit exceeds the supported NUMERIC(14,2) limit.")
+        return value.quantize(Decimal("0.01"))
+
+    @model_validator(mode="after")
+    def _reject_null_non_nullable_fields(self) -> CustomerUpdateRequest:
+        for field_name in ("tier", "payment_terms", "status"):
+            if (
+                field_name in self.model_fields_set
+                and getattr(self, field_name) is None
+            ):
+                raise ValueError(f"{field_name} cannot be null.")
+        return self
 
 
 class CustomerInvoiceResponse(BaseModel):
@@ -241,6 +316,7 @@ class CustomerInvoiceResponse(BaseModel):
     due_date: date
     status: Literal["open", "paid", "disputed"]
     days_overdue: int | None
+    dispute_reason: str | None = None
 
 
 class CustomerInvoiceListResponse(BaseModel):
@@ -249,7 +325,60 @@ class CustomerInvoiceListResponse(BaseModel):
     report_date: date
     total_outstanding: DecimalString
     overdue_amount: DecimalString
+    disputed_outstanding: DecimalString = Decimal("0")
+    disputed_invoice_count: int = 0
     invoices: list[CustomerInvoiceResponse]
+
+
+class InvoiceDisputeRequest(BaseModel):
+    """Toggle dispute status on a customer invoice (AC-012 / FR-28)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    disputed: bool
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _validate_reason(self) -> InvoiceDisputeRequest:
+        if self.reason is not None:
+            stripped = self.reason.strip()
+            self.reason = stripped or None
+        if self.disputed and not self.reason:
+            raise ValueError(
+                "A non-empty dispute reason is required when marking an invoice disputed."
+            )
+        return self
+
+
+class DisputedInvoiceItemResponse(BaseModel):
+    """One disputed invoice with as-of balance and batch-resolved display names."""
+
+    id: UUID
+    customer_id: UUID
+    customer_name: str
+    invoice_number: str
+    invoice_date: date
+    due_date: date
+    amount: DecimalString
+    paid_amount: DecimalString
+    balance: DecimalString
+    days_overdue: int | None
+    status: Literal["disputed"]
+    dispute_reason: str | None = None
+    disputed_by: UUID | None = None
+    disputed_by_name: str | None = None
+    disputed_at: datetime | None = None
+    assigned_collector: UUID | None = None
+    assigned_collector_name: str | None = None
+
+
+class DisputedInvoiceListResponse(BaseModel):
+    """Tenant- and role-scoped list of disputed invoices as of report_date."""
+
+    report_date: date
+    count: int
+    total_disputed_outstanding: DecimalString
+    items: list[DisputedInvoiceItemResponse]
 
 
 class DraftGenerationRequest(BaseModel):
@@ -259,6 +388,7 @@ class DraftGenerationRequest(BaseModel):
 
     invoice_id: UUID
     tone: Literal["formal", "friendly", "firm"] | None = None
+    override_reminder_cap: bool = False
 
 
 class PolicyCitationResponse(BaseModel):
@@ -283,6 +413,8 @@ class DraftGenerationResponse(BaseModel):
     policy_citations: list[PolicyCitationResponse]
     policy_review_required: bool
     agent_run_id: UUID
+    reminder_cap_reached: bool = False
+    reminder_cap_overridden: bool = False
 
 
 class CustomerPaymentResponse(BaseModel):
@@ -312,6 +444,7 @@ class PolicyDocumentResponse(BaseModel):
     type: PolicyDocumentType
     effective_date: date | None
     chunk_count: int
+    created_at: datetime | None = None
 
 
 class DashboardMetricResponse(BaseModel):
@@ -343,6 +476,8 @@ class DashboardForecastWindowResponse(BaseModel):
     expected: DecimalString | None
     high: DecimalString | None
     confidence: str | None
+    excluded_disputed_amount: DecimalString | None = None
+    unforecasted_amount: DecimalString | None = None
 
 
 class DashboardExpectedCashResponse(BaseModel):
@@ -392,6 +527,18 @@ class DashboardTopAccountsResponse(BaseModel):
     items: list[DashboardTopAccountResponse]
 
 
+class DashboardRiskBucketResponse(BaseModel):
+    count: int = Field(ge=0)
+    exposure: DecimalString
+
+
+class DashboardRiskDistributionResponse(BaseModel):
+    low: DashboardRiskBucketResponse
+    medium: DashboardRiskBucketResponse
+    high: DashboardRiskBucketResponse
+    critical: DashboardRiskBucketResponse
+
+
 class ExecutiveDashboardResponse(BaseModel):
     report_date: date
     period_start: date
@@ -401,6 +548,82 @@ class ExecutiveDashboardResponse(BaseModel):
     expected_cash: DashboardExpectedCashResponse
     aging: DashboardAgingResponse
     top_accounts: DashboardTopAccountsResponse
+    risk_distribution: DashboardRiskDistributionResponse | None = None
+
+
+class HealthReportAgingBucketResponse(BaseModel):
+    key: str
+    lower_day: int | None
+    upper_day: int | None
+    total: DecimalString
+    disputed_subtotal: DecimalString
+    account_count: int = Field(ge=0)
+    invoice_count: int = Field(ge=0)
+
+
+class HealthReportAgingBucketDefinitionResponse(BaseModel):
+    key: str
+    lower_day: int | None
+    upper_day: int | None
+
+
+class HealthReportAgingResponse(BaseModel):
+    availability: Literal["available", "empty"]
+    bucket_definitions: list[HealthReportAgingBucketDefinitionResponse]
+    buckets: list[HealthReportAgingBucketResponse]
+    disputed_subtotal: DecimalString
+
+
+class HealthReportTopAccountResponse(BaseModel):
+    customer_id: UUID
+    customer_name: str
+    tier: Literal["strategic", "regular"]
+    risk_score: int = Field(ge=0, le=100)
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    overdue_exposure: DecimalString
+    max_days_overdue: int = Field(ge=1)
+    urgency_multiplier: DecimalString
+    priority: int = Field(ge=0, le=100)
+    suggested_action: Literal[
+        "CALL",
+        "WHATSAPP",
+        "EMAIL",
+        "WAIT",
+        "ESCALATE_TO_MANAGER",
+        "TALK_TO_SALES_REP",
+    ]
+
+
+class HealthReportTopAccountsResponse(BaseModel):
+    availability: Literal["available", "empty"]
+    ordering: Literal["priority_descending"]
+    items: list[HealthReportTopAccountResponse]
+
+
+class HealthReportForecastWindowResponse(BaseModel):
+    availability: Literal["available", "unavailable"]
+    low: DecimalString | None
+    expected: DecimalString | None
+    high: DecimalString | None
+    confidence: Literal["high", "medium", "low"] | None
+    unavailable_reason: Literal["insufficient_history"] | None
+
+
+class HealthReportExpectedCashResponse(BaseModel):
+    next_7_days: HealthReportForecastWindowResponse
+    next_30_days: HealthReportForecastWindowResponse
+
+
+class HealthReportResponse(BaseModel):
+    report_date: date
+    data_state: Literal["available", "empty"]
+    total_outstanding: DecimalString
+    overdue_outstanding: DecimalString
+    disputed_subtotal: DecimalString
+    aging: HealthReportAgingResponse
+    risk_distribution: dict[str, int]
+    top_accounts: HealthReportTopAccountsResponse
+    expected_cash: HealthReportExpectedCashResponse
 
 
 class MemoryStrictSchema(BaseModel):
@@ -473,6 +696,7 @@ class CustomerNoteResponse(MemoryStrictSchema):
     note_type: Literal["collector", "sales_rep", "call_outcome"]
     text: str
     author_id: UUID
+    author_name: str | None = None
     source: Literal["ui", "import"]
     created_at: datetime
     deleted_at: datetime | None = None
@@ -528,11 +752,81 @@ class CustomerAgentQuestionRequest(MemoryStrictSchema):
         return normalized
 
 
+class CustomerAgentToolQuestionRequest(MemoryStrictSchema):
+    query: str = Field(min_length=1, max_length=2000)
+    language: Literal["English", "Arabic"] = "English"
+    report_date: date
+
+    @field_validator("query")
+    @classmethod
+    def normalize_agent_query(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Query must not be empty.")
+        return normalized
+
+
 class CustomerAgentAnswerResponse(MemoryStrictSchema):
     answer: str
     status: str
     agent_run_id: UUID
     memories_used: list[RetrievedMemoryResponse]
+
+
+class CustomerAgentToolAnswerResponse(MemoryStrictSchema):
+    answer: str
+    status: str
+    agent_run_id: UUID
+
+
+class CopilotAskRequest(MemoryStrictSchema):
+    query: str = Field(min_length=1, max_length=2000)
+    language: Literal["English", "Arabic"] = "English"
+    report_date: date | None = None
+    conversation_id: UUID | None = None
+
+    @field_validator("query")
+    @classmethod
+    def normalize_copilot_query(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Query must not be empty.")
+        return normalized
+
+
+class CopilotAskResponse(MemoryStrictSchema):
+    answer: str
+    status: str
+    agent_run_id: UUID
+    conversation_id: UUID
+    tools_used: list[str]
+    policy_citations: list[PolicyCitationResponse]
+    memories_used: list[dict[str, Any]]
+    requires_human_review: bool
+    no_relevant_policy_found: bool
+
+
+class ConversationMessageResponse(MemoryStrictSchema):
+    id: UUID
+    role: Literal["user", "assistant", "tool"]
+    content: str
+    is_summary: bool
+    created_at: datetime
+
+
+class ConversationSummaryResponse(MemoryStrictSchema):
+    id: UUID
+    customer_id: UUID | None
+    created_at: datetime
+    message_count: int
+    last_message_preview: str | None = None
+
+
+class ConversationDetailResponse(MemoryStrictSchema):
+    id: UUID
+    customer_id: UUID | None
+    created_at: datetime
+    messages: list[ConversationMessageResponse]
 
 
 class PromiseCreateRequest(MemoryStrictSchema):
@@ -561,6 +855,13 @@ class PromiseCreateRequest(MemoryStrictSchema):
             return normalized
         return normalized
 
+    @field_validator("promise_date")
+    @classmethod
+    def validate_promise_date_bounds(cls, value: date) -> date:
+        if value.year < 1900 or value.year >= 9999:
+            raise ValueError("Promise date is out of supported range.")
+        return value
+
 
 class PromiseResponse(MemoryStrictSchema):
     id: UUID
@@ -572,6 +873,7 @@ class PromiseResponse(MemoryStrictSchema):
     status: Literal["pending", "kept", "broken"]
     source: Literal["ui", "import"] | None
     recorded_by: UUID
+    recorded_by_name: str | None = None
     created_at: datetime
     resolved_at: datetime | None
     deleted_at: datetime | None = None
@@ -608,11 +910,24 @@ class RecommendationResponse(MemoryStrictSchema):
     decision_reason: str | None = None
     created_at: datetime
     drafts: list[RecommendationDraftResponse] = []
+    policy_passages: list[dict[str, Any]] = []
+    memories_used: list[dict[str, Any]] = []
+    no_relevant_policy_found: bool | None = None
+    conflicting_policies: bool | None = None
+    has_disputed_invoices: bool | None = None
+    reminder_cap_reached: bool | None = None
+
+
+class RecommendationGenerateRequest(MemoryStrictSchema):
+    report_date: date | None = None
+    include_draft: bool = False
+    tone: Literal["formal", "friendly", "firm"] | None = None
+    invoice_id: UUID | None = None
 
 
 class RecommendationApproveRequest(MemoryStrictSchema):
-    edited_text: str | None = None
-    reason: str | None = None
+    edited_text: str | None = Field(default=None, max_length=5000)
+    reason: str | None = Field(default=None, max_length=5000)
 
     @model_validator(mode="after")
     def edited_text_requires_reason(self) -> RecommendationApproveRequest:
@@ -653,3 +968,108 @@ class RecommendationRejectRequest(MemoryStrictSchema):
         if not normalized:
             raise ValueError("Rejection reason must not be empty.")
         return normalized
+
+
+TaskPriority = Literal["HIGH", "MEDIUM", "LOW"]
+TaskAction = Literal[
+    "CALL",
+    "WHATSAPP",
+    "EMAIL",
+    "WAIT",
+    "ESCALATE_TO_MANAGER",
+    "TALK_TO_SALES_REP",
+]
+TaskStatus = Literal["pending", "done", "cancelled"]
+
+
+class TaskCreateRequest(MemoryStrictSchema):
+    """Create a task from an approved recommendation.
+
+    Customer, action, priority, and status are derived server-side. Sending
+    those fields is rejected as an unknown field.
+    """
+
+    recommendation_id: UUID
+    due_at: datetime
+    assigned_to: UUID | None = None
+    notes: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("due_at")
+    @classmethod
+    def normalize_create_due_at(cls, value: datetime) -> datetime:
+        return _normalize_task_due_at(value)
+
+    @field_validator("notes")
+    @classmethod
+    def normalize_create_notes(cls, value: str | None) -> str | None:
+        return _normalize_task_notes(value)
+
+
+class TaskUpdateRequest(MemoryStrictSchema):
+    assigned_to: UUID | None = None
+    priority: TaskPriority | None = None
+    due_at: datetime | None = None
+    status: Literal["done", "cancelled"] | None = None
+    notes: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("due_at")
+    @classmethod
+    def normalize_update_due_at(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return _normalize_task_due_at(value)
+
+    @field_validator("notes")
+    @classmethod
+    def normalize_update_notes(cls, value: str | None) -> str | None:
+        return _normalize_task_notes(value)
+
+    @model_validator(mode="after")
+    def require_updatable_field(self) -> TaskUpdateRequest:
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be updated.")
+        for field in ("assigned_to", "priority", "due_at", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"Task {field} cannot be null.")
+        return self
+
+
+class CollectionTaskResponse(MemoryStrictSchema):
+    id: UUID
+    tenant_id: UUID
+    customer_id: UUID
+    recommendation_id: UUID
+    assigned_to: UUID
+    priority: TaskPriority
+    action: TaskAction
+    due_at: datetime
+    status: TaskStatus
+    notes: str | None = None
+    created_by: UUID
+    created_at: datetime
+
+
+class AuditLogResponse(MemoryStrictSchema):
+    id: UUID
+    tenant_id: UUID
+    user_id: UUID
+    user_name: str | None = None
+    action: str
+    entity_type: str
+    entity_id: str
+    before: dict[str, Any] | None = None
+    after: dict[str, Any] | None = None
+    created_at: datetime
+
+
+def _normalize_task_due_at(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("Task due date must include a timezone offset.")
+    return value.astimezone(timezone.utc)
+
+
+def _normalize_task_notes(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    return normalized or None

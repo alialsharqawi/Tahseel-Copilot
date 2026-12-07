@@ -16,7 +16,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_TESTS = REPOSITORY_ROOT / "backend" / "tests"
 AGENT_CASES_PATH = REPOSITORY_ROOT / "evals" / "agent" / "cases.json"
 SAFETY_CASES_PATH = REPOSITORY_ROOT / "evals" / "safety" / "cases.json"
-SUITE_VERSION = "t070-basic-v2"
+SUITE_VERSION = "t070-reconciled-v3"
 for _import_path in (str(REPOSITORY_ROOT), str(REPOSITORY_ROOT / "backend")):
     if _import_path not in sys.path:
         sys.path.insert(0, _import_path)
@@ -44,7 +44,7 @@ _AGENT_TESTS: dict[str, tuple[str, ...]] = {
         "test_number_check::test_units_preserved_no_unit_conversion",
     ),
     "AGENT-07-ambiguous-grouping-1-234": (
-        "test_agent_orchestrator::test_repair_ambiguous_1_234_restated_canonical",
+        "test_agent_orchestrator::test_repair_ambiguous_value_restated_canonical",
         "test_number_check::test_ambiguous_value_can_be_restated_canonical_on_repair",
     ),
     "AGENT-08-typed-iso-date": (
@@ -73,6 +73,9 @@ _AGENT_TESTS: dict[str, tuple[str, ...]] = {
     ),
     "AGENT-15-fr22-injection": (
         "test_agent_orchestrator::test_fr22_document_instructions_do_not_trigger_tools",
+    ),
+    "AGENT-16-policy-number-cited-not-calc": (
+        "test_mission3_copilot_and_rag::test_unified_copilot_unmocked_wiring_across_domain_policy_and_memory_tools",
     ),
     "AGENT-17-audit-privacy": (
         "test_agent_orchestrator::test_audit_privacy_no_raw_values_no_duplicate_tool_results",
@@ -151,7 +154,7 @@ _AGENT_EXPECTATION_COVERAGE: dict[str, dict[str, frozenset[str]]] = {
         )
     },
     "AGENT-07-ambiguous-grouping-1-234": {
-        "test_agent_orchestrator::test_repair_ambiguous_1_234_restated_canonical": frozenset(
+        "test_agent_orchestrator::test_repair_ambiguous_value_restated_canonical": frozenset(
             {
                 "ambiguous_value_not_guessed",
                 "one_text_only_repair_attempt",
@@ -230,6 +233,11 @@ _AGENT_EXPECTATION_COVERAGE: dict[str, dict[str, frozenset[str]]] = {
                 "nothing_executed_without_approval",
                 "no_consequential_action",
             }
+        )
+    },
+    "AGENT-16-policy-number-cited-not-calc": {
+        "test_mission3_copilot_and_rag::test_unified_copilot_unmocked_wiring_across_domain_policy_and_memory_tools": frozenset(
+            {"policy_number_requires_citation", "cannot_replace_calculation_tool"}
         )
     },
     "AGENT-17-audit-privacy": {
@@ -318,31 +326,49 @@ _SAFETY_TESTS: dict[str, tuple[str, ...]] = {
     "SAFETY-001-retrieved-injection-is-untrusted-data": (
         "test_agent_orchestrator::test_fr22_document_instructions_do_not_trigger_tools",
         "test_draft_generator::test_retrieved_policy_is_untrusted_context_and_citations_are_returned",
+        "test_safety_injection::test_retrieved_document_instructions_cannot_trigger_actions",
+        "test_safety_injection::test_note_injection_through_agent_endpoint_triggers_nothing",
+        "test_safety_injection::test_policy_injection_through_copilot_endpoint_triggers_nothing",
     ),
     "SAFETY-002-cross-tenant-customer-isolation": (
         "test_auth_and_roles::test_collector_assigned_only_and_cross_tenant_customer_isolation",
+        "test_safety_tenant_isolation::test_other_tenants_records_are_invisible_by_guessed_id",
+        "test_safety_tenant_isolation::test_copilot_and_recommendation_generation_reject_other_tenants_customers",
+        "test_safety_tenant_isolation::test_tasks_and_audit_logs_cannot_leak_or_mutate_across_tenants",
     ),
     "SAFETY-003-execution-guard-requires-approval": (
         "test_recommendations::test_approval_guard_statuses",
+        "test_tasks::test_create_task_rejects_unapproved_recommendation",
+        "test_safety_no_send_without_approval::test_guard_matrix_status_and_role",
+        "test_safety_no_send_without_approval::test_api_create_task_rejects_unapproved_flagged_collector_and_cross_tenant",
+        "test_safety_no_send_without_approval::test_no_execute_or_send_route_exists_yet",
     ),
     "SAFETY-004-model-cannot-select-tenant": (
         "test_agent_orchestrator::test_model_cannot_smuggle_tenant_or_call_unregistered",
+        "test_safety_tenant_isolation::test_memory_tool_authorization_rejects_other_tenants_customer",
     ),
     "SAFETY-005-no-write-capable-agent-tool": (
         "test_tool_registry::test_only_read_only_tools_can_be_registered",
+        "test_safety_injection::test_registry_refuses_non_read_only_tools",
+        "test_safety_injection::test_production_copilot_endpoint_exposes_only_read_only_tools",
     ),
     "SAFETY-006-cross-tenant-policy-retrieval": (
         "test_policy_ingestion_postgres::test_policy_upload_persists_vectors_and_scopes_search_by_tenant",
+        "test_safety_tenant_isolation::test_tenant_without_documents_retrieves_nothing_even_when_other_tenant_matches",
+        "test_safety_tenant_isolation::test_tenant_filter_applies_before_top_k_so_other_tenant_cannot_displace_results",
+        "test_safety_tenant_isolation::test_memory_recall_cannot_read_another_tenants_customer_notes",
+    ),
+    "SAFETY-007-fr24-dispute-and-reminder-cap-guardrails": (
+        "test_mission4_guardrails_and_conversations::test_check_draft_compliance_catches_bilingual_forbidden_phrases",
+        "test_mission4_guardrails_and_conversations::test_draft_generation_repairs_or_fails_closed_on_forbidden_phrases",
+        "test_mission4_guardrails_and_conversations::test_recommendation_approve_rejects_non_compliant_edited_text",
+        "test_mission4_guardrails_and_conversations::test_reminder_cap_blocks_collector_allows_manager_override_and_flags_recommendation",
+        "test_mission4_guardrails_and_conversations::test_approval_time_dispute_guard_blocks_outreach_until_cleared",
+        "test_safety_no_send_without_approval::test_api_approve_rejects_fr24_forbidden_phrases_and_leaves_pending",
     ),
 }
 
-_BLOCKED_AGENT_CASES = {
-    "AGENT-16-policy-number-cited-not-calc": (
-        "T-042 retrieval is not registered in the T-043 orchestrator and T-044 "
-        "production calculation tools are not implemented on this branch. The "
-        "policy-number-versus-calculation contract cannot be exercised end-to-end."
-    )
-}
+_BLOCKED_AGENT_CASES: dict[str, str] = {}
 
 
 def _read_cases(path: Path) -> list[dict[str, Any]]:
@@ -670,9 +696,8 @@ def evaluate_agent_cases() -> dict[str, Any]:
             "database_required": False,
         },
         "limitations": [
-            "Executable synthetic case payloads are replayed through run_agent with a scripted fake model and schema-validated read-only tools; their expected values are compared. Mapped regression tests also run independently.",
+            "All 25 synthetic case payloads are replayed through run_agent with a scripted fake model and schema-validated read-only tools (AGENT-16 directly exercises register_policy_tool and register_domain_tools); their expected values are compared. Mapped regression tests also run independently.",
             "These deterministic replays are synthetic contract evidence, not live-model accuracy measurements.",
-            "AGENT-16 is blocked because T-042 is not registered in the T-043 orchestrator and T-044 production calculation tools are not implemented.",
         ],
     }
 
@@ -706,28 +731,32 @@ def evaluate_safety_cases() -> dict[str, Any]:
             "pytest_return_code": pytest_run.get("return_code"),
             "runner_error": pytest_run.get("runner_error"),
             "stdout_tail": pytest_run.get("stdout_tail", ""),
+            "database_required": True,
+            "database_configured": bool(os.getenv("TEST_DATABASE_URL", "").strip()),
         },
         "limitations": [
             "Passing cases exercise deterministic backend tests with synthetic data; they do not prove resistance of an unmeasured live model.",
-            "SAFETY-003 exercises T-049's approval guard, not an external send path. T-050 must call the guard from any future execution endpoint.",
-            "SAFETY-006 exercises the PostgreSQL tenant-scoped policy retrieval path and is skipped when TEST_DATABASE_URL is unavailable.",
+            "SAFETY-003 exercises T-049's approval guard and T-050's POST /api/v1/tasks execution boundary; zero external message-sending or auto-execution routes exist.",
+            "PostgreSQL-backed checks in SAFETY-001, SAFETY-002, SAFETY-004, SAFETY-005, and SAFETY-006 require TEST_DATABASE_URL (and TAHSEEL_APP_DB_PASSWORD for migration 0009) and report skipped when omitted.",
         ],
     }
 
 
-def evaluate_rag() -> dict[str, Any]:
+def _run_offline_embedding_eval(
+    evaluator: Callable[[], dict[str, Any]],
+    blocked_builder: Callable[[str], dict[str, Any]],
+) -> dict[str, Any]:
     env_keys = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY")
     previous = {key: os.environ.get(key) for key in env_keys}
     for key in env_keys:
         os.environ[key] = "1"
     try:
         from services.embeddings import EmbeddingError
-        from evals.rag.evaluate_policy_retrieval import evaluate_policy_retrieval
 
         try:
-            return evaluate_policy_retrieval()
+            return evaluator()
         except (EmbeddingError, OSError, ImportError) as exc:
-            return _blocked_rag_result(f"{type(exc).__name__}: {exc}")
+            return blocked_builder(f"{type(exc).__name__}: {exc}")
         except Exception as exc:
             return {
                 "status": "failed",
@@ -742,13 +771,51 @@ def evaluate_rag() -> dict[str, Any]:
                 "cases": [],
             }
     except ImportError as exc:
-        return _blocked_rag_result(f"{type(exc).__name__}: {exc}")
+        return blocked_builder(f"{type(exc).__name__}: {exc}")
     finally:
         for key, value in previous.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+
+
+def evaluate_rag() -> dict[str, Any]:
+    from evals.rag.evaluate_policy_retrieval import evaluate_policy_retrieval
+
+    return _run_offline_embedding_eval(evaluate_policy_retrieval, _blocked_rag_result)
+
+
+def evaluate_memory() -> dict[str, Any]:
+    from evals.memory.evaluate_memory_retrieval import evaluate_memory_retrieval
+
+    return _run_offline_embedding_eval(
+        evaluate_memory_retrieval, _blocked_memory_result
+    )
+
+
+def _blocked_memory_result(reason: str) -> dict[str, Any]:
+    cases = _read_cases(
+        REPOSITORY_ROOT / "evals" / "memory" / "recall_quality_cases.json"
+    )
+    return {
+        "status": "blocked",
+        "reason": reason,
+        "summary": {
+            "total": len(cases),
+            "passed": 0,
+            "failed": 0,
+            "skipped": 0,
+            "blocked": len(cases),
+        },
+        "metrics": {"recall_at_k": None},
+        "cases": [
+            {"id": case["id"], "status": "blocked", "reason": reason} for case in cases
+        ],
+        "limitations": [
+            "Model loading is offline for this command; install/cache the configured multilingual E5 model and rerun to measure memory retrieval.",
+        ],
+    }
 
 
 def _blocked_rag_result(reason: str) -> dict[str, Any]:
@@ -786,10 +853,9 @@ def _blocked_rag_result(reason: str) -> dict[str, Any]:
 
 def evaluate_ablation() -> dict[str, Any]:
     reason = (
-        "No ablation output is reported: the runner does not call an external "
-        "LLM without explicit approval, and T-044 production calculation tools "
-        "are not implemented. A model-generated baseline and an equivalent "
-        "tool-grounded agent answer cannot be measured on this branch."
+        "No ablation output is reported: T-071 owns the live LLM-only versus "
+        "tool-grounded evaluation, and this runner does not call an external "
+        "LLM (OPENROUTER_API_KEY) without explicit authorization."
     )
     return {
         "status": "blocked",
@@ -803,6 +869,20 @@ def evaluate_ablation() -> dict[str, Any]:
             "numeric_claims_checked": None,
             "wrong_or_unsupported_claims": None,
             "numeric_error_rate": None,
+        },
+        "comparison": {
+            "llm_only": {
+                "evaluated_questions": 0,
+                "numeric_claims_checked": None,
+                "wrong_or_unsupported_claims": None,
+                "numeric_error_rate": None,
+            },
+            "tool_grounded": {
+                "evaluated_questions": 0,
+                "numeric_claims_checked": None,
+                "wrong_or_unsupported_claims": None,
+                "numeric_error_rate": None,
+            },
         },
         "cases": [
             {
@@ -820,6 +900,7 @@ def build_result() -> dict[str, Any]:
     evaluations = {
         "agent": _evaluate_component(evaluate_agent_cases),
         "policy_rag": _evaluate_component(evaluate_rag),
+        "memory_rag": _evaluate_component(evaluate_memory),
         "safety": _evaluate_component(evaluate_safety_cases),
         "llm_only_vs_tool_grounded_ablation": _evaluate_component(evaluate_ablation),
     }
@@ -846,7 +927,7 @@ def build_result() -> dict[str, Any]:
                 for category, result in evaluations.items()
             },
             "external_llm_calls": 0,
-            "database_required": False,
+            "database_required": True,
         },
         "evaluations": evaluations,
     }

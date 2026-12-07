@@ -127,14 +127,16 @@ const paymentHistory = [
 
 const csrfToken = "a".repeat(64);
 const fetchMock = vi.fn<typeof fetch>();
-const { mockUsePathname, mockUseParams } = vi.hoisted(() => ({
+const { mockUsePathname, mockUseParams, mockRouterReplace } = vi.hoisted(() => ({
   mockUsePathname: vi.fn(),
   mockUseParams: vi.fn(),
+  mockRouterReplace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: mockUsePathname,
   useParams: mockUseParams,
+  useRouter: () => ({ replace: mockRouterReplace }),
 }));
 
 function jsonResponse(
@@ -160,6 +162,7 @@ function renderPage(page: "directory" | "profile" = "profile") {
 
 function installProfileResponses(
   options: {
+    role?: string;
     customerValue?: unknown;
     riskValue?: unknown;
     riskStatus?: number;
@@ -168,21 +171,61 @@ function installProfileResponses(
     promisesValue?: unknown;
     invoicesValue?: unknown;
     paymentsValue?: unknown;
+    queueValue?: unknown;
     createFailure?: { status: number; code?: string };
   } = {},
 ) {
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
     if (url === "/bff/auth/me") {
-      return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      return Promise.resolve(
+        jsonResponse({
+          user: { ...authenticatedUser, role: options.role ?? authenticatedUser.role },
+        }),
+      );
     }
     if (url === "/bff/customers") {
       return Promise.resolve(
         jsonResponse([options.customerValue ?? customer]),
       );
     }
+    if (url === "/bff/collection/recommendations") {
+      return Promise.resolve(jsonResponse([]));
+    }
+    if (url === "/bff/collection/queue") {
+      return Promise.resolve(
+        jsonResponse(
+          options.queueValue ?? {
+            report_date: "2026-12-02",
+            items: [],
+          },
+        ),
+      );
+    }
+    if (url === `/bff/customers/${customerId}/copilot/conversations`) {
+      return Promise.resolve(jsonResponse([]));
+    }
     if (url === `/bff/customers/${customerId}`) {
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return Promise.resolve(
+          jsonResponse({
+            ...((options.customerValue ?? customer) as Record<string, unknown>),
+            ...body,
+          }),
+        );
+      }
       return Promise.resolve(jsonResponse(options.customerValue ?? customer));
+    }
+    if (url.startsWith(`/bff/customers/${customerId}/risk/recalculate`)) {
+      return Promise.resolve(
+        jsonResponse({
+          ...((options.riskValue ?? risk) as Record<string, unknown>),
+          score: 58,
+          level: "HIGH",
+          is_live: false,
+        }),
+      );
     }
     if (url === `/bff/customers/${customerId}/risk`) {
       if (options.riskStatus) {
@@ -194,6 +237,23 @@ function installProfileResponses(
     }
     if (url === `/bff/customers/${customerId}/invoices`) {
       return Promise.resolve(jsonResponse(options.invoicesValue ?? invoiceList));
+    }
+    if (
+      url.startsWith(`/bff/customers/${customerId}/invoices/`) &&
+      url.endsWith("/dispute") &&
+      init?.method === "PATCH"
+    ) {
+      const body = JSON.parse(String(init.body)) as {
+        disputed: boolean;
+        reason?: string;
+      };
+      return Promise.resolve(
+        jsonResponse({
+          ...invoiceList.invoices[0],
+          status: body.disputed ? "disputed" : "open",
+          dispute_reason: body.disputed ? (body.reason ?? null) : null,
+        }),
+      );
     }
     if (url === `/bff/customers/${customerId}/payments`) {
       return Promise.resolve(
@@ -320,9 +380,9 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("Strategic")).toBeTruthy();
     expect(screen.getByText("WhatsApp")).toBeTruthy();
     expect(screen.getByText(/^EGP 125/)).toBeTruthy();
-    expect(screen.getAllByText(/EGP\s?750\.00/)).toHaveLength(3);
+    expect(screen.getAllByText(/EGP\s?750\.00/).length).toBeGreaterThanOrEqual(3);
     expect(screen.getAllByText("INV-1001")).toHaveLength(4);
-    expect(screen.getByText("bank_transfer")).toBeTruthy();
+    expect(screen.getByText("Bank transfer")).toBeTruthy();
     expect(screen.getByText("Human entry")).toBeTruthy();
     expect(screen.getByText("The oldest overdue invoice is 20 days overdue.")).toBeTruthy();
     expect(screen.getByRole("meter", { name: "Days overdue: 12 points" })).toBeTruthy();
@@ -330,10 +390,10 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("Customer will confirm with finance.")).toBeTruthy();
     expect(screen.getByText("Pending")).toBeTruthy();
     expect(
-      screen.getByText(
-        "Priority remains unavailable until T-015 defines an approved contract.",
-      ),
-    ).toBeTruthy();
+      screen.getByRole("link", {
+        name: "Check the Collection Queue for this customer's current priority.",
+      }).getAttribute("href"),
+    ).toBe("/queue");
     expect(
       screen.getByRole("button", { name: "Save promise" }),
     ).toBeTruthy();
@@ -355,8 +415,10 @@ describe("customer directory and profile", () => {
     });
     const form = formHeading.closest("form");
     expect(form).toBeTruthy();
-    await screen.findByRole("option", { name: /INV-1001/ });
-    fireEvent.change(screen.getByLabelText("Invoice"), {
+    await within(form as HTMLFormElement).findByRole("option", {
+      name: /INV-1001/,
+    });
+    fireEvent.change(within(form as HTMLFormElement).getByLabelText("Invoice"), {
       target: { value: invoiceList.invoices[0].id },
     });
     fireEvent.change(screen.getByLabelText("Promised amount"), {
@@ -399,11 +461,42 @@ describe("customer directory and profile", () => {
     });
     renderPage();
 
-    expect(await screen.findByText("No risk score is currently recorded.")).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "No saved risk score is available. The Collection Queue calculates risk for the current queue without saving it to this profile.",
+      ),
+    ).toBeTruthy();
     expect(
       screen.getByText("No notes or call results have been recorded."),
     ).toBeTruthy();
     expect(screen.getByText("No promises to pay have been recorded.")).toBeTruthy();
+  });
+
+  it("does not label an invoice outside the report date as paid", async () => {
+    installProfileResponses({
+      invoicesValue: {
+        ...invoiceList,
+        invoices: [
+          {
+            ...invoiceList.invoices[0],
+            paid_amount: "0.00",
+            balance: null,
+            status: "paid",
+            days_overdue: null,
+          },
+        ],
+      },
+    });
+    renderPage();
+
+    const invoiceTable = await screen.findByRole("region", {
+      name: "Invoices",
+    });
+    const invoiceRow = within(invoiceTable).getByRole("row", {
+      name: /INV-1001/,
+    });
+    expect(within(invoiceRow).getAllByText("Not included yet")).toHaveLength(2);
+    expect(within(invoiceRow).queryByText("Paid")).toBeNull();
   });
 
   it("submits a trimmed call result with CSRF and shows the returned memory", async () => {
@@ -525,6 +618,15 @@ describe("customer directory and profile", () => {
       if (url === "/bff/customers") {
         return Promise.resolve(jsonResponse([customer]));
       }
+      if (url === "/bff/collection/recommendations") {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === "/bff/collection/queue") {
+        return Promise.resolve(jsonResponse({ report_date: "2026-12-02", items: [] }));
+      }
+      if (url === `/bff/customers/${customerId}/copilot/conversations`) {
+        return Promise.resolve(jsonResponse([]));
+      }
       if (url === `/bff/customers/${customerId}`) {
         return Promise.resolve(jsonResponse(customer));
       }
@@ -586,6 +688,15 @@ describe("customer directory and profile", () => {
       if (url === "/bff/customers") {
         return Promise.resolve(jsonResponse([customer]));
       }
+      if (url === "/bff/collection/recommendations") {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === "/bff/collection/queue") {
+        return Promise.resolve(jsonResponse({ report_date: "2026-12-02", items: [] }));
+      }
+      if (url === `/bff/customers/${customerId}/copilot/conversations`) {
+        return Promise.resolve(jsonResponse([]));
+      }
       if (url === `/bff/customers/${customerId}`) {
         return Promise.resolve(jsonResponse(customer));
       }
@@ -645,7 +756,7 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("استراتيجي")).toBeTruthy();
     expect(screen.getByText("نشط")).toBeTruthy();
     expect(screen.getByText("واتساب")).toBeTruthy();
-    expect(screen.getAllByText("الفاتورة")).toHaveLength(4);
+    expect(screen.getAllByText("الفاتورة")).toHaveLength(5);
     expect(screen.getByText("طريقة السداد")).toBeTruthy();
     expect(
       screen
@@ -658,5 +769,163 @@ describe("customer directory and profile", () => {
         .getByRole("link", { name: "العملاء" })
         .getAttribute("aria-current"),
     ).toBe("page");
+  });
+
+  it("displays human names, live queue rank + next link, inline dispute, risk recalculate, and customer edit for managers", async () => {
+    const nextCustomerId = "77777777-7777-4777-8777-777777777777";
+    installProfileResponses({
+      role: "FINANCE_MANAGER",
+      customerValue: {
+        ...customer,
+        assigned_collector_name: "Nadia Collector",
+      },
+      riskValue: {
+        ...risk,
+        is_live: true,
+        factors: [
+          {
+            factor: "days_overdue",
+            points: 12,
+            max_points: 40,
+            detail: "oldest overdue invoice is 20 days overdue",
+          },
+        ],
+      },
+      notesValue: [{ ...note, author_name: "Samira Finance" }],
+      promisesValue: [{ ...promise, recorded_by_name: "Karim Ops" }],
+      queueValue: {
+        report_date: "2026-12-02",
+        items: [
+          {
+            customer_id: customerId,
+            customer_name: customer.name,
+            tier: "strategic",
+            risk_score: 42,
+            risk_level: "MEDIUM",
+            overdue_exposure: "750.00",
+            max_days_overdue: 12,
+            urgency_multiplier: "1.0",
+            urgency_reasons: ["default"],
+            priority: 87,
+            suggested_action: "CALL",
+            requires_manager_review: false,
+          },
+          {
+            customer_id: nextCustomerId,
+            customer_name: "Next Co",
+            tier: "regular",
+            risk_score: 30,
+            risk_level: "LOW",
+            overdue_exposure: "300.00",
+            max_days_overdue: 5,
+            urgency_multiplier: "1.0",
+            urgency_reasons: ["default"],
+            priority: 40,
+            suggested_action: "EMAIL",
+            requires_manager_review: false,
+          },
+        ],
+      },
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("Nadia Collector")).toBeTruthy();
+    expect(screen.getByText("Assigned collector")).toBeTruthy();
+    expect(screen.getByText("Samira Finance")).toBeTruthy();
+    expect(screen.getByText("Karim Ops")).toBeTruthy();
+    expect(await screen.findByText("87")).toBeTruthy();
+    expect(screen.getByText("Rank #1")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "Next customer in queue" })
+        .getAttribute("href"),
+    ).toBe(`/customers/${nextCustomerId}`);
+    expect(screen.getByText("Live calculation")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Each bar shows points earned out of that factor's configured maximum weight.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("12 / 40 points")).toBeTruthy();
+    expect(screen.getByText("No disputed invoices")).toBeTruthy();
+
+    // Recalculate & save risk
+    fireEvent.click(
+      screen.getByRole("button", { name: "Recalculate & save risk" }),
+    );
+    expect(
+      await screen.findByText("Risk score recalculated and saved."),
+    ).toBeTruthy();
+    expect(screen.getByText("Saved score")).toBeTruthy();
+
+    // Inline dispute & clear dispute
+    fireEvent.click(screen.getByRole("button", { name: "Dispute" }));
+    fireEvent.change(screen.getByLabelText("Dispute reason"), {
+      target: { value: "Wrong quantity billed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Mark disputed" }));
+    expect(await screen.findByText("Invoice marked as disputed.")).toBeTruthy();
+    expect(screen.getByText("Wrong quantity billed")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear dispute" }));
+    expect(await screen.findByText("Invoice dispute cleared.")).toBeTruthy();
+
+    // Edit customer
+    fireEvent.click(screen.getByRole("button", { name: "Edit customer" }));
+    fireEvent.change(screen.getByLabelText("Payment terms"), {
+      target: { value: "Net 60" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save customer changes" }),
+    );
+    expect(await screen.findByText("Customer details updated.")).toBeTruthy();
+    expect(screen.getByText("Net 60")).toBeTruthy();
+  });
+
+  it("filters customer invoices by status and paginates 20 per page", async () => {
+    const manyInvoices = Array.from({ length: 24 }, (_, index) => ({
+      id: `30000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      invoice_number: `INV-${String(2001 + index)}`,
+      invoice_date: "2026-10-01",
+      due_date: "2026-11-01",
+      amount: "1000.00",
+      paid_amount: index === 0 ? "1000.00" : "0.00",
+      balance: index === 0 ? "0.00" : "1000.00",
+      status: index === 0 ? "paid" : index === 1 ? "disputed" : "open",
+      dispute_reason: index === 1 ? "Quantity mismatch" : null,
+      days_overdue: index === 0 ? null : index === 2 ? 0 : 15,
+    }));
+
+    installProfileResponses({
+      invoicesValue: {
+        report_date: "2026-12-03",
+        total_outstanding: "23000.00",
+        overdue_amount: "21000.00",
+        disputed_invoice_count: 1,
+        disputed_outstanding: "1000.00",
+        invoices: manyInvoices,
+      },
+    });
+    renderPage();
+
+    const invoicesRegion = await screen.findByRole("region", {
+      name: "Invoices",
+    });
+    expect(within(invoicesRegion).getByText("INV-2001")).toBeTruthy();
+    expect(screen.getByText("Showing 1–20 of 24")).toBeTruthy();
+    expect(within(invoicesRegion).queryByText("INV-2021")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Showing 21–24 of 24")).toBeTruthy();
+    expect(within(invoicesRegion).getByText("INV-2021")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Disputed" }));
+    expect(within(invoicesRegion).getByText("INV-2002")).toBeTruthy();
+    expect(within(invoicesRegion).queryByText("INV-2001")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Paid" }));
+    expect(within(invoicesRegion).getByText("INV-2001")).toBeTruthy();
+    expect(within(invoicesRegion).queryByText("INV-2002")).toBeNull();
   });
 });

@@ -20,16 +20,22 @@ labels from centralized dictionaries with a persistent language toggle. The loca
 provider updates the document language and direction (`en`/LTR or `ar`/RTL). Use CSS
 logical properties for layouts that must work in both directions.
 
-The role navigation is a reusable component that requires a `Role` from the
-authenticated user; it does not select or establish a user's identity. The
-authenticated home page displays it after `AuthProvider` verifies the session. The
-Collection Queue is Collector-only because it is the Collector's home screen in the
-[UI/UX design](../docs/lms/parts/06_UI_UX_Design.md).
-The generic Tasks link is visible to all roles; D15 permits task assignment only
-to the Owner and Finance Manager, so a future task screen must distinguish task
-access from assignment actions. Customer data remains assigned-only for Collectors.
-These are navigation conventions, not authorization. The backend must enforce
+The role-based navigation (`app/navigation.ts`, rendered by `app/components/shell.tsx`)
+uses the `Role` from the authenticated user; it does not select or establish a user's
+identity. After `AuthProvider` verifies a session, Owners and Finance Managers land on
+the executive dashboard (`/dashboard`) and Collectors land on the Collection Queue
+(`/queue`), as specified by D47. Per D47, Owners and Finance Managers see an 8-item
+sidebar (`/dashboard`, `/queue`, `/customers`, `/disputed-invoices`, `/import`,
+`/policies`, `/settings`, `/audit`) and Collectors see a 3-item sidebar (`/queue`,
+`/customers`, `/disputed-invoices`). Tasks is intentionally not a sidebar item (D47),
+and Owner-only user management lives inside `/settings` (T-099). All eight sidebar
+routes are implemented, including the live `/audit` screen connected to
+`GET /api/v1/audit-logs?action=...&entity_type=...&limit=...` with resolved
+actor names (`user_name`) and filter controls. Customer data remains assigned-only for
+Collectors. These are navigation conventions, not authorization: the backend enforces
 record scoping and every protected operation.
+
+The shared application shell provides sign-out on every authenticated screen.
 
 Use the shared `formatNumber`, `formatDate`, and `formatCurrency` utilities for
 localized values. They use `Intl` with the `latn` numbering system so Arabic output
@@ -49,9 +55,12 @@ forwards the token to the backend as a Bearer token; the browser does not send a
 tenant identifier or role. The backend remains authoritative for tenant isolation
 and Owner/Finance Manager authorization.
 
-Expected Cash and high-risk exposure remain explicitly unavailable pending their
-backend dependencies. DSO displays N/A when credit sales are zero; financial values
-are rendered from backend-provided decimal strings.
+The executive dashboard renders live High-Risk Exposure (`HIGH` + `CRITICAL`),
+Expected Cash for independent 7-day and 30-day windows (with an indicative low-to-high
+range bar and confidence badge), Risk Distribution, a Receivables Aging chart, Top
+Overdue Accounts, and the Receivables Health Report. DSO displays N/A when credit sales
+are zero, and forecast windows show an explicit unavailable state when history is
+insufficient; all financial values are rendered from backend-provided decimal strings.
 
 `GET /api/health` returns `{"status":"ok"}` for the Compose health check.
 
@@ -68,7 +77,12 @@ npx tsc --noEmit
 npm run build
 ```
 
-The tests cover the language toggle, document direction and preference persistence,
-role-specific navigation, Intl formatting and Western digits, logical CSS, and the
+The tests (`50` files, `382` passing tests via Vitest; `29/29` routes built
+cleanly by Next.js 16.4.6 Turbopack with zero 404 sidebar links) cover the
+language toggle, document direction and preference persistence, role-specific
+navigation, Intl formatting and BiDi-safe Western digits, logical CSS, the
 health API route, AuthProvider and cookie-backed BFF behavior, dashboard
-loading/empty/error/success states, and bilingual dashboard rendering.
+loading/empty/error/success states and charts, bilingual Collection Queue,
+Customer Profile, unified Copilot chat, AI recommendation generation and
+guardrails, Disputed Invoices, Import, Policies, Settings, Owner user
+management, and Audit screens.

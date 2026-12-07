@@ -15,15 +15,26 @@ MASK_BLANK = "<BLANK>"
 MASK_UNKNOWN_HEADER = "<UNKNOWN>"
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_PHONE_RE = re.compile(r"^\+?[0-9][0-9()\s.-]{7,}$")
+_PHONE_RE = re.compile(
+    r"^(?:\+[0-9][0-9()\s.-]{7,}"
+    r"|0[0-9][0-9()\s.-]{7,}"
+    r"|(?:\(\d{2,4}\)|\d{2,4})[\s.-]\d{3,4}[\s.-]\d{3,4})$"
+)
 _DATE_RE = re.compile(
     r"^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$|^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$"
 )
-_NUMBER_RE = re.compile(
-    r"^(?:[+-]?(?:\d{1,3}(?:,\d{3})*|\d+)(?:\.\d+)?%?|\(\d+(?:\.\d+)?\))$"
+_NUMBER_CORE = (
+    r"(?:[+-]?(?:\d{1,3}(?:,\d{3})*|\d+)(?:\.\d+)?%?|\(\d+(?:,\d{3})*(?:\.\d+)?\))"
 )
+_CURRENCY_PREFIX = r"(?:(?:EGP|LE|L\.E\.?|USD|EUR|SAR|AED|GBP|ج\.م\.?|[$€£])\s*)"
+_CURRENCY_SUFFIX = r"(?:\s*(?:EGP|LE|L\.E\.?|USD|EUR|SAR|AED|GBP|ج\.م\.?|جنيهات|جنيهاً|جنيها|جنيه|جنية))"
+_NUMBER_RE = re.compile(
+    rf"^(?:{_CURRENCY_PREFIX}?{_NUMBER_CORE}{_CURRENCY_SUFFIX}?)$",
+    re.IGNORECASE,
+)
+_CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL)
 MAX_PROVIDER_COLUMNS = 100
-_HEADER_TOKEN_RE = re.compile(r"[A-Za-z]+")
+_HEADER_TOKEN_RE = re.compile(r"[A-Za-z]+|[\u0621-\u064a]+")
 _CAMEL_CASE_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _SAFE_HEADER_TERMS = frozenset(
     {
@@ -42,21 +53,109 @@ _SAFE_HEADER_TERMS = frozenset(
         "invoice",
         "issue",
         "issued",
+        "limit",
         "manager",
+        "method",
+        "mobile",
         "name",
         "net",
+        "note",
+        "notes",
         "number",
         "paid",
         "payment",
+        "phone",
         "received",
         "ref",
         "reference",
         "rep",
         "sales",
         "salesperson",
+        "status",
         "terms",
+        "tier",
         "total",
         "value",
+        # Safe Arabic accounting / receivables header vocabulary (no PII).
+        "اسم",
+        "الاسم",
+        "العميل",
+        "عميل",
+        "الشركة",
+        "شركة",
+        "الحساب",
+        "حساب",
+        "فاتورة",
+        "الفاتورة",
+        "رقم",
+        "الرقم",
+        "مرجع",
+        "المرجع",
+        "تاريخ",
+        "التاريخ",
+        "اصدار",
+        "إصدار",
+        "الاصدار",
+        "الإصدار",
+        "استحقاق",
+        "الاستحقاق",
+        "المبلغ",
+        "مبلغ",
+        "قيمة",
+        "القيمة",
+        "اجمالي",
+        "إجمالي",
+        "الاجمالي",
+        "الإجمالي",
+        "رصيد",
+        "الرصيد",
+        "مسدد",
+        "المسدد",
+        "مدفوع",
+        "المدفوع",
+        "هاتف",
+        "الهاتف",
+        "موبايل",
+        "الموبايل",
+        "جوال",
+        "تليفون",
+        "بريد",
+        "البريد",
+        "الكتروني",
+        "إلكتروني",
+        "الالكتروني",
+        "الإلكتروني",
+        "حالة",
+        "الحالة",
+        "دفع",
+        "الدفع",
+        "سداد",
+        "السداد",
+        "تحصيل",
+        "التحصيل",
+        "طريقة",
+        "الطريقة",
+        "الحد",
+        "حد",
+        "ائتمان",
+        "الائتمان",
+        "الائتماني",
+        "شروط",
+        "الشروط",
+        "مندوب",
+        "المندوب",
+        "مبيعات",
+        "المبيعات",
+        "فئة",
+        "الفئة",
+        "تصنيف",
+        "ملاحظات",
+        "الملاحظات",
+        "ملاحظة",
+        "مسؤول",
+        "جهة",
+        "اتصال",
+        "التواصل",
     }
 )
 
@@ -83,10 +182,10 @@ def _mask_value(value: str) -> str:
         return MASK_EMAIL
     if _DATE_RE.fullmatch(value):
         return MASK_DATE
-    if _NUMBER_RE.fullmatch(value):
-        return MASK_NUMBER
     if _PHONE_RE.fullmatch(value):
         return MASK_PHONE
+    if _NUMBER_RE.fullmatch(value):
+        return MASK_NUMBER
     return MASK_TEXT
 
 
@@ -126,20 +225,11 @@ def _parse_mapping(
 ) -> dict[str, str]:
     if not content:
         raise ValueError("The column-mapping model returned no content.")
-    try:
-        payload: Any = json.loads(
-            content, object_pairs_hook=_reject_duplicate_json_keys
-        )
-    except json.JSONDecodeError:
-        stripped = content.strip()
-        if not stripped.startswith("```"):
-            raise
-        lines = stripped.splitlines()
-        if len(lines) < 3:
-            raise ValueError("The column-mapping model returned invalid JSON.")
-        payload = json.loads(
-            "\n".join(lines[1:-1]), object_pairs_hook=_reject_duplicate_json_keys
-        )
+    cleaned = content.strip()
+    fence_match = _CODE_FENCE_RE.match(cleaned)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    payload: Any = json.loads(cleaned, object_pairs_hook=_reject_duplicate_json_keys)
     if not isinstance(payload, dict):
         raise ValueError("The column-mapping model returned invalid JSON.")
     mapping = payload.get("mapping")
@@ -233,7 +323,7 @@ async def propose_column_mapping(
             },
             {
                 "role": "user",
-                "content": json.dumps(prompt_payload, ensure_ascii=True),
+                "content": json.dumps(prompt_payload, ensure_ascii=False),
             },
         ],
         response_format={"type": "json_object"},

@@ -20,6 +20,7 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/tahseel
       TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/tahseel_test
+      TAHSEEL_APP_DB_PASSWORD: synthetic-test-app-password
       HF_HUB_DISABLE_TELEMETRY: "1"
     services:
       postgres:
@@ -60,14 +61,17 @@ jobs:
 
       - name: Lint backend
         run: |
-          ruff check backend
-          ruff format --check backend
+          ruff check backend evals
+          ruff format --check backend evals
 
       - name: Run backend tests
         env:
           PYTHONPATH: ${{ github.workspace }}
         working-directory: backend
         run: python -m pytest
+
+      - name: Run repository tool tests
+        run: python -m pytest tools/test_team_tools.py tools/test_policy_corpus.py -q
 
       - name: Restore cached evaluation embedding model
         uses: actions/cache@v4
@@ -145,3 +149,11 @@ jobs:
       - name: Run frontend tests
         working-directory: frontend
         run: npm test
+
+      - name: Type-check frontend
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build

@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "../components/auth-provider";
+import { PaginationControls } from "../components/pagination";
 import { useLocale } from "../i18n/locale-provider";
 import type { TranslationKey } from "../i18n/dictionaries";
 import { CustomerPageFrame } from "./customer-page-frame";
@@ -18,10 +19,14 @@ import {
   type LoadState,
 } from "./customer-data";
 
+const PAGE_SIZE = 20;
+
 const customerTierKeys: Record<Customer["tier"], TranslationKey> = {
   strategic: "customers.tier.strategic",
   regular: "customers.tier.regular",
 };
+
+type TierFilter = Customer["tier"] | "all";
 
 export default function CustomersPage() {
   const { status: authStatus, refreshSession } = useAuth();
@@ -30,6 +35,9 @@ export default function CustomersPage() {
     status: "loading",
   });
   const [retryCount, setRetryCount] = useState(0);
+  const [search, setSearch] = useState("");
+  const [tierFilter, setTierFilter] = useState<TierFilter>("all");
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     if (authStatus !== "authenticated") {
@@ -74,6 +82,42 @@ export default function CustomersPage() {
     setRetryCount((count) => count + 1);
   }, []);
 
+  const filteredCustomers = useMemo(() => {
+    if (customers.status !== "loaded") {
+      return [];
+    }
+    const query = search.trim().toLocaleLowerCase();
+    return customers.data.filter((customer) => {
+      if (tierFilter !== "all" && customer.tier !== tierFilter) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
+        customer.name.toLocaleLowerCase().includes(query) ||
+        (customer.phone?.toLocaleLowerCase().includes(query) ?? false) ||
+        (customer.email?.toLocaleLowerCase().includes(query) ?? false) ||
+        (customer.contact_person?.toLocaleLowerCase().includes(query) ?? false)
+      );
+    });
+  }, [customers, search, tierFilter]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredCustomers.length / PAGE_SIZE),
+  );
+  const safePage = Math.min(page, totalPages);
+  const pagedCustomers = useMemo(
+    () =>
+      filteredCustomers.slice(
+        (safePage - 1) * PAGE_SIZE,
+        safePage * PAGE_SIZE,
+      ),
+    [filteredCustomers, safePage],
+  );
+  const filtersActive = tierFilter !== "all" || search.trim() !== "";
+
   return (
     <CustomerPageFrame title="customers.title">
       <div className="customer-directory">
@@ -102,26 +146,101 @@ export default function CustomersPage() {
           </p>
         )}
         {customers.status === "loaded" && customers.data.length > 0 && (
-          <ul className="customer-list" aria-label={t("customers.directory.list")}>
-            {customers.data.map((customer) => (
-              <li key={customer.id}>
-                <Link
-                  className="customer-list-link"
-                  href={`/customers/${encodeURIComponent(customer.id)}`}
+          <>
+            <form
+              className="queue-filters"
+              role="search"
+              aria-label={t("customers.directory.filtersLabel")}
+              onSubmit={(event) => event.preventDefault()}
+            >
+              <label className="queue-filter-search">
+                <span>{t("customers.directory.search")}</span>
+                <input
+                  type="search"
+                  value={search}
+                  placeholder={t("customers.directory.searchPlaceholder")}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
+                />
+              </label>
+              <label>
+                <span>{t("customers.tier")}</span>
+                <select
+                  value={tierFilter}
+                  onChange={(event) => {
+                    setTierFilter(event.target.value as TierFilter);
+                    setPage(1);
+                  }}
                 >
-                  <span className="customer-list-main">
-                    <strong>{customer.name}</strong>
-                    <span>
-                      {t("customers.tier")}: {t(customerTierKeys[customer.tier])}
-                    </span>
-                  </span>
-                  <span className="customer-list-meta">
-                    {customer.phone ?? customer.email ?? t("customers.unavailable")}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+                  <option value="all">{t("queue.filter.all")}</option>
+                  <option value="strategic">
+                    {t("customers.tier.strategic")}
+                  </option>
+                  <option value="regular">{t("customers.tier.regular")}</option>
+                </select>
+              </label>
+              {filtersActive && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setSearch("");
+                    setTierFilter("all");
+                    setPage(1);
+                  }}
+                >
+                  {t("queue.filter.clear")}
+                </button>
+              )}
+            </form>
+
+            {filteredCustomers.length === 0 ? (
+              <p className="customer-empty" role="status">
+                {t("customers.directory.noMatches")}
+              </p>
+            ) : (
+              <>
+                <ul
+                  className="customer-list"
+                  aria-label={t("customers.directory.list")}
+                >
+                  {pagedCustomers.map((customer) => (
+                    <li key={customer.id}>
+                      <Link
+                        className="customer-list-link"
+                        href={`/customers/${encodeURIComponent(customer.id)}`}
+                      >
+                        <span className="customer-list-main">
+                          <strong>{customer.name}</strong>
+                          <span>
+                            {t("customers.tier")}:{" "}
+                            {t(customerTierKeys[customer.tier])}
+                          </span>
+                        </span>
+                        <span className="customer-list-meta">
+                          {customer.phone || customer.email ? (
+                            <bdi dir="ltr">
+                              {customer.phone ?? customer.email}
+                            </bdi>
+                          ) : (
+                            t("customers.unavailable")
+                          )}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <PaginationControls
+                  totalItems={filteredCustomers.length}
+                  currentPage={safePage}
+                  pageSize={PAGE_SIZE}
+                  onPageChange={setPage}
+                />
+              </>
+            )}
+          </>
         )}
       </div>
     </CustomerPageFrame>

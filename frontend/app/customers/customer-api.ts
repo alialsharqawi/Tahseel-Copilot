@@ -4,8 +4,9 @@ export class CustomerApiError extends Error {
   constructor(
     readonly status: number | null,
     readonly code: "csrf_invalid" | null = null,
+    readonly detail: string | null = null,
   ) {
-    super("Customer API request failed");
+    super(detail ?? "Customer API request failed");
     this.name = "CustomerApiError";
   }
 }
@@ -30,7 +31,21 @@ export async function requestCustomerJson(
       response.headers.get("x-tahseel-error-code") === "csrf_invalid"
         ? "csrf_invalid"
         : null;
-    throw new CustomerApiError(response.status, code);
+    let detail: string | null = null;
+    try {
+      const payload: unknown = await response.json();
+      if (
+        typeof payload === "object" &&
+        payload !== null &&
+        !Array.isArray(payload) &&
+        typeof (payload as Record<string, unknown>).detail === "string"
+      ) {
+        detail = (payload as Record<string, string>).detail;
+      }
+    } catch {
+      detail = null;
+    }
+    throw new CustomerApiError(response.status, code, detail);
   }
 
   try {
@@ -72,8 +87,14 @@ export function customerErrorKey(
   if (status === 409) {
     return "customers.error.conflict";
   }
-  if (status === 422) {
+  if (status === 413) {
+    return "customers.error.tooLarge";
+  }
+  if (status === 400 || status === 422) {
     return "customers.error.invalid";
+  }
+  if (status === 500) {
+    return "customers.error.serverError";
   }
   if (status === 502 || status === 503 || status === null) {
     return "customers.error.unavailable";

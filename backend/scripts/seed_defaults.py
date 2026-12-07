@@ -6,13 +6,14 @@ from uuid import UUID
 from auth.permissions import Permission, Role, has_permission
 from configuration.service import TenantConfigurationService
 from db.models import Tenant, User
+from core.config import get_database_url
 from db.session import get_session_factory
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 
 
 def seed_tenant_settings(tenant_id: UUID, actor_id: UUID) -> None:
     """Seed exact PRD §11–12 settings for an existing tenant, without overwriting."""
-    with get_session_factory()() as session:
+    with get_session_factory(get_database_url())() as session:
         if session.get(Tenant, tenant_id) is None:
             raise ValueError(f"Tenant {tenant_id} does not exist.")
 
@@ -30,8 +31,9 @@ def seed_tenant_settings(tenant_id: UUID, actor_id: UUID) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Seed exact PRD section 11 and 12 tenant settings. Policy-rule seeding "
-            "is deferred until T-021 provides approved source documents."
+            "Seed exact PRD section 11 and 12 tenant settings without overwriting "
+            "existing configuration. Demo policy documents and rules are seeded via "
+            "scripts/seed_demo.py."
         )
     )
     parser.add_argument("--tenant-id", required=True, type=UUID)

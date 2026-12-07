@@ -139,7 +139,10 @@ def test_upload_stores_bilingual_chunks_and_tenant_metadata(
     assert len(access.documents) == 1
     assert access.documents[0].tenant_id == user.tenant_id
     assert all(chunk.tenant_id == user.tenant_id for chunk in access.chunks)
-    assert any(chunk.section == "§4.1" for chunk in access.chunks)
+    assert any(chunk.section and "§4.1" in chunk.section for chunk in access.chunks)
+    assert all(
+        chunk.text.strip() not in {"English", "العربية"} for chunk in access.chunks
+    )
     assert any("مهلة سماح" in chunk.text for chunk in access.chunks)
     assert all(len(chunk.embedding) == EMBEDDING_DIMENSION for chunk in access.chunks)
     stored_file = tmp_path.joinpath(*access.documents[0].storage_path.split("/"))

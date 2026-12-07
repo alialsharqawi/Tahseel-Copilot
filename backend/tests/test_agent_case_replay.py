@@ -1,19 +1,23 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from evals.agent.replay import (
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from evals.agent.replay import (  # noqa: E402
     expectation_mismatches,
     observe_case_expectations,
     run_agent_case,
 )
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-BLOCKED_CASE_IDS = {"AGENT-16-policy-number-cited-not-calc"}
+BLOCKED_CASE_IDS: set[str] = set()
 _DATASET = json.loads(
     (REPOSITORY_ROOT / "evals/agent/cases.json").read_text(encoding="utf-8")
 )
@@ -30,6 +34,10 @@ _EXECUTABLE_CASES = [
 def test_agent_case_payload_replay(case: dict[str, Any]) -> None:
     replay = run_agent_case(case)
     observed = observe_case_expectations(case, replay)
+
+    for call in replay.llm.calls:
+        if call.get("tools") is None:
+            assert "tool_choice" not in call
 
     mismatches = expectation_mismatches(case["expect"], observed)
 

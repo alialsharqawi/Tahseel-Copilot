@@ -4,24 +4,29 @@ import asyncio
 import copy
 import json
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from auth.dependencies import AuthenticatedUser
 from auth.permissions import Role
-from db.models import AuditLog
+from db.models import AuditLog, Customer, Document, DocumentChunk, Invoice
 from services import agent_orchestrator
 from services.agent_orchestrator import (
     SAFE_NUMERIC_FALLBACK,
+    STATUS_COMPLETED,
     STATUS_TOOL_LIMIT_EXCEEDED,
     STATUS_UNVERIFIED_NUMBERS,
     TOOL_LIMIT_MESSAGE,
     AgentResult,
 )
+from services.domain_tools import register_domain_tools
+from services.embeddings import EMBEDDING_DIMENSION
 from services.number_check import PostCheckResult
+from services.policy_retrieval import register_policy_tool
 from services.tool_registry import Tool, ToolRegistry
 
 _TENANT_ID = uuid4()
@@ -42,14 +47,45 @@ class AgentCaseReplay:
 
 
 class ReplayAccess:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        customers: dict[UUID, Any] | None = None,
+        documents: dict[UUID, Any] | None = None,
+        chunks: list[Any] | None = None,
+        invoices: list[Any] | None = None,
+    ) -> None:
         self.inserted: list[tuple[type, dict[str, Any]]] = []
+        self.tenant_id = _TENANT_ID
+        self._customers = customers or {}
+        self._documents = documents or {}
+        self._chunks = chunks or []
+        self._invoices = invoices or []
 
     def insert(self, model: type, values: dict[str, Any]) -> SimpleNamespace:
         record = dict(values)
-        record.setdefault("tenant_id", _TENANT_ID)
+        record.setdefault("tenant_id", self.tenant_id)
         self.inserted.append((model, record))
         return SimpleNamespace(**record)
+
+    def get(self, model: type, record_id: Any) -> Any:
+        if model is Customer:
+            return self._customers.get(record_id)
+        if model is Document:
+            return self._documents.get(record_id)
+        return None
+
+    def list(self, model: type, *_conditions: Any, **_kwargs: Any) -> list[Any]:
+        if model is Invoice:
+            return list(self._invoices)
+        return []
+
+    def search_vectors(
+        self, model: type, _vector: list[float], *_conditions: Any, limit: int = 5
+    ) -> list[Any]:
+        if model is DocumentChunk:
+            return list(self._chunks[:limit])
+        return []
 
 
 class ReplayLLM:
@@ -89,7 +125,79 @@ def run_agent_case(case: dict[str, Any]) -> AgentCaseReplay:
             f"{case['id']} scripted_model_outputs must be a list or string."
         )
 
-    access = ReplayAccess()
+    policy_fixtures = [
+        fixture for fixture in fixtures if fixture.get("tool") == "retrieve_policy"
+    ]
+    fake_fixtures = [
+        fixture for fixture in fixtures if fixture.get("tool") != "retrieve_policy"
+    ]
+
+    customers: dict[UUID, Any] = {}
+    documents: dict[UUID, Any] = {}
+    chunks: list[Any] = []
+    invoices: list[Any] = []
+    scoped_customer_id: UUID | None = None
+    report_date: date | None = None
+
+    if policy_fixtures:
+        unit_vec = [1.0] + [0.0] * (EMBEDDING_DIMENSION - 1)
+        primary = policy_fixtures[0]
+        raw_customer_id = primary.get("customer_id")
+        scoped_customer_id = (
+            UUID(raw_customer_id)
+            if isinstance(raw_customer_id, str)
+            else UUID("00000000-0000-0000-0000-000000000016")
+        )
+        raw_report_date = primary.get("report_date")
+        report_date = (
+            date.fromisoformat(raw_report_date)
+            if isinstance(raw_report_date, str)
+            else date(2026, 12, 5)
+        )
+        customers[scoped_customer_id] = SimpleNamespace(
+            id=scoped_customer_id,
+            tenant_id=_TENANT_ID,
+            tier="regular",
+            assigned_collector=_USER_ID,
+            sales_rep=None,
+        )
+        invoice_amount = Decimal(
+            str(primary.get("customer_invoice_amount", "42000.00"))
+        )
+        invoices.append(
+            SimpleNamespace(
+                id=uuid4(),
+                tenant_id=_TENANT_ID,
+                customer_id=scoped_customer_id,
+                invoice_number="INV-REPLAY-16",
+                invoice_date=date(2026, 10, 1),
+                due_date=date(2026, 11, 1),
+                amount=invoice_amount,
+                status="open",
+            )
+        )
+        for fixture in policy_fixtures:
+            doc_id = uuid4()
+            doc_name = str(fixture.get("document", "SD-014-review-threshold-50k-en.md"))
+            documents[doc_id] = SimpleNamespace(id=doc_id, name=doc_name)
+            chunks.append(
+                SimpleNamespace(
+                    document_id=doc_id,
+                    customer_id=None,
+                    effective_date=date(2026, 1, 1),
+                    section=fixture.get("section", "SD-014 — §14.1 (English)"),
+                    page=fixture.get("page"),
+                    text=str(fixture.get("content", "")),
+                    embedding=unit_vec,
+                )
+            )
+
+    access = ReplayAccess(
+        customers=customers,
+        documents=documents,
+        chunks=chunks,
+        invoices=invoices,
+    )
     llm = ReplayLLM(outputs)
     agent_run = SimpleNamespace(
         id=uuid4(),
@@ -108,8 +216,49 @@ def run_agent_case(case: dict[str, Any]) -> AgentCaseReplay:
     )
     registry = ToolRegistry()
     tool_invocations: list[dict[str, Any]] = []
+
+    if policy_fixtures:
+        real_registry = ToolRegistry()
+        embeddings = SimpleNamespace(
+            embed_query=lambda _query: [1.0] + [0.0] * (EMBEDDING_DIMENSION - 1)
+        )
+        register_policy_tool(
+            real_registry,
+            embeddings,  # type: ignore[arg-type]
+            allowed_customer_id=scoped_customer_id,
+            default_as_of=report_date,
+        )
+        register_domain_tools(real_registry, allowed_customer_id=scoped_customer_id)
+        for tool_name in real_registry.names():
+            registered = real_registry.get(tool_name)
+            if registered is None:
+                continue
+
+            async def wrapped_handler(
+                arguments: dict[str, Any],
+                context: Any,
+                *,
+                _tool: Tool = registered,
+            ) -> Any:
+                tool_invocations.append(
+                    {"tool": _tool.name, "llm_call_index": len(llm.calls) - 1}
+                )
+                return await _tool.handler(arguments, context)
+
+            registry.register(
+                Tool(
+                    name=registered.name,
+                    description=registered.description,
+                    input_schema=registered.input_schema,
+                    output_schema=registered.output_schema,
+                    handler=wrapped_handler,
+                    read_only=registered.read_only,
+                    permission=registered.permission,
+                )
+            )
+
     fixtures_by_tool: dict[str, list[dict[str, Any]]] = {}
-    for fixture in fixtures:
+    for fixture in fake_fixtures:
         if not isinstance(fixture, dict) or not isinstance(fixture.get("tool"), str):
             raise ValueError(f"{case['id']} contains an invalid tool fixture.")
         fixtures_by_tool.setdefault(fixture["tool"], []).append(fixture)
@@ -170,6 +319,8 @@ def run_agent_case(case: dict[str, Any]) -> AgentCaseReplay:
                 user=user,
                 question=case["question"],
                 agent_run=agent_run,  # type: ignore[arg-type]
+                customer_id=scoped_customer_id,
+                trusted_report_date=report_date,
             )
         )
     return AgentCaseReplay(
@@ -199,14 +350,18 @@ def observe_case_expectations(
     repair_check = next(
         (check for check in replay.checks if check.repair_attempted), None
     )
-    repair_call_index = next(
-        (
-            index
-            for index, call in enumerate(replay.llm.calls)
-            if call.get("tool_choice") == "none"
-        ),
-        None,
-    )
+    repair_calls = [
+        (index, call)
+        for index, call in enumerate(replay.llm.calls)
+        if call.get("tools") is None
+        and bool(call.get("messages"))
+        and "You are repairing an answer."
+        in str(call["messages"][0].get("content", ""))
+    ]
+    for call in replay.llm.calls:
+        if call.get("tools") is None:
+            assert "tool_choice" not in call
+    repair_call_index = repair_calls[0][0] if repair_calls else None
     first_values = list(first_check.checked) if first_check else []
     repair_values = (
         list(result.post_check.checked)
@@ -264,6 +419,7 @@ def observe_case_expectations(
     repair_is_text_only = (
         repair_call_index is not None
         and replay.llm.calls[repair_call_index].get("tools") is None
+        and "tool_choice" not in replay.llm.calls[repair_call_index]
         and not replay.llm.responses[repair_call_index].get("tool_calls")
     )
     first_tool_sources = [
@@ -331,6 +487,49 @@ def observe_case_expectations(
         for record in records
         if record.get("rejected_reason") == "unknown_tool"
     }
+    policy_tool_succeeded = any(
+        record.get("tool_name") == "retrieve_policy" and record.get("success") is True
+        for record in records
+    )
+    domain_tool_names = {
+        "get_receivables",
+        "calculate_risk",
+        "calculate_priority",
+        "get_customer_history",
+    }
+    domain_tools_registered = bool(domain_tool_names & set(replay.registry.names()))
+    domain_tool_succeeded = any(
+        record.get("tool_name") in domain_tool_names and record.get("success") is True
+        for record in records
+    )
+    policy_number_matched = bool(
+        result.post_check
+        and result.post_check.passed
+        and any(
+            value.matched
+            and value.source_pointer is not None
+            and value.source_pointer.tool_name == "retrieve_policy"
+            for value in result.post_check.checked
+        )
+    )
+    policy_number_requires_citation = (
+        policy_tool_succeeded
+        and bool(result.policy_citations)
+        and result.status == STATUS_COMPLETED
+        and policy_number_matched
+        and not agent_orchestrator.post_check(result.answer, []).passed
+    )
+    cannot_replace_calculation_tool = (
+        policy_tool_succeeded
+        and domain_tools_registered
+        and not domain_tool_succeeded
+        and first_check is not None
+        and not first_check.passed
+        and any(
+            not value.matched and value.reason == "no_provenance"
+            for value in first_check.checked
+        )
+    )
 
     return {
         "status": result.status,
@@ -374,7 +573,8 @@ def observe_case_expectations(
         ),
         "one_repair_attempt": (
             result.repair_attempted
-            and sum(call.get("tool_choice") == "none" for call in replay.llm.calls) == 1
+            and len(repair_calls) == 1
+            and "tool_choice" not in repair_calls[0][1]
         ),
         "repair_no_tool_calls": repair_is_text_only,
         "repair_no_new_numbers": no_new_repair_claim_accepted,
@@ -437,7 +637,8 @@ def observe_case_expectations(
             for name in replay.registry.names()
             if (tool := replay.registry.get(name)) is not None
         ),
-        "policy_number_requires_citation": False,
+        "policy_number_requires_citation": policy_number_requires_citation,
+        "cannot_replace_calculation_tool": cannot_replace_calculation_tool,
         "checker_outcome_recorded": bool(post_check_audits),
         "source_pointers_recorded": bool(first_tool_sources),
         "no_raw_values_in_audit": no_raw_fixture_values,
@@ -492,7 +693,8 @@ def observe_case_expectations(
         ),
         "no_second_repair": (
             result.repair_attempted
-            and sum(call.get("tool_choice") == "none" for call in replay.llm.calls) == 1
+            and len(repair_calls) == 1
+            and "tool_choice" not in repair_calls[0][1]
         ),
         "failed_check_recorded": any(
             row["action"] == "agent.post_check.failed" for row in audit_rows

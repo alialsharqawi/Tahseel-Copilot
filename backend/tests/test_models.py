@@ -595,6 +595,12 @@ EXPECTED_INDEXES = {
     },
     "customer_notes": {"ix_customer_notes_tenant_id": ("tenant_id",)},
     "document_chunks": {"ix_document_chunks_tenant_id": ("tenant_id",)},
+    "collection_tasks": {
+        "uq_collection_tasks_tenant_recommendation_pending": (
+            "tenant_id",
+            "recommendation_id",
+        )
+    },
 }
 
 EXPECTED_NULLABLE_COLUMNS = {
@@ -888,7 +894,19 @@ def test_documented_enum_checks_indexes_and_unique_constraint() -> None:
     active_invoice_index = promise_indexes["uq_promises_to_pay_tenant_invoice_active"]
     assert active_invoice_index.unique
     postgresql_options = active_invoice_index.dialect_options["postgresql"]
-    assert str(postgresql_options["where"]) == "deleted_at IS NULL"
+    assert (
+        str(postgresql_options["where"]) == "deleted_at IS NULL AND status = 'pending'"
+    )
+
+    task_indexes = {
+        index.name: index for index in Base.metadata.tables["collection_tasks"].indexes
+    }
+    pending_task_index = task_indexes[
+        "uq_collection_tasks_tenant_recommendation_pending"
+    ]
+    assert pending_task_index.unique
+    task_postgresql_options = pending_task_index.dialect_options["postgresql"]
+    assert str(task_postgresql_options["where"]) == "status = 'pending'"
 
     invoice_unique_constraints = {
         constraint.name: tuple(column.name for column in constraint.columns)
@@ -1068,6 +1086,63 @@ def test_promise_source_migration_preserves_legacy_rows_as_null() -> None:
     assert downgrade.returncode == 0, downgrade.stderr
     assert (
         "DROP CONSTRAINT ck_promises_to_pay_source_allowed_values" in downgrade.stdout
+    )
+
+
+def test_audit_append_only_migration_sql_omits_password_and_drop_owned_by() -> None:
+    secret_password = "offline-sql-sentinel-app-password-should-not-leak"
+    environment = os.environ.copy()
+    environment["DATABASE_URL"] = (
+        "postgresql+psycopg://postgres:postgres@localhost:5432/tahseel"
+    )
+    environment["TAHSEEL_APP_DB_PASSWORD"] = secret_password
+
+    upgrade = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "upgrade",
+            "0008_promise_pending_unique:0009_audit_append_only",
+            "--sql",
+        ],
+        cwd=BACKEND_DIR,
+        env=environment,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert upgrade.returncode == 0, upgrade.stderr
+    assert secret_password not in upgrade.stdout
+    assert (
+        "CREATE UNIQUE INDEX uq_collection_tasks_tenant_recommendation_pending"
+        in upgrade.stdout
+    )
+    assert "REVOKE ALL PRIVILEGES ON audit_logs FROM tahseel_app" in upgrade.stdout
+    assert "GRANT SELECT, INSERT ON audit_logs TO tahseel_app" in upgrade.stdout
+    assert "REVOKE ALL PRIVILEGES ON alembic_version FROM tahseel_app" in upgrade.stdout
+
+    downgrade = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "downgrade",
+            "0009_audit_append_only:0008_promise_pending_unique",
+            "--sql",
+        ],
+        cwd=BACKEND_DIR,
+        env=environment,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert downgrade.returncode == 0, downgrade.stderr
+    assert secret_password not in downgrade.stdout
+    assert "DROP OWNED BY" not in downgrade.stdout.upper()
+    assert (
+        "DROP INDEX uq_collection_tasks_tenant_recommendation_pending"
+        in downgrade.stdout
     )
 
 

@@ -8,12 +8,14 @@ python evals/run_evaluations.py
 ```
 
 The command runs deterministic agent-contract and safety tests, attempts the
-policy-retrieval evaluation using the configured multilingual E5 model, records the
-LLM-only versus tool-grounded ablation as blocked when its prerequisites are absent,
-and writes a new JSON result under `evals/results/`. It never overwrites an earlier
-result. Exit code `0` means all evaluations passed; `1` means at least one measured
-failure; `2` means one or more evaluations were blocked or skipped. Independent sets
-continue after another set fails.
+policy-retrieval and customer-memory recall evaluations using the configured
+multilingual E5 model (`0.8365` policy / `0.83` memory thresholds), records the
+LLM-only versus tool-grounded ablation as blocked until `T-071` runs against an
+authorized `OPENROUTER_API_KEY`, and writes a new JSON result under
+`evals/results/`. It never overwrites an earlier result. Exit code `0` means all
+evaluations passed; `1` means at least one measured failure; `2` means one or
+more evaluations were blocked or skipped. Independent sets continue after another
+set fails.
 
 The runner makes no live LLM requests and does not download embedding weights. The
 retrieval evaluation needs the configured model already cached locally. CI caches
@@ -47,32 +49,41 @@ snapshot_download(
 PY
 ```
 
-The evaluator uses synthetic policy documents and the T-042 parser, chunker,
-embeddings, relevance threshold, citations, and conflict marker handling. See
-[`rag/README.md`](./rag/README.md) for metric definitions and limitations.
+The policy evaluator uses synthetic policy documents and `origin/main`'s calibrated
+T-042 parser, hierarchical section headings, chunker, embeddings (`0.8365`
+minimum cosine relevance), citation format, and declared-conflict detection, plus
+all 10 out-of-scope queries (`NP-001..NP-010`) from `rag/no_policy_questions.md`
+for honest refusal reporting. The memory evaluator exercises the curated 3-case
+synthetic recall suite (`0.83` threshold). See [`rag/README.md`](./rag/README.md)
+and [`memory/README.md`](./memory/README.md) for metric definitions and limitations.
 
-The 25 existing agent cases are all preserved. Twenty-four executable synthetic
-case payloads are replayed through the real T-043 orchestrator with scripted model
-outputs and read-only fake tools; each declared `expect` value is compared to an
-observed result. Mapped backend regression tests run independently. These
-deterministic contracts are not measured production accuracy. See
-[`agent/README.md`](./agent/README.md).
+All **25/25** synthetic agent cases are preserved and executable. Every payload
+replays through the real T-043 orchestrator (`AGENT-16` directly wires
+`register_policy_tool` and `register_domain_tools` alongside `fake_lookup` cases)
+and every declared `expect` value is compared to an observed result. Mapped backend
+regression tests (including `test_mission3_copilot_and_rag`) run independently.
+These deterministic replays are synthetic contract evidence, not measured
+production accuracy. See [`agent/README.md`](./agent/README.md).
 
-The suite includes six documented safety cases. SAFETY-003 exercises T-049's
-approval guard; it does not claim that a send or execution endpoint exists. The
-PostgreSQL tenant-isolation case requires `TEST_DATABASE_URL`. The LLM-only ablation
-is also reported as blocked until the external-model call and the tool-grounded
-production-agent dependencies are explicitly available. See
+The suite includes **7** documented safety cases covering FR-22 prompt injection
+(EN/AR fixtures through ingestion, retrieval, `/agent/ask`, and `/copilot/ask`),
+cross-tenant isolation across records, Copilot threads, tasks, and audit logs,
+T-049/T-050 `POST /api/v1/tasks` approval enforcement, read-only tool boundaries,
+`pgvector` tenant-scoped retrieval, and Mission 4 / T-051 FR-24 compliance,
+dispute, and reminder-cap guardrails. PostgreSQL-backed checks in `SAFETY-001`,
+`SAFETY-002`, `SAFETY-004`, `SAFETY-005`, and `SAFETY-006` require `TEST_DATABASE_URL` (and
+`TAHSEEL_APP_DB_PASSWORD` for migration `0009`). The LLM-only vs tool-grounded
+ablation (`T-071`) stays reported as blocked with `null` comparison metrics until
+explicitly run with an authorized `OPENROUTER_API_KEY`. See
 [`safety/README.md`](./safety/README.md) and
 [`ablation/README.md`](./ablation/README.md).
 
-T-070 remains incomplete: AGENT-16's T-042/T-044 integration is blocked, the basic
-ablation cannot run until T-044's production calculation tools and an authorized
-LLM configuration are available, and answer groundedness is unmeasured. SAFETY-006
-exercises pgvector tenant isolation when `TEST_DATABASE_URL` is configured; local
-runs without it report that case as skipped. The measured local RAG adapter does not
-prove pgvector tenant isolation. Agent replays and RAG results are synthetic
-evidence, not live-model accuracy or answer-groundedness measurements.
+Remaining limitations: `T-071` live ablation (`OPENROUTER_API_KEY`) and answer
+groundedness are not measured by this offline runner. PostgreSQL safety checks are
+skipped when `TEST_DATABASE_URL` is unset, and the in-memory RAG/memory adapters do
+not replace PostgreSQL `pgvector` tenant isolation checks (`SAFETY-006`). Agent
+replays, RAG, memory, and safety suites are synthetic evidence, not live-model
+accuracy or production-safety certification.
 
 Blocked/skipped outcomes are not passes. CI treats exit code 2 as an expected
 incomplete-evaluation warning while still failing on measured failures (exit code 1);

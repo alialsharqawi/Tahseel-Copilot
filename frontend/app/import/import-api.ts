@@ -221,6 +221,8 @@ export type ImportApiErrorCode =
   | "unauthorized"
   | "forbidden"
   | "invalid"
+  | "conflict"
+  | "file_too_large"
   | "unavailable"
   | "invalid_response"
   | "network"
@@ -362,7 +364,13 @@ function importErrorCodeForStatus(status: number): ImportApiErrorCode {
   if (status === 403) {
     return "forbidden";
   }
-  if (status === 400 || status === 409 || status === 422) {
+  if (status === 409) {
+    return "conflict";
+  }
+  if (status === 413) {
+    return "file_too_large";
+  }
+  if (status === 400 || status === 422) {
     return "invalid";
   }
   if (status >= 500) {
@@ -382,6 +390,10 @@ async function readImportResponse<T>(
   if (!response.ok) {
     if (response.headers.get("x-tahseel-error-code") === "csrf_invalid") {
       throw new ImportApiError("csrf");
+    }
+
+    if (response.status === 404 && options.recognizeInvalidPreviewToken) {
+      throw new ImportApiError("preview_invalid");
     }
 
     if (

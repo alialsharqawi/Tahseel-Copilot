@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import json
 import logging
@@ -18,36 +18,50 @@ from sqlalchemy.orm import Session
 
 from auth.permissions import Role
 from auth.security import hash_password, validate_password_strength
+from configuration.schemas import PolicyRuleCreate, TenantSettingsSchema
 from configuration.service import TenantConfigurationService
+from core.config import get_database_url, get_document_storage_dir
+from core.risk import RiskScoreResult
 from db.models import (
+    AgentRun,
     AuditLog,
     Customer,
+    CustomerNote,
     Document,
     DocumentChunk,
+    DraftVersion,
     Invoice,
     Payment,
     PolicyRule,
     PromiseToPay,
+    Recommendation,
+    RiskScore,
     Tenant,
     TenantSettings,
     User,
 )
-from core.config import get_document_storage_dir
 from db.session import get_session_factory
 from db.tenant_access import TenantContext, TenantScopedDataAccess
-from configuration.schemas import PolicyRuleCreate
 from services.document_storage import DocumentStorage
+from services.embeddings import (
+    EMBEDDING_MAX_TOKENS,
+    EmbeddingError,
+    MultilingualEmbeddingService,
+    get_embedding_service,
+)
+from services.number_check import (
+    KIND_NUMBER,
+    ProvenanceEntry,
+    SourcePointer,
+    post_check,
+    provenance_from_result,
+)
 from services.policy_documents import (
     chunk_policy_passages,
     parse_policy_document,
 )
-from services.embeddings import (
-    EMBEDDING_MAX_TOKENS,
-    MultilingualEmbeddingService,
-    get_embedding_service,
-)
+from services.risk import calculate_customer_risk_from_records
 from scripts.generate_synthetic_data import (
-    DEFAULT_OUTPUT_PATH,
     DEFAULT_REFERENCE_DATE,
     DEFAULT_SEED,
     DEFAULT_TENANT_ID,
@@ -114,6 +128,23 @@ class DemoSeedResult:
     policy_documents_existing: int
     policy_rules_created: int
     policy_rules_existing: int
+    risk_scores_created: int = 0
+    risk_scores_existing: int = 0
+    customer_notes_created: int = 0
+    customer_notes_existing: int = 0
+    recommendations_created: int = 0
+    recommendations_existing: int = 0
+    draft_versions_created: int = 0
+    draft_versions_existing: int = 0
+
+
+def resolve_data_dir(env: Mapping[str, str] | None = None) -> Path:
+    """Resolve the shared data directory with an optional TAHSEEL_DATA_DIR override."""
+    source_env = os.environ if env is None else env
+    override = source_env.get("TAHSEEL_DATA_DIR", "").strip()
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[2] / "data"
 
 
 def _normalize_email(value: str, env_name: str) -> str:
@@ -257,13 +288,14 @@ def load_or_generate_fixture(
             )
         return fixture
 
+    default_fixture_path = resolve_data_dir() / "demo" / "receivables.json"
     if (
         tenant_id == DEFAULT_TENANT_ID
         and seed == DEFAULT_SEED
         and reference_date == DEFAULT_REFERENCE_DATE
-        and DEFAULT_OUTPUT_PATH.exists()
+        and default_fixture_path.exists()
     ):
-        fixture = json.loads(DEFAULT_OUTPUT_PATH.read_text(encoding="utf-8"))
+        fixture = json.loads(default_fixture_path.read_text(encoding="utf-8"))
         validate_synthetic_data(fixture)
         return fixture
 
@@ -385,7 +417,7 @@ def _seed_policy_documents(
     created_storage_paths: list[str],
 ) -> tuple[dict[str, Document], int, int]:
     """Load the approved synthetic corpus once and return it for rule seeding."""
-    corpus_dir = Path(__file__).resolve().parents[2] / "data" / "policies"
+    corpus_dir = resolve_data_dir() / "policies"
     created = 0
     existing = 0
     by_filename: dict[str, Document] = {}
@@ -570,6 +602,796 @@ def _seed_policy_rules(
     return created, existing
 
 
+_DEMO_TONE_DEFAULTS: dict[str, str] = {
+    "strategic": "formal",
+    "regular": "friendly",
+}
+
+_DRAFT_FACTS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "invoice_number": {"type": "string", "format": "identifier"},
+        "balance": {"type": "string", "unit": "EGP"},
+        "due_date": {"type": "string", "format": "date"},
+        "report_date": {"type": "string", "format": "date"},
+        "days_overdue": {"type": "integer", "unit": "days"},
+    },
+}
+
+_REGULAR_NOTE_TEMPLATES: tuple[tuple[str, str, int], ...] = (
+    (
+        "collector",
+        "تمت مراجعة كشف الحساب الاصطناعي مع قسم الحسابات؛ أكد العميل جدولة التحويل البنكي ضمن دورة المدفوعات القادمة. (Synthetic demo note)",
+        4,
+    ),
+    (
+        "call_outcome",
+        "Call outcome (synthetic): Reached accounts payable contact; requested a copy of the delivery receipt before releasing the scheduled bank transfer.",
+        9,
+    ),
+    (
+        "collector",
+        "أفاد مسؤول المشتريات أن مراجعة الفواتير المستحقة جارية لدى المدير المالي للعميل وسيتم التأكيد خلال الأسبوع. (Synthetic demo note)",
+        6,
+    ),
+    (
+        "call_outcome",
+        "نتيجة مكالمة تجريبية: لم يرد مسؤول الحسابات على الاتصال الأول؛ تم إرسال تذكير متابعة وتسجيل موعد اتصال لاحق.",
+        12,
+    ),
+    (
+        "collector",
+        "Synthetic collector note: Customer usually settles in two installments after monthly distributor reconciliation; follow up before month-end.",
+        14,
+    ),
+    (
+        "call_outcome",
+        "Call outcome (synthetic): Accounts team confirmed invoice receipt and noted partial check processing is pending bank clearing.",
+        5,
+    ),
+    (
+        "collector",
+        "ملاحظة تحصيل تجريبية: العميل طلب مطابقة رصيد الفواتير المفتوحة قبل اعتماد الدفعة المتبقية على الحساب.",
+        11,
+    ),
+    (
+        "call_outcome",
+        "نتيجة مكالمة تجريبية: تم التواصل مع جهة الاتصال المسجلة وأفادت بتجهيز أمر الدفع للمراجعة الداخلية.",
+        3,
+    ),
+)
+
+_STRATEGIC_SALES_NOTE_TEMPLATES: tuple[tuple[str, str, int], ...] = (
+    (
+        "sales_rep",
+        "Sales rep coordination (synthetic): Strategic distributor is finalizing Q4 restock volume; coordinate with the assigned sales rep before direct escalation.",
+        3,
+    ),
+    (
+        "sales_rep",
+        "تنسيق مندوب المبيعات (بيانات تجريبية): الحساب الاستراتيجي بصدد تجديد خطة التوريد الفصلية؛ يُرجى التنسيق مع مندوب المبيعات قبل إرسال تذكير حازم.",
+        5,
+    ),
+    (
+        "sales_rep",
+        "Sales rep note (synthetic): Joint account review scheduled with the strategic customer finance lead to align open invoices with upcoming orders.",
+        8,
+    ),
+)
+
+
+def _risk_score_id(tenant_id: UUID, customer_id: UUID) -> UUID:
+    return uuid5(NAMESPACE_URL, f"tahseel-demo-risk:{tenant_id}:{customer_id}")
+
+
+def _customer_note_id(tenant_id: UUID, seed_key: str) -> UUID:
+    return uuid5(NAMESPACE_URL, f"tahseel-demo-note:{tenant_id}:{seed_key}")
+
+
+def _agent_run_id(tenant_id: UUID, seed_key: str) -> UUID:
+    return uuid5(NAMESPACE_URL, f"tahseel-demo-agent-run:{tenant_id}:{seed_key}")
+
+
+def _recommendation_id(tenant_id: UUID, seed_key: str) -> UUID:
+    return uuid5(NAMESPACE_URL, f"tahseel-demo-recommendation:{tenant_id}:{seed_key}")
+
+
+def _draft_version_id(tenant_id: UUID, seed_key: str) -> UUID:
+    return uuid5(NAMESPACE_URL, f"tahseel-demo-draft:{tenant_id}:{seed_key}")
+
+
+def _promise_created_at(
+    item: Mapping[str, Any],
+    *,
+    invoice_date: date,
+    reference_date: date,
+) -> datetime:
+    """Resolve a historical created_at strictly before promise_date and <= reference_date."""
+    promise_date = date.fromisoformat(item["promise_date"])
+    raw_created_at = item.get("created_at")
+    if isinstance(raw_created_at, str) and raw_created_at.strip():
+        parsed = datetime.fromisoformat(raw_created_at)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        if parsed.date() < promise_date and parsed.date() <= reference_date:
+            return parsed
+
+    latest_allowed = min(reference_date, promise_date - timedelta(days=1))
+    candidate = max(invoice_date, latest_allowed - timedelta(days=2))
+    if candidate >= promise_date:
+        candidate = promise_date - timedelta(days=1)
+    return datetime.combine(candidate, time(9, 0), tzinfo=timezone.utc)
+
+
+def _risk_factors_payload(result: RiskScoreResult) -> dict[str, dict[str, int | str]]:
+    return {
+        factor.factor: {"points": factor.points, "detail": factor.detail}
+        for factor in result.factors
+    }
+
+
+def _try_embed_passages(
+    embeddings: MultilingualEmbeddingService,
+    texts: list[str],
+) -> list[list[float]] | None:
+    if not texts:
+        return []
+    try:
+        return embeddings.embed_passages(texts)
+    except (EmbeddingError, OSError, RuntimeError, ValueError):
+        logger.warning(
+            "Embedding service unavailable during demo customer note seeding; "
+            "continuing without note embeddings.",
+            exc_info=True,
+        )
+        return None
+
+
+def _seed_risk_scores(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    customers: list[Customer],
+    invoices_by_customer: Mapping[UUID, list[Invoice]],
+    payments_by_customer: Mapping[UUID, list[Payment]],
+    promises_by_customer: Mapping[UUID, list[PromiseToPay]],
+    settings: TenantSettingsSchema,
+    reference_date: date,
+) -> tuple[dict[UUID, RiskScoreResult], int, int]:
+    """Seed one initial RiskScore per demo customer without overwriting existing rows."""
+    existing_customer_ids = set(
+        session.scalars(
+            select(RiskScore.customer_id).where(RiskScore.tenant_id == tenant_id)
+        ).all()
+    )
+    calculated_at = datetime.combine(reference_date, time(12, 0), tzinfo=timezone.utc)
+    risk_by_customer: dict[UUID, RiskScoreResult] = {}
+    new_rows: list[RiskScore] = []
+    existing = 0
+
+    for customer in customers:
+        result = calculate_customer_risk_from_records(
+            customer_id=customer.id,
+            invoices=list(invoices_by_customer.get(customer.id, [])),
+            payments=list(payments_by_customer.get(customer.id, [])),
+            promises=list(promises_by_customer.get(customer.id, [])),
+            report_date=reference_date,
+            settings=settings,
+        )
+        risk_by_customer[customer.id] = result
+        if customer.id in existing_customer_ids:
+            existing += 1
+            continue
+        new_rows.append(
+            RiskScore(
+                id=_risk_score_id(tenant_id, customer.id),
+                tenant_id=tenant_id,
+                customer_id=customer.id,
+                score=result.score,
+                level=result.level,
+                factors=_risk_factors_payload(result),
+                calculated_at=calculated_at,
+            )
+        )
+
+    if new_rows:
+        session.add_all(new_rows)
+        session.flush()
+    return risk_by_customer, len(new_rows), existing
+
+
+def _customer_overdue_summary(
+    invoices: list[Invoice],
+    reference_date: date,
+) -> tuple[Decimal, int, list[Invoice]]:
+    overdue_invoices = [
+        invoice
+        for invoice in invoices
+        if invoice.status == "open"
+        and invoice.amount > invoice.paid_amount
+        and invoice.due_date < reference_date
+    ]
+    exposure = sum(
+        (invoice.amount - invoice.paid_amount for invoice in overdue_invoices),
+        Decimal("0.00"),
+    )
+    max_days = max(
+        ((reference_date - invoice.due_date).days for invoice in overdue_invoices),
+        default=0,
+    )
+    return exposure, max_days, overdue_invoices
+
+
+def _seed_customer_notes(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    customers: list[Customer],
+    invoices_by_customer: Mapping[UUID, list[Invoice]],
+    risk_by_customer: Mapping[UUID, RiskScoreResult],
+    owner_user: User,
+    finance_manager_user: User,
+    embeddings: MultilingualEmbeddingService,
+    reference_date: date,
+) -> tuple[int, int]:
+    """Seed realistic bilingual notes for top ~15 demo customers, degrading gracefully."""
+    ranked: list[tuple[Decimal, int, str, Customer]] = []
+    for customer in customers:
+        exposure, _max_days, _overdue = _customer_overdue_summary(
+            list(invoices_by_customer.get(customer.id, [])),
+            reference_date,
+        )
+        score = (
+            risk_by_customer[customer.id].score
+            if customer.id in risk_by_customer
+            else 0
+        )
+        ranked.append((exposure, score, customer.name, customer))
+
+    ranked.sort(key=lambda item: (-item[0], -item[1], item[2], str(item[3].id)))
+    selected: list[Customer] = [item[3] for item in ranked[:15]]
+    selected_ids = {customer.id for customer in selected}
+
+    # Guarantee at least two strategic customers are included for sales_rep notes.
+    strategic_in_selected = sum(c.tier == "strategic" for c in selected)
+    if strategic_in_selected < 2:
+        for _exp, _score, _name, customer in ranked[15:]:
+            if customer.tier == "strategic" and customer.id not in selected_ids:
+                if selected:
+                    removed = selected.pop()
+                    selected_ids.remove(removed.id)
+                selected.append(customer)
+                selected_ids.add(customer.id)
+                strategic_in_selected += 1
+                if strategic_in_selected >= 2:
+                    break
+
+    note_specs: list[tuple[UUID, UUID, str, str, UUID, datetime]] = []
+    strategic_slot = 0
+    for idx, customer in enumerate(selected):
+        collector_author_id = customer.assigned_collector or owner_user.id
+        note_type, text, days_ago = _REGULAR_NOTE_TEMPLATES[
+            idx % len(_REGULAR_NOTE_TEMPLATES)
+        ]
+        note_id = _customer_note_id(tenant_id, f"primary:{customer.id}")
+        created_at = datetime.combine(
+            reference_date - timedelta(days=days_ago),
+            time(10, 30),
+            tzinfo=timezone.utc,
+        )
+        note_specs.append(
+            (note_id, customer.id, note_type, text, collector_author_id, created_at)
+        )
+
+        if customer.tier == "strategic":
+            s_type, s_text, s_days_ago = _STRATEGIC_SALES_NOTE_TEMPLATES[
+                strategic_slot % len(_STRATEGIC_SALES_NOTE_TEMPLATES)
+            ]
+            strategic_slot += 1
+            s_note_id = _customer_note_id(tenant_id, f"sales:{customer.id}")
+            s_created_at = datetime.combine(
+                reference_date - timedelta(days=s_days_ago),
+                time(11, 15),
+                tzinfo=timezone.utc,
+            )
+            note_specs.append(
+                (
+                    s_note_id,
+                    customer.id,
+                    s_type,
+                    s_text,
+                    finance_manager_user.id,
+                    s_created_at,
+                )
+            )
+
+    existing_notes = {
+        note.id: note
+        for note in session.scalars(
+            select(CustomerNote).where(CustomerNote.tenant_id == tenant_id)
+        ).all()
+    }
+
+    to_create: list[tuple[UUID, UUID, str, str, UUID, datetime]] = []
+    to_backfill: list[CustomerNote] = []
+    existing_count = 0
+    for spec in note_specs:
+        note_id = spec[0]
+        existing_note = existing_notes.get(note_id)
+        if existing_note is not None:
+            existing_count += 1
+            if existing_note.deleted_at is None and existing_note.embedding is None:
+                to_backfill.append(existing_note)
+            continue
+        to_create.append(spec)
+
+    texts_to_embed = [spec[3] for spec in to_create] + [
+        note.text for note in to_backfill
+    ]
+    vectors = _try_embed_passages(embeddings, texts_to_embed)
+
+    new_notes: list[CustomerNote] = []
+    for idx, (
+        note_id,
+        customer_id,
+        note_type,
+        text,
+        author_id,
+        created_at,
+    ) in enumerate(to_create):
+        vector = vectors[idx] if vectors is not None else None
+        new_notes.append(
+            CustomerNote(
+                id=note_id,
+                tenant_id=tenant_id,
+                customer_id=customer_id,
+                note_type=note_type,
+                text=text,
+                embedding=vector,
+                author_id=author_id,
+                source="ui",
+                created_at=created_at,
+            )
+        )
+
+    if vectors is not None:
+        offset = len(to_create)
+        for idx, note in enumerate(to_backfill):
+            note.embedding = vectors[offset + idx]
+
+    if new_notes or (vectors is not None and to_backfill):
+        if new_notes:
+            session.add_all(new_notes)
+        session.flush()
+
+    return len(new_notes), existing_count
+
+
+def _draft_provenance(
+    *,
+    invoice_number: str,
+    balance: Decimal,
+    due_date: date,
+    days_overdue: int,
+    report_date: date,
+) -> list[ProvenanceEntry]:
+    balance_str = format(balance, "f")
+    provenance = provenance_from_result(
+        tool_call_id="demo-seed-receivables",
+        tool_name="calculate_receivables",
+        output={
+            "invoice_number": invoice_number,
+            "balance": balance_str,
+            "due_date": due_date.isoformat(),
+            "report_date": report_date.isoformat(),
+            "days_overdue": days_overdue,
+        },
+        output_schema=_DRAFT_FACTS_SCHEMA,
+    )
+    balance_source = SourcePointer(
+        "demo-seed-receivables", "calculate_receivables", "/balance"
+    )
+    for unit in ("le", "جنيه", "جنيها", "ج.م"):
+        provenance.append(
+            ProvenanceEntry(
+                kind=KIND_NUMBER,
+                normalized=balance_str,
+                unit=unit,
+                source_pointer=balance_source,
+            )
+        )
+    days_source = SourcePointer(
+        "demo-seed-receivables", "calculate_receivables", "/days_overdue"
+    )
+    for unit in ("day", "يوم", "أيام"):
+        provenance.append(
+            ProvenanceEntry(
+                kind=KIND_NUMBER,
+                normalized=str(days_overdue),
+                unit=unit,
+                source_pointer=days_source,
+            )
+        )
+    return provenance
+
+
+def _build_arabic_demo_draft(
+    *,
+    scenario: str,
+    invoice_number: str,
+    balance: Decimal,
+    due_date: date,
+    days_overdue: int,
+) -> str:
+    balance_text = format(balance, "f")
+    due_text = due_date.isoformat()
+    if scenario == "regular_whatsapp":
+        return (
+            "مرحبًا فريق الحسابات، هذا تذكير تجريبي اصطناعي ودي بخصوص الفاتورة "
+            f"{invoice_number} بمبلغ متبقٍ قدره {balance_text} جنيه، والتي كان موعد "
+            f"استحقاقها في {due_text} (متأخرة {days_overdue} يوم). نرجو مشاركتنا "
+            "بموعد السداد المتوقع أو إبلاغنا إذا كنتم بحاجة لمراجعة أي تفصيل. "
+            "شكرًا لتعاونكم."
+        )
+    if scenario == "manager_escalation":
+        return (
+            "السادة فريق الحسابات المحترمين، نود لفت عنايتكم (ضمن بيانات العرض "
+            f"التجريبي الاصطناعي) إلى أن الفاتورة {invoice_number} بمبلغ متبقٍ قدره "
+            f"{balance_text} جنيه لا تزال مستحقة منذ تاريخ {due_text} "
+            f"(متأخرة {days_overdue} يوم). يرجى تأكيد حالة السداد أو تزويدنا بتاريخ "
+            "تحويل مؤكد، أو التواصل معنا لمراجعة الحساب. مع التحية."
+        )
+    if scenario == "strategic_sales_rep":
+        return (
+            "السادة فريق الحسابات المحترمين، وفقًا لسجلات العرض التجريبي الاصطناعي، "
+            f"نود التنسيق معكم ومع مسؤول المبيعات بخصوص الفاتورة {invoice_number} "
+            f"بمبلغ متبقٍ قدره {balance_text} جنيه، والمستحقة بتاريخ {due_text} "
+            f"(متأخرة {days_overdue} يوم). نقدر إفادتنا بموعد السداد المتوقع أو أي "
+            "ملاحظات لمراجعتها معكم. مع خالص التحية."
+        )
+    return (
+        "مرحبًا فريق الحسابات، متابعةً لمحاولتنا التواصل (ضمن العرض التجريبي "
+        f"الاصطناعي)، نذكركم بلطف بالفاتورة {invoice_number} بمبلغ متبقٍ قدره "
+        f"{balance_text} جنيه، والتي استحقت في {due_text} "
+        f"(متأخرة {days_overdue} يوم). يسعدنا تواصلكم لتأكيد موعد السداد المناسب "
+        "لكم. مع الشكر."
+    )
+
+
+def _seed_recommendations_and_drafts(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    customers: list[Customer],
+    invoices_by_customer: Mapping[UUID, list[Invoice]],
+    risk_by_customer: Mapping[UUID, RiskScoreResult],
+    owner_user: User,
+    finance_manager_user: User,
+    reference_date: date,
+) -> tuple[int, int, int, int]:
+    """Seed 4 realistic recommendations with valid AgentRun and Arabic DraftVersion rows."""
+    candidates: list[tuple[Customer, Decimal, int, list[Invoice], RiskScoreResult]] = []
+    for customer in customers:
+        exposure, max_days, overdue_invoices = _customer_overdue_summary(
+            list(invoices_by_customer.get(customer.id, [])),
+            reference_date,
+        )
+        if not overdue_invoices:
+            continue
+        overdue_invoices.sort(
+            key=lambda inv: (
+                inv.due_date,
+                -(inv.amount - inv.paid_amount),
+                inv.invoice_number,
+            )
+        )
+        risk = risk_by_customer[customer.id]
+        candidates.append((customer, exposure, max_days, overdue_invoices, risk))
+
+    candidates.sort(key=lambda row: (-row[1], -row[2], row[0].name, str(row[0].id)))
+
+    used_customer_ids: set[UUID] = set()
+
+    def pick(
+        predicate,
+    ) -> tuple[Customer, Decimal, int, list[Invoice], RiskScoreResult] | None:
+        for row in candidates:
+            if row[0].id in used_customer_ids:
+                continue
+            if predicate(row):
+                used_customer_ids.add(row[0].id)
+                return row
+        return None
+
+    # 1. Pending regular WhatsApp reminder (1..30 days overdue, requires_manager_review=False).
+    regular_wa = pick(
+        lambda r: r[0].tier == "regular"
+        and r[2] <= 30
+        and r[0].preferred_channel == "whatsapp"
+    ) or pick(lambda r: r[0].tier == "regular" and r[2] <= 30)
+
+    # 2. Pending manager-review escalation (regular, > 30 days overdue, prefer >= 90 or HIGH/CRITICAL).
+    escalation = pick(
+        lambda r: r[0].tier == "regular"
+        and (r[2] >= 90 or r[4].level in ("HIGH", "CRITICAL"))
+    ) or pick(lambda r: r[0].tier == "regular" and r[2] > 30)
+
+    # 3. Pending strategic TALK_TO_SALES_REP (strategic account with overdue balance).
+    strategic_rec = pick(lambda r: r[0].tier == "strategic" and r[2] > 30) or pick(
+        lambda r: r[0].tier == "strategic"
+    )
+
+    # 4. Pending regular call follow-up (1..30 days overdue, requires_manager_review=False).
+    regular_call = pick(
+        lambda r: r[0].tier == "regular"
+        and r[2] <= 30
+        and r[0].preferred_channel == "call"
+    ) or pick(lambda r: r[0].tier == "regular" and r[2] <= 30)
+
+    specs: list[
+        tuple[
+            str,
+            str,
+            tuple[Customer, Decimal, int, list[Invoice], RiskScoreResult],
+            str,
+            str,
+            bool,
+            list[dict[str, Any]],
+        ]
+    ] = []
+    if regular_wa is not None:
+        specs.append(
+            (
+                "pending-regular-whatsapp",
+                "regular_whatsapp",
+                regular_wa,
+                "WHATSAPP",
+                "friendly",
+                False,
+                [
+                    {
+                        "document": "SD-019-friendly-reminder-template.md",
+                        "section": "§19.1",
+                        "page": None,
+                    }
+                ],
+            )
+        )
+    if escalation is not None:
+        specs.append(
+            (
+                "pending-manager-escalation",
+                "manager_escalation",
+                escalation,
+                "ESCALATE_TO_MANAGER",
+                "firm",
+                True,
+                [
+                    {
+                        "document": "SD-003-escalation-30-days-ar.md",
+                        "section": "§3.1",
+                        "page": None,
+                    },
+                    {
+                        "document": "SD-020-firm-reminder-template.md",
+                        "section": "§20.1",
+                        "page": None,
+                    },
+                ],
+            )
+        )
+    if strategic_rec is not None:
+        specs.append(
+            (
+                "pending-strategic-sales-rep",
+                "strategic_sales_rep",
+                strategic_rec,
+                "TALK_TO_SALES_REP",
+                "formal",
+                True,
+                [
+                    {
+                        "document": "SD-009-strategic-accounts-en.md",
+                        "section": "§9.1",
+                        "page": None,
+                    },
+                    {
+                        "document": "SD-018-formal-reminder-template.md",
+                        "section": "§18.1",
+                        "page": None,
+                    },
+                ],
+            )
+        )
+    if regular_call is not None:
+        specs.append(
+            (
+                "pending-regular-call",
+                "regular_call",
+                regular_call,
+                "CALL",
+                "friendly",
+                False,
+                [
+                    {
+                        "document": "SD-019-friendly-reminder-template.md",
+                        "section": "§19.1",
+                        "page": None,
+                    }
+                ],
+            )
+        )
+
+    existing_run_ids = set(
+        session.scalars(
+            select(AgentRun.id).where(AgentRun.tenant_id == tenant_id)
+        ).all()
+    )
+    existing_rec_ids = set(
+        session.scalars(
+            select(Recommendation.id).where(Recommendation.tenant_id == tenant_id)
+        ).all()
+    )
+    existing_draft_ids = set(
+        session.scalars(
+            select(DraftVersion.id).where(DraftVersion.tenant_id == tenant_id)
+        ).all()
+    )
+
+    recs_created = 0
+    recs_existing = 0
+    drafts_created = 0
+    drafts_existing = 0
+
+    for offset, (
+        seed_key,
+        scenario,
+        (customer, _exposure, _max_days, overdue_invoices, risk),
+        action,
+        tone,
+        needs_review,
+        citations,
+    ) in enumerate(specs):
+        rec_id = _recommendation_id(tenant_id, seed_key)
+        run_id = _agent_run_id(tenant_id, seed_key)
+        draft_id = _draft_version_id(tenant_id, seed_key)
+
+        if rec_id in existing_rec_ids:
+            recs_existing += 1
+            if draft_id in existing_draft_ids:
+                drafts_existing += 1
+            continue
+
+        invoice = overdue_invoices[0]
+        balance = (invoice.amount - invoice.paid_amount).quantize(Decimal("0.01"))
+        days_overdue = (reference_date - invoice.due_date).days
+        actor_id = customer.assigned_collector or (
+            finance_manager_user.id if needs_review else owner_user.id
+        )
+
+        draft_text = _build_arabic_demo_draft(
+            scenario=scenario,
+            invoice_number=invoice.invoice_number,
+            balance=balance,
+            due_date=invoice.due_date,
+            days_overdue=days_overdue,
+        )
+        check = post_check(
+            draft_text,
+            _draft_provenance(
+                invoice_number=invoice.invoice_number,
+                balance=balance,
+                due_date=invoice.due_date,
+                days_overdue=days_overdue,
+                report_date=reference_date,
+            ),
+        )
+        if not check.passed:
+            raise RuntimeError(
+                f"Seeded demo draft failed number_check for {seed_key}: "
+                f"{check.unmatched_values()}"
+            )
+
+        event_time = datetime.combine(
+            reference_date,
+            time(13, offset * 10),
+            tzinfo=timezone.utc,
+        )
+
+        if run_id not in existing_run_ids:
+            session.add(
+                AgentRun(
+                    id=run_id,
+                    tenant_id=tenant_id,
+                    user_id=actor_id,
+                    run_type="recommendation",
+                    input={
+                        "customer_id": str(customer.id),
+                        "invoice_id": str(invoice.id),
+                        "report_date": reference_date.isoformat(),
+                        "synthetic_seed": True,
+                    },
+                    output={
+                        "action": action,
+                        "requires_manager_review": needs_review,
+                        "invoice_number": invoice.invoice_number,
+                        "number_check": "passed",
+                    },
+                    tools_used=[
+                        "get_customer_summary",
+                        "get_customer_risk",
+                        "retrieve_policy",
+                    ],
+                    status="completed",
+                    model="synthetic-demo-seed",
+                    prompt_tokens=0,
+                    completion_tokens=0,
+                    cost_estimate=Decimal("0"),
+                    latency_ms=0,
+                    created_at=event_time,
+                )
+            )
+            session.flush()
+
+        reasons = [
+            (
+                f"Invoice {invoice.invoice_number} has {format(balance, 'f')} EGP "
+                f"overdue by {days_overdue} days (due {invoice.due_date.isoformat()})."
+            ),
+            f"Customer risk score is {risk.score}/100 ({risk.level}).",
+        ]
+        if customer.tier == "strategic":
+            reasons.append(
+                "Strategic account requires sales representative coordination before direct outreach (SD-009 §9.1)."
+            )
+        elif needs_review:
+            reasons.append(
+                "Account exceeds the 30-day Finance Manager review threshold (SD-003 §3.1)."
+            )
+
+        session.add(
+            Recommendation(
+                id=rec_id,
+                tenant_id=tenant_id,
+                customer_id=customer.id,
+                agent_run_id=run_id,
+                action=action,
+                reasons=reasons,
+                citations=citations,
+                requires_manager_review=needs_review,
+                status="pending",
+                decided_by=None,
+                decided_at=None,
+                decision_reason=None,
+                created_at=event_time + timedelta(seconds=5),
+            )
+        )
+        session.flush()
+        recs_created += 1
+
+        if draft_id in existing_draft_ids:
+            drafts_existing += 1
+        else:
+            session.add(
+                DraftVersion(
+                    id=draft_id,
+                    tenant_id=tenant_id,
+                    recommendation_id=rec_id,
+                    tone=tone,
+                    original_text=draft_text,
+                    edited_text=None,
+                    edit_reason=None,
+                    check_result=check.persistable(),
+                    created_by=actor_id,
+                    created_at=event_time + timedelta(seconds=10),
+                )
+            )
+            session.flush()
+            drafts_created += 1
+
+    return recs_created, recs_existing, drafts_created, drafts_existing
+
+
 def seed_demo_data(
     session: Session,
     *,
@@ -595,6 +1417,8 @@ def seed_demo_data(
             "Fixture required_user_ids do not match the configured demo collectors."
         )
 
+    reference_date = date.fromisoformat(fixture["metadata"]["reference_date"])
+
     tenant = session.get(Tenant, config.tenant_id)
     tenant_created = False
     if tenant is None:
@@ -615,12 +1439,26 @@ def seed_demo_data(
     ) = _upsert_demo_users(session, config)
 
     access = TenantScopedDataAccess(session, TenantContext(config.tenant_id))
+    config_service = TenantConfigurationService(access)
     settings_existed = access.get(TenantSettings, config.tenant_id) is not None
-    TenantConfigurationService(access).seed_default_settings(
+    settings_record = config_service.seed_default_settings(
         config.tenant_id,
         owner_user.id,
     )
     settings_seeded = not settings_existed
+    if settings_seeded or settings_record.settings.get("tone_defaults_by_tier") is None:
+        demo_settings = TenantSettingsSchema.model_validate(
+            {
+                **settings_record.settings,
+                "tone_defaults_by_tier": dict(_DEMO_TONE_DEFAULTS),
+            }
+        )
+        settings_record = config_service.put_settings(
+            config.tenant_id,
+            owner_user.id,
+            demo_settings,
+        )
+    validated_settings = TenantSettingsSchema.model_validate(settings_record.settings)
 
     policy_embeddings = embeddings or get_embedding_service()
     storage_paths = (
@@ -690,10 +1528,13 @@ def seed_demo_data(
     ).all()
     existing_invoice_ids = {row[0] for row in existing_invoice_rows}
     existing_invoice_numbers = {row[1] for row in existing_invoice_rows}
+    fixture_invoice_dates: dict[UUID, date] = {}
     new_invoices: list[Invoice] = []
     invoices_existing = 0
     for item in fixture["invoices"]:
         invoice_id = UUID(item["id"])
+        invoice_date = date.fromisoformat(item["invoice_date"])
+        fixture_invoice_dates[invoice_id] = invoice_date
         if invoice_id in existing_invoice_ids:
             invoices_existing += 1
             continue
@@ -708,7 +1549,7 @@ def seed_demo_data(
                 tenant_id=config.tenant_id,
                 customer_id=UUID(item["customer_id"]),
                 invoice_number=item["invoice_number"],
-                invoice_date=date.fromisoformat(item["invoice_date"]),
+                invoice_date=invoice_date,
                 due_date=date.fromisoformat(item["due_date"]),
                 amount=Decimal(item["amount"]),
                 paid_amount=Decimal(item["paid_amount"]),
@@ -767,17 +1608,24 @@ def seed_demo_data(
         if promise_id in existing_promise_ids:
             promises_existing += 1
             continue
+        invoice_id = UUID(item["invoice_id"])
+        created_at = _promise_created_at(
+            item,
+            invoice_date=fixture_invoice_dates[invoice_id],
+            reference_date=reference_date,
+        )
         new_promises.append(
             PromiseToPay(
                 id=promise_id,
                 tenant_id=config.tenant_id,
                 customer_id=UUID(item["customer_id"]),
-                invoice_id=UUID(item["invoice_id"]),
+                invoice_id=invoice_id,
                 promised_amount=Decimal(item["promised_amount"]),
                 promise_date=date.fromisoformat(item["promise_date"]),
                 status=item["status"],
                 source="import",
                 recorded_by=UUID(item["recorded_by"]),
+                created_at=created_at,
                 resolved_at=(
                     datetime.fromisoformat(item["resolved_at"])
                     if item["resolved_at"]
@@ -789,6 +1637,67 @@ def seed_demo_data(
         session.add_all(new_promises)
         session.flush()
 
+    tenant_customers = list(
+        session.scalars(
+            select(Customer).where(Customer.tenant_id == config.tenant_id)
+        ).all()
+    )
+    invoices_by_customer: dict[UUID, list[Invoice]] = {}
+    for inv in session.scalars(
+        select(Invoice).where(Invoice.tenant_id == config.tenant_id)
+    ).all():
+        invoices_by_customer.setdefault(inv.customer_id, []).append(inv)
+    payments_by_customer: dict[UUID, list[Payment]] = {}
+    for pay in session.scalars(
+        select(Payment).where(Payment.tenant_id == config.tenant_id)
+    ).all():
+        payments_by_customer.setdefault(pay.customer_id, []).append(pay)
+    promises_by_customer: dict[UUID, list[PromiseToPay]] = {}
+    for prom in session.scalars(
+        select(PromiseToPay).where(
+            PromiseToPay.tenant_id == config.tenant_id,
+            PromiseToPay.deleted_at.is_(None),
+        )
+    ).all():
+        promises_by_customer.setdefault(prom.customer_id, []).append(prom)
+
+    risk_by_customer, risk_scores_created, risk_scores_existing = _seed_risk_scores(
+        session,
+        tenant_id=config.tenant_id,
+        customers=tenant_customers,
+        invoices_by_customer=invoices_by_customer,
+        payments_by_customer=payments_by_customer,
+        promises_by_customer=promises_by_customer,
+        settings=validated_settings,
+        reference_date=reference_date,
+    )
+    customer_notes_created, customer_notes_existing = _seed_customer_notes(
+        session,
+        tenant_id=config.tenant_id,
+        customers=tenant_customers,
+        invoices_by_customer=invoices_by_customer,
+        risk_by_customer=risk_by_customer,
+        owner_user=owner_user,
+        finance_manager_user=finance_manager_user,
+        embeddings=policy_embeddings,
+        reference_date=reference_date,
+    )
+    (
+        recommendations_created,
+        recommendations_existing,
+        draft_versions_created,
+        draft_versions_existing,
+    ) = _seed_recommendations_and_drafts(
+        session,
+        tenant_id=config.tenant_id,
+        customers=tenant_customers,
+        invoices_by_customer=invoices_by_customer,
+        risk_by_customer=risk_by_customer,
+        owner_user=owner_user,
+        finance_manager_user=finance_manager_user,
+        reference_date=reference_date,
+    )
+
     if any(
         (
             tenant_created,
@@ -797,6 +1706,10 @@ def seed_demo_data(
             new_invoices,
             new_payments,
             new_promises,
+            risk_scores_created,
+            customer_notes_created,
+            recommendations_created,
+            draft_versions_created,
         )
     ):
         access.insert(
@@ -815,6 +1728,10 @@ def seed_demo_data(
                     "invoices_created": len(new_invoices),
                     "payments_created": len(new_payments),
                     "promises_created": len(new_promises),
+                    "risk_scores_created": risk_scores_created,
+                    "customer_notes_created": customer_notes_created,
+                    "recommendations_created": recommendations_created,
+                    "draft_versions_created": draft_versions_created,
                 },
             },
         )
@@ -837,6 +1754,14 @@ def seed_demo_data(
         policy_documents_existing=policy_documents_existing,
         policy_rules_created=policy_rules_created,
         policy_rules_existing=policy_rules_existing,
+        risk_scores_created=risk_scores_created,
+        risk_scores_existing=risk_scores_existing,
+        customer_notes_created=customer_notes_created,
+        customer_notes_existing=customer_notes_existing,
+        recommendations_created=recommendations_created,
+        recommendations_existing=recommendations_existing,
+        draft_versions_created=draft_versions_created,
+        draft_versions_existing=draft_versions_existing,
     )
 
 
@@ -916,7 +1841,7 @@ def main() -> None:
         tenant_industry=args.tenant_industry,
     )
 
-    with get_session_factory()() as session:
+    with get_session_factory(get_database_url())() as session:
         result = _seed_demo_and_commit(session, config=config, fixture=fixture)
 
     print(
@@ -929,7 +1854,11 @@ def main() -> None:
         f"customers(created={result.customers_created}, existing={result.customers_existing}), "
         f"invoices(created={result.invoices_created}, existing={result.invoices_existing}), "
         f"payments(created={result.payments_created}, existing={result.payments_existing}), "
-        f"promises(created={result.promises_created}, existing={result.promises_existing})."
+        f"promises(created={result.promises_created}, existing={result.promises_existing}), "
+        f"risk_scores(created={result.risk_scores_created}, existing={result.risk_scores_existing}), "
+        f"customer_notes(created={result.customer_notes_created}, existing={result.customer_notes_existing}), "
+        f"recommendations(created={result.recommendations_created}, existing={result.recommendations_existing}), "
+        f"draft_versions(created={result.draft_versions_created}, existing={result.draft_versions_existing})."
     )
     for user in config.users:
         print(f"  - {user.role.value}: {user.email}")

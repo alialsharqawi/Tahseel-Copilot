@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.v1.schemas import ErrorResponse, LoginRequest, TokenResponse, UserResponse
@@ -105,19 +106,26 @@ def login(
         role=role,
     )
 
-    scoped_access = TenantScopedDataAccess(db, TenantContext(user.tenant_id))
-    scoped_access.insert(
-        AuditLog,
-        {
-            "user_id": user.id,
-            "action": "auth.login",
-            "entity_type": "user",
-            "entity_id": str(user.id),
-            "before": None,
-            "after": {"role": role.value},
-        },
-    )
-    db.commit()
+    try:
+        scoped_access = TenantScopedDataAccess(db, TenantContext(user.tenant_id))
+        scoped_access.insert(
+            AuditLog,
+            {
+                "user_id": user.id,
+                "action": "auth.login",
+                "entity_type": "user",
+                "entity_id": str(user.id),
+                "before": None,
+                "after": {"role": role.value},
+            },
+        )
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to complete authentication.",
+        ) from exc
 
     return TokenResponse(
         access_token=access_token,

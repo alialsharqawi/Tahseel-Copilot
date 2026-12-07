@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import operator
 import os
 from collections.abc import Iterator
@@ -32,6 +33,7 @@ from sqlalchemy.sql.elements import (
 from sqlalchemy.sql.functions import Function
 from sqlalchemy.sql.schema import Column
 
+from api.v1 import agent_tools as agent_tools_api
 from api.v1 import customer_memory as customer_memory_api
 from auth.dependencies import enforce_recommendation_approval_role
 from auth.permissions import Permission, Role, has_permission
@@ -45,12 +47,14 @@ from auth.security import (
 from core.config import (
     AuthConfigurationError,
     get_access_token_ttl_minutes,
+    get_app_database_url,
     get_auth_secret_key,
     get_database_url,
 )
 from db.models import (
     AgentRun,
     AuditLog,
+    CollectionTask,
     Customer,
     CustomerNote,
     DraftVersion,
@@ -64,7 +68,14 @@ from db.models import (
 from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
+from services.domain_tools import register_domain_tools
 from services.embeddings import get_embedding_service
+from services.tool_registry import (
+    REJECT_HANDLER_ERROR,
+    REJECT_PERMISSION,
+    ToolContext,
+    ToolRegistry,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_CONFIG = BACKEND_DIR / "alembic.ini"
@@ -105,6 +116,7 @@ class InMemorySession:
             AgentRun: [],
             Recommendation: [],
             DraftVersion: [],
+            CollectionTask: [],
         }
         self.commits = 0
         self.rollbacks = 0
@@ -220,8 +232,32 @@ class InMemorySession:
         rows = self.tables.get(entity, [])
         whereclause = getattr(statement, "whereclause", None)
         if whereclause is None:
-            return list(rows)
-        return [row for row in rows if self._eval_expr(whereclause, row)]
+            matched = list(rows)
+        else:
+            matched = [row for row in rows if self._eval_expr(whereclause, row)]
+
+        order_clauses = getattr(statement, "_order_by_clauses", ())
+        for clause in reversed(order_clauses):
+            element = getattr(clause, "element", clause)
+            key = getattr(element, "key", None)
+            if key is None:
+                continue
+            modifier = getattr(clause, "modifier", None)
+            reverse = getattr(modifier, "__name__", "") == "desc_op"
+            non_null = [row for row in matched if getattr(row, key, None) is not None]
+            nulls = [row for row in matched if getattr(row, key, None) is None]
+            non_null.sort(
+                key=lambda row, attr=key: getattr(row, attr),
+                reverse=reverse,
+            )
+            matched = non_null + nulls
+
+        limit_clause = getattr(statement, "_limit_clause", None)
+        if limit_clause is not None:
+            limit_value = getattr(limit_clause, "value", None)
+            if isinstance(limit_value, int):
+                matched = matched[:limit_value]
+        return matched
 
     def _eval_expr(self, expr: Any, row: Any) -> Any:
         if isinstance(expr, BooleanClauseList):
@@ -530,6 +566,19 @@ def test_auth_configuration_validation_and_secret_preservation(
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(AuthConfigurationError, match="DATABASE_URL"):
         get_database_url()
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://owner@db/tahseel")
+    monkeypatch.delenv("APP_DATABASE_URL", raising=False)
+    assert get_app_database_url() == "postgresql+psycopg://owner@db/tahseel"
+
+    monkeypatch.setenv(
+        "APP_DATABASE_URL",
+        "  postgresql+psycopg://tahseel_app@db/tahseel  ",
+    )
+    assert get_app_database_url() == "postgresql+psycopg://tahseel_app@db/tahseel"
+
+    monkeypatch.setenv("APP_DATABASE_URL", "   ")
+    assert get_app_database_url() == "postgresql+psycopg://owner@db/tahseel"
 
 
 def test_login_and_me_success_and_failure_paths(
@@ -1749,6 +1798,8 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
         "expected": "0",
         "high": "0",
         "confidence": None,
+        "excluded_disputed_amount": "74.85",
+        "unforecasted_amount": "0",
     }
     assert body["expected_cash"]["next_30_days"] == {
         "availability": "available",
@@ -1756,11 +1807,19 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
         "expected": "0",
         "high": "0",
         "confidence": None,
+        "excluded_disputed_amount": "74.85",
+        "unforecasted_amount": "0",
     }
     assert body["kpis"]["high_risk_exposure"] == {
-        "availability": "unavailable",
-        "value": None,
-        "reason": "risk_dashboard_aggregation_not_implemented",
+        "availability": "available",
+        "value": "0",
+        "reason": None,
+    }
+    assert body["risk_distribution"] == {
+        "low": {"count": 1, "exposure": "74.85"},
+        "medium": {"count": 0, "exposure": "0"},
+        "high": {"count": 0, "exposure": "0"},
+        "critical": {"count": 0, "exposure": "0"},
     }
     assert "B-SECRET-001" not in response.text
     assert "Customer B" not in response.text
@@ -2014,7 +2073,7 @@ def test_executive_dashboard_validates_dates_and_returns_null_dso_for_zero_sales
     assert response.json()["kpis"]["total_receivables"] == "10.00"
     assert response.json()["kpis"]["dso"] == {
         "value": None,
-        "opening_ar_assumed": True,
+        "opening_ar_assumed": False,
         "null_reason": "zero_credit_sales",
     }
 
@@ -2589,7 +2648,215 @@ def test_customer_memory_agent_ask_auth_and_customer_binding(
         Role.OWNER,
     ]
     assert all(call["user"].tenant_id == data["tenant_a"].id for call in calls)
-    assert all(call["registry"].names() == ["recall_memory"] for call in calls)
+    assert all(set(call["registry"].names()) == {"recall_memory"} for call in calls)
+
+
+def test_customer_agent_tools_route_is_scoped_and_uses_explicit_report_date(
+    client: TestClient,
+    fake_db: InMemorySession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    calls: list[dict[str, Any]] = []
+
+    class StubLLM:
+        async def __aenter__(self) -> StubLLM:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    async def stub_run_agent(**kwargs: Any) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            answer="The requested financial data is available from the registered tools.",
+            status="completed",
+            agent_run_id=uuid4(),
+        )
+
+    monkeypatch.setattr(agent_tools_api, "LLMClient", StubLLM)
+    monkeypatch.setattr(agent_tools_api, "run_agent", stub_run_agent)
+    customer_id = data["cust_a1"].id
+    path = f"/api/v1/customers/{customer_id}/agent/tools/ask"
+    headers = _login_headers(
+        client,
+        "collector.a1@example.synthetic",
+        "CollectorPass123!",
+    )
+    assert (
+        client.post(
+            path,
+            headers=headers,
+            json={"query": "What is overdue?", "language": "English"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            path,
+            headers=headers,
+            json={
+                "query": "What is overdue?",
+                "language": "English",
+                "report_date": "2026-12-05",
+                "tenant_id": str(data["tenant_b"].id),
+            },
+        ).status_code
+        == 422
+    )
+    assert calls == []
+    response = client.post(
+        path,
+        headers=headers,
+        json={
+            "query": "What is overdue?",
+            "language": "English",
+            "report_date": "2026-12-05",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["trusted_report_date"] == date(2026, 12, 5)
+    assert "required_tool_name" not in call
+    assert set(call["registry"].names()) == {
+        "get_receivables",
+        "calculate_risk",
+        "calculate_priority",
+        "get_customer_history",
+        "get_portfolio_kpis",
+        "forecast_cash",
+    }
+
+    registry: ToolRegistry = call["registry"]
+    access = call["access"]
+    user = call["user"]
+    context = ToolContext(access=access, user=user, agent_run_id=uuid4())
+    outcome = asyncio.run(
+        registry.dispatch(
+            "get_customer_history",
+            {
+                "customer_id": str(data["cust_a2"].id),
+                "report_date": "2026-12-05",
+            },
+            context,
+            tool_call_id="history-out-of-scope",
+        )
+    )
+    assert outcome.success is False
+    assert outcome.rejected_reason == REJECT_HANDLER_ERROR
+    assert outcome.result is None
+
+
+def test_domain_tools_enforce_tenant_assignment_and_portfolio_rbac(
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    registry = ToolRegistry()
+    register_domain_tools(registry)
+    collector = SimpleNamespace(
+        id=data["collector_a1"].id,
+        tenant_id=data["tenant_a"].id,
+        role=Role.COLLECTOR,
+    )
+    context = ToolContext(access=access, user=collector, agent_run_id=uuid4())
+    for customer_key in ("cust_a2", "cust_a_unassigned"):
+        customer_tool_args = {
+            "customer_id": str(data[customer_key].id),
+            "report_date": "2026-12-05",
+        }
+        for tool_name in (
+            "get_receivables",
+            "calculate_risk",
+            "calculate_priority",
+            "get_customer_history",
+        ):
+            outcome = asyncio.run(
+                registry.dispatch(
+                    tool_name,
+                    customer_tool_args,
+                    context,
+                    tool_call_id=f"unassigned-{tool_name}",
+                )
+            )
+            assert outcome.success is False
+            assert outcome.rejected_reason == REJECT_HANDLER_ERROR
+            assert outcome.result is None
+
+    cross_tenant_args = {
+        "customer_id": str(data["cust_b1"].id),
+        "report_date": "2026-12-05",
+    }
+    owner = SimpleNamespace(
+        id=data["owner_a"].id,
+        tenant_id=data["tenant_a"].id,
+        role=Role.OWNER,
+    )
+    owner_context = ToolContext(access=access, user=owner, agent_run_id=uuid4())
+    for tool_name in (
+        "get_receivables",
+        "calculate_risk",
+        "calculate_priority",
+        "get_customer_history",
+    ):
+        outcome = asyncio.run(
+            registry.dispatch(
+                tool_name,
+                cross_tenant_args,
+                owner_context,
+                tool_call_id=f"cross-tenant-{tool_name}",
+            )
+        )
+        assert outcome.success is False
+        assert outcome.rejected_reason == REJECT_HANDLER_ERROR
+        assert outcome.result is None
+
+    for tool_name, args in (
+        ("get_portfolio_kpis", {"window_days": 30, "as_of": "2026-12-05"}),
+        ("forecast_cash", {"window_days": 7, "as_of": "2026-12-05"}),
+    ):
+        outcome = asyncio.run(
+            registry.dispatch(
+                tool_name,
+                args,
+                context,
+                tool_call_id=f"collector-{tool_name}",
+            )
+        )
+        assert outcome.success is False
+        assert outcome.rejected_reason == REJECT_PERMISSION
+        assert outcome.result is None
+
+
+def test_domain_tool_registry_sanitizes_model_supplied_scope_fields(
+    fake_db: InMemorySession,
+) -> None:
+    data = _seed_two_tenants(fake_db)
+    access = TenantScopedDataAccess(fake_db, TenantContext(data["tenant_a"].id))
+    registry = ToolRegistry()
+    register_domain_tools(registry)
+    owner = SimpleNamespace(
+        id=data["owner_a"].id,
+        tenant_id=data["tenant_a"].id,
+        role=Role.OWNER,
+    )
+    outcome = asyncio.run(
+        registry.dispatch(
+            "get_customer_history",
+            {
+                "customer_id": str(data["cust_a1"].id),
+                "report_date": "2026-12-05",
+                "tenant_id": str(data["tenant_b"].id),
+                "role": Role.OWNER.value,
+                "user_id": str(data["owner_b"].id),
+            },
+            ToolContext(access=access, user=owner, agent_run_id=uuid4()),
+            tool_call_id="forged-scope",
+        )
+    )
+    assert outcome.success is True
+    assert outcome.result["customer_id"] == str(data["cust_a1"].id)
 
 
 def test_customer_memory_promise_api_status_financial_records_and_delete(
@@ -2665,16 +2932,42 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
     assert promise_audit.after["status"] == "kept"
     assert promise_audit.after["source"] == "ui"
 
-    duplicate = client.post(
+    # First promise is kept (not pending), so a new pending promise on the same
+    # invoice succeeds; a second concurrent pending promise is rejected with 409.
+    future_promise_date = (date.today() + timedelta(days=10)).isoformat()
+    second_promise = client.post(
         f"/api/v1/customers/{customer.id}/promises",
         headers=collector_headers,
         json={
             "invoice_id": str(invoice.id),
             "promised_amount": "200.00",
-            "promise_date": "2026-12-03",
+            "promise_date": future_promise_date,
+        },
+    )
+    assert second_promise.status_code == 200, second_promise.text
+    assert second_promise.json()["status"] == "pending"
+    second_promise_id = second_promise.json()["id"]
+
+    duplicate = client.post(
+        f"/api/v1/customers/{customer.id}/promises",
+        headers=collector_headers,
+        json={
+            "invoice_id": str(invoice.id),
+            "promised_amount": "300.00",
+            "promise_date": future_promise_date,
         },
     )
     assert duplicate.status_code == 409
+
+    # Remove the second pending promise so the remaining assertions below verify
+    # soft-delete on the original kept promise cleanly.
+    assert (
+        client.delete(
+            f"/api/v1/customers/{customer.id}/promises/{second_promise_id}",
+            headers=owner_headers,
+        ).status_code
+        == 204
+    )
 
     commits_before_read = fake_db.commits
     listed = client.get(
