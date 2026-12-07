@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { isCustomerId, proxyCustomerRequest } from "../../proxy";
+import { hasValidCsrfToken } from "../../../../lib/csrf";
+import {
+  csrfInvalidResponse,
+  isCustomerId,
+  proxyCustomerRequest,
+} from "../../proxy";
 
 export const runtime = "nodejs";
 
@@ -15,6 +20,13 @@ type Resource =
 type RouteContext = {
   params: Promise<{ customerId: string; resource: string }>;
 };
+
+const ALLOWED_NOTE_KEYS = new Set(["text"]);
+const ALLOWED_PROMISE_KEYS = new Set([
+  "invoice_id",
+  "promised_amount",
+  "promise_date",
+]);
 
 function isResource(value: string): value is Resource {
   return (
@@ -64,6 +76,10 @@ export async function POST(
   request: NextRequest,
   context: RouteContext,
 ): Promise<NextResponse> {
+  if (!hasValidCsrfToken(request)) {
+    return csrfInvalidResponse();
+  }
+
   const route = await getPath(context);
   if (!route) {
     return routeError("Invalid customer resource", 404);
@@ -91,11 +107,17 @@ export async function POST(
     return routeError("A valid customer resource payload is required", 422);
   }
 
+  const keys = Object.keys(payload);
   if (route.resource === "notes" || route.resource === "call-results") {
-    if (!("text" in payload) || typeof payload.text !== "string") {
+    if (
+      keys.some((key) => !ALLOWED_NOTE_KEYS.has(key)) ||
+      !("text" in payload) ||
+      typeof payload.text !== "string"
+    ) {
       return routeError("A text field is required", 422);
     }
   } else if (
+    keys.some((key) => !ALLOWED_PROMISE_KEYS.has(key)) ||
     !("invoice_id" in payload) ||
     typeof payload.invoice_id !== "string" ||
     !isCustomerId(payload.invoice_id) ||
@@ -113,5 +135,6 @@ export async function POST(
     `/api/v1/customers/${route.customerId}/${route.resource}`,
     "POST",
     JSON.stringify(payload),
+    { csrfValidated: true },
   );
 }

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal, cast
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 
 from api.v1.schemas import (
     DashboardAgingBucketResponse,
@@ -14,6 +15,8 @@ from api.v1.schemas import (
     DashboardForecastWindowResponse,
     DashboardKpisResponse,
     DashboardMetricResponse,
+    DashboardRiskBucketResponse,
+    DashboardRiskDistributionResponse,
     DashboardTopAccountResponse,
     DashboardTopAccountsResponse,
     ErrorResponse,
@@ -21,20 +24,47 @@ from api.v1.schemas import (
 )
 from auth.dependencies import get_tenant_access, require_permission
 from auth.permissions import Permission
+from core.forecast import (
+    ForecastDateRangeError,
+    ForecastValidationError,
+    calculate_forecast,
+)
 from core.receivables import (
-    InvoiceInput,
-    PaymentInput,
     ReceivablesValidationError,
     calculate_receivables,
 )
-from core.forecast import ForecastValidationError, PromiseInput, calculate_forecast
-from db.models import Customer, Invoice, Payment, PromiseToPay
+from core.risk import RiskDateRangeError
+from db.models import Customer
 from db.tenant_access import TenantScopedDataAccess
+from services.financial_loader import (
+    FinancialDataIntegrityError,
+    calculate_opening_ar,
+    load_financial_data,
+    load_tenant_settings,
+)
+from services.risk import calculate_customer_risk_from_records
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 _ZERO = Decimal("0")
 _TOP_ACCOUNT_LIMIT = 5
+
+_INTEGRITY_DETAILS = {
+    "payment_missing_invoice": (
+        "Dashboard data contains a payment whose invoice is unavailable "
+        "in the authenticated tenant."
+    ),
+    "payment_customer_mismatch": (
+        "Dashboard data contains a payment whose customer does not match its invoice."
+    ),
+    "promise_missing_invoice": (
+        "Dashboard data contains a promise whose invoice is unavailable "
+        "in the authenticated tenant."
+    ),
+    "promise_customer_mismatch": (
+        "Dashboard data contains a promise whose customer does not match its invoice."
+    ),
+}
 
 
 @router.get(
@@ -79,81 +109,38 @@ def get_executive_dashboard(
         )
 
     customers = access.list(Customer)
-    invoices = access.list(Invoice)
-    payments = access.list(Payment)
-    promises = access.list(PromiseToPay)
-
     customer_by_id = {str(customer.id): customer for customer in customers}
-    eligible_invoices = [
-        invoice for invoice in invoices if invoice.invoice_date <= report_date
-    ]
-    eligible_invoice_ids = {invoice.id for invoice in eligible_invoices}
-    all_invoice_ids = {invoice.id for invoice in invoices}
-    eligible_invoice_by_id = {invoice.id: invoice for invoice in eligible_invoices}
-    invoice_by_id = {invoice.id: invoice for invoice in invoices}
 
-    invoice_inputs: list[InvoiceInput] = []
-    for invoice in invoices:
-        invoice_inputs.append(
-            InvoiceInput(
-                customer_id=str(invoice.customer_id),
-                invoice_number=invoice.invoice_number,
-                invoice_date=invoice.invoice_date,
-                due_date=invoice.due_date,
-                amount=invoice.amount,
-                # T-013 must apply the as-of cutoff before validating invoice fields.
-                status=cast(Literal["open", "paid", "disputed"], invoice.status),
-            )
-        )
+    try:
+        settings = load_tenant_settings(access, fallback_default=True)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Stored tenant risk settings failed validation.",
+        ) from exc
 
-    payment_inputs: list[PaymentInput] = []
-    for payment in payments:
-        if payment.payment_date > report_date:
-            continue
-        if payment.invoice_id not in all_invoice_ids:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Dashboard data contains a payment whose invoice is unavailable "
-                    "in the authenticated tenant."
-                ),
-            )
-        if payment.invoice_id not in eligible_invoice_ids:
-            continue
-        invoice = eligible_invoice_by_id.get(payment.invoice_id)
-        if invoice is None:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Dashboard data contains a payment whose invoice is unavailable "
-                    "in the authenticated tenant."
-                ),
-            )
-        if payment.customer_id != invoice.customer_id:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Dashboard data contains a payment whose customer does not match "
-                    "its invoice."
-                ),
-            )
-        payment_inputs.append(
-            PaymentInput(
-                customer_id=str(payment.customer_id),
-                invoice_number=invoice.invoice_number,
-                payment_date=payment.payment_date,
-                amount=payment.amount,
-            )
+    try:
+        financial_data = load_financial_data(
+            access,
+            report_date,
+            settings=settings,
         )
+    except FinancialDataIntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=_INTEGRITY_DETAILS[exc.reason],
+        ) from exc
+
+    opening_ar = calculate_opening_ar(financial_data, period_start)
 
     try:
         result = calculate_receivables(
-            invoices=invoice_inputs,
-            payments=payment_inputs,
+            invoices=financial_data.invoice_inputs,
+            payments=financial_data.payment_inputs,
             report_date=report_date,
             period_start=period_start,
             period_end=period_end,
-            opening_ar=None,
+            opening_ar=opening_ar,
         )
     except ReceivablesValidationError as exc:
         raise HTTPException(
@@ -185,9 +172,16 @@ def get_executive_dashboard(
             )
         )
 
+    outstanding_by_customer: dict[UUID, Decimal] = {}
     overdue_by_customer: dict[str, tuple[Decimal, Decimal]] = {}
     for invoice_result in result.invoice_results:
-        if invoice_result.balance <= _ZERO or invoice_result.days_overdue is None:
+        if invoice_result.balance <= _ZERO:
+            continue
+        cid = UUID(invoice_result.customer_id)
+        outstanding_by_customer[cid] = (
+            outstanding_by_customer.get(cid, _ZERO) + invoice_result.balance
+        )
+        if invoice_result.days_overdue is None:
             continue
         current_total, current_disputed = overdue_by_customer.get(
             invoice_result.customer_id,
@@ -220,67 +214,87 @@ def get_executive_dashboard(
             )
         )
 
-    promise_inputs: list[PromiseInput] = []
-    for promise in promises:
-        # Keep historical dashboard forecasts independent of later-recorded
-        # promises, matching the report-date cutoff used for payments.
-        if promise.created_at.date() > report_date:
-            continue
-        invoice = invoice_by_id.get(promise.invoice_id)
-        if invoice is None:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Dashboard data contains a promise whose invoice is unavailable "
-                    "in the authenticated tenant."
-                ),
+    risk_counts: dict[str, int] = {"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0}
+    risk_exposure: dict[str, Decimal] = {
+        "LOW": _ZERO,
+        "MEDIUM": _ZERO,
+        "HIGH": _ZERO,
+        "CRITICAL": _ZERO,
+    }
+    customers_with_eligible_invoices = set(financial_data.invoices_by_customer)
+    try:
+        for customer in customers:
+            if customer.id not in customers_with_eligible_invoices:
+                continue
+            risk = calculate_customer_risk_from_records(
+                customer_id=customer.id,
+                report_date=report_date,
+                settings=settings,
+                financial_data=financial_data,
             )
-        if promise.customer_id != invoice.customer_id:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Dashboard data contains a promise whose customer does not "
-                    "match its invoice."
-                ),
-            )
-        if invoice.invoice_date > report_date:
-            continue
-        promise_inputs.append(
-            PromiseInput(
-                customer_id=str(promise.customer_id),
-                invoice_number=invoice.invoice_number,
-                promised_amount=promise.promised_amount,
-                promise_date=promise.promise_date,
-                status=promise.status,
-                resolved_at=(
-                    promise.resolved_at.date()
-                    if promise.resolved_at is not None
-                    else None
-                ),
-            )
-        )
+            risk_counts[risk.level] += 1
+            risk_exposure[risk.level] += outstanding_by_customer.get(customer.id, _ZERO)
+    except RiskDateRangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except (ReceivablesValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Risk data failed validation.",
+        ) from exc
+
+    high_risk_exposure_value = risk_exposure["HIGH"] + risk_exposure["CRITICAL"]
+    risk_distribution = DashboardRiskDistributionResponse(
+        low=DashboardRiskBucketResponse(
+            count=risk_counts["LOW"],
+            exposure=risk_exposure["LOW"],
+        ),
+        medium=DashboardRiskBucketResponse(
+            count=risk_counts["MEDIUM"],
+            exposure=risk_exposure["MEDIUM"],
+        ),
+        high=DashboardRiskBucketResponse(
+            count=risk_counts["HIGH"],
+            exposure=risk_exposure["HIGH"],
+        ),
+        critical=DashboardRiskBucketResponse(
+            count=risk_counts["CRITICAL"],
+            exposure=risk_exposure["CRITICAL"],
+        ),
+    )
 
     try:
         forecast_7 = calculate_forecast(
-            invoices=invoice_inputs,
-            payments=payment_inputs,
-            promises=promise_inputs,
+            invoices=financial_data.invoice_inputs,
+            payments=financial_data.payment_inputs,
+            promises=financial_data.forecast_promise_inputs,
             as_of=report_date,
             window_days=7,
         )
         forecast_30 = calculate_forecast(
-            invoices=invoice_inputs,
-            payments=payment_inputs,
-            promises=promise_inputs,
+            invoices=financial_data.invoice_inputs,
+            payments=financial_data.payment_inputs,
+            promises=financial_data.forecast_promise_inputs,
             as_of=report_date,
             window_days=30,
         )
+    except ForecastDateRangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
     except (ForecastValidationError, ReceivablesValidationError) as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Forecast data failed validation.",
         ) from exc
 
+    any_forecast_available = (
+        forecast_7.availability == "available"
+        or forecast_30.availability == "available"
+    )
     dso_null_reason = "zero_credit_sales" if result.dso.credit_sales == _ZERO else None
     return ExecutiveDashboardResponse(
         report_date=report_date,
@@ -300,30 +314,22 @@ def get_executive_dashboard(
                 null_reason=dso_null_reason,
             ),
             high_risk_exposure=DashboardMetricResponse(
-                availability="unavailable",
-                value=None,
-                reason="risk_dashboard_aggregation_not_implemented",
+                availability="available",
+                value=high_risk_exposure_value,
+                reason=None,
             ),
         ),
         expected_cash=DashboardExpectedCashResponse(
-            availability=(
-                "available"
-                if forecast_7.availability == "available"
-                and forecast_30.availability == "available"
-                else "unavailable"
-            ),
-            reason=(
-                None
-                if forecast_7.availability == "available"
-                and forecast_30.availability == "available"
-                else "insufficient_history"
-            ),
+            availability="available" if any_forecast_available else "unavailable",
+            reason=None if any_forecast_available else "insufficient_history",
             next_7_days=DashboardForecastWindowResponse(
                 availability=forecast_7.availability,
                 low=forecast_7.low,
                 expected=forecast_7.expected,
                 high=forecast_7.high,
                 confidence=forecast_7.confidence,
+                excluded_disputed_amount=forecast_7.excluded_disputed_amount,
+                unforecasted_amount=forecast_7.unforecasted_amount,
             ),
             next_30_days=DashboardForecastWindowResponse(
                 availability=forecast_30.availability,
@@ -331,6 +337,8 @@ def get_executive_dashboard(
                 expected=forecast_30.expected,
                 high=forecast_30.high,
                 confidence=forecast_30.confidence,
+                excluded_disputed_amount=forecast_30.excluded_disputed_amount,
+                unforecasted_amount=forecast_30.unforecasted_amount,
             ),
         ),
         aging=DashboardAgingResponse(
@@ -342,4 +350,5 @@ def get_executive_dashboard(
             ordering="overdue_amount_descending",
             items=top_accounts,
         ),
+        risk_distribution=risk_distribution,
     )

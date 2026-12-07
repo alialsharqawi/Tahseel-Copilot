@@ -143,20 +143,22 @@ describe("directional layout styles", () => {
     );
   });
 
-  it("uses the wireframe palette for sign-in and stacks the panels on mobile", () => {
+  it("uses the executive navy sign-in composition and stacks cleanly on mobile", () => {
     const signIn = ruleStyles(".auth-login-panel");
     const intro = ruleStyles(".auth-intro");
     const narrowSignInStyles =
       stylesheets.split("@media (max-width: 40rem)")[1] ?? "";
 
-    expect(signIn).toMatch(/grid-template-columns:\s*minmax\(0,\s*0\.8fr\)\s+minmax\(0,\s*1\.2fr\)/);
-    expect(intro).toMatch(/background:\s*#263238/);
-    expect(intro).toMatch(/border-inline-start:\s*4px solid #4fc3f7/);
+    expect(signIn).toMatch(
+      /grid-template-columns:\s*minmax\(0,\s*0\.95fr\)\s+minmax\(0,\s*1\.05fr\)/,
+    );
+    expect(intro).toMatch(/var\(--sidebar-bg\)/);
+    expect(intro).toMatch(/border-inline-start:\s*4px solid var\(--sidebar-accent\)/);
     expect(narrowSignInStyles).toMatch(
       /\.auth-login-panel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)[^}]*padding:\s*0/,
     );
     expect(narrowSignInStyles).toMatch(
-      /\.auth-form-panel\s*\{[^}]*padding:\s*1\.5rem 1rem/,
+      /\.auth-form-panel\s*\{[^}]*padding:\s*1\.5rem 1\.25rem/,
     );
   });
 
@@ -169,8 +171,15 @@ describe("directional layout styles", () => {
       stylesheets.split("@media (max-width: 32rem)").at(-1) ?? "";
 
     expect(ruleStyles(".customer-summary-grid")).toMatch(
-      /grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/,
+      /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(11\.5rem,\s*1fr\)\)/,
     );
+    expect(ruleStyles(".customer-summary-value")).toMatch(
+      /white-space:\s*nowrap/,
+    );
+    expect(ruleStyles(".customer-summary-value")).toMatch(
+      /font-variant-numeric:\s*tabular-nums/,
+    );
+    expect(ruleStyles("button:disabled")).toMatch(/cursor:\s*not-allowed/);
     expect(tabletStyles).toMatch(
       /\.customer-summary-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
     );

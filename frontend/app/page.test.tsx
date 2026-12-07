@@ -273,4 +273,32 @@ describe("Home authentication and localization", () => {
       expect(mockRouterReplace).toHaveBeenCalledWith("/dashboard");
     });
   });
+
+  it("toggles password visibility in both English and Arabic", async () => {
+    mockUnauthenticatedSession();
+    renderHome();
+
+    const passwordInput = (await screen.findByLabelText("Password")) as HTMLInputElement;
+    expect(passwordInput.type).toBe("password");
+
+    const showButton = screen.getByRole("button", { name: "Show password" });
+    expect(showButton.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(showButton);
+
+    expect(passwordInput.type).toBe("text");
+    const hideButton = screen.getByRole("button", { name: "Hide password" });
+    expect(hideButton.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch language to Arabic" }));
+    const arabicHideButton = screen.getByRole("button", { name: "إخفاء كلمة المرور" });
+    expect(arabicHideButton.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(arabicHideButton);
+
+    expect(
+      (screen.getByLabelText("كلمة المرور") as HTMLInputElement).type,
+    ).toBe("password");
+    expect(
+      screen.getByRole("button", { name: "إظهار كلمة المرور" }).getAttribute("aria-pressed"),
+    ).toBe("false");
+  });
 });

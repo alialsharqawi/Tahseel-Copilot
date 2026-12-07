@@ -9,6 +9,7 @@ export function LanguageSwitcher() {
   return (
     <button
       type="button"
+      className="btn-ghost shell-action-pill language-switcher-btn"
       aria-label={t(
         locale === "en"
           ? "language.switchToArabicLabel"

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError
 
 from configuration.schemas import (
     PolicyRuleCreate,
@@ -15,6 +18,15 @@ from db.tenant_access import TenantScopedDataAccess
 
 class ConfigurationRecordNotFound(LookupError):
     """Raised when a configuration record is not visible in the tenant."""
+
+
+def _section_matches(chunk_section: str | None, requested_section: str) -> bool:
+    if not chunk_section:
+        return False
+    if chunk_section == requested_section:
+        return True
+    pattern = rf"(?:^|[\s—–-])({re.escape(requested_section)})(?=$|[\s(—–-])"
+    return re.search(pattern, chunk_section) is not None
 
 
 def _settings_data(settings: TenantSettingsSchema) -> dict[str, Any]:
@@ -54,21 +66,63 @@ class TenantConfigurationService:
         actor_id: UUID,
         settings: TenantSettingsSchema,
     ) -> TenantSettings:
-        current = self._access.get(TenantSettings, tenant_id)
+        existing_rows = self._access.list(
+            TenantSettings,
+            TenantSettings.tenant_id == tenant_id,
+            for_update=True,
+            limit=1,
+        )
+        current = existing_rows[0] if existing_rows else None
         before = current.settings if current is not None else None
         new_settings = _settings_data(settings)
         now = datetime.now(timezone.utc)
 
         if current is None:
-            record = self._access.insert(
-                TenantSettings,
-                {
-                    "settings": new_settings,
-                    "updated_by": actor_id,
-                    "updated_at": now,
-                },
-            )
-            action = "tenant_settings.create"
+            session = getattr(self._access, "_session", None)
+            try:
+                if session is not None and hasattr(session, "begin_nested"):
+                    with session.begin_nested():
+                        record = self._access.insert(
+                            TenantSettings,
+                            {
+                                "settings": new_settings,
+                                "updated_by": actor_id,
+                                "updated_at": now,
+                            },
+                        )
+                else:
+                    record = self._access.insert(
+                        TenantSettings,
+                        {
+                            "settings": new_settings,
+                            "updated_by": actor_id,
+                            "updated_at": now,
+                        },
+                    )
+                action = "tenant_settings.create"
+            except IntegrityError:
+                locked_rows = self._access.list(
+                    TenantSettings,
+                    TenantSettings.tenant_id == tenant_id,
+                    for_update=True,
+                    limit=1,
+                )
+                if not locked_rows:
+                    raise
+                current = locked_rows[0]
+                before = current.settings
+                if not self._access.update(
+                    TenantSettings,
+                    tenant_id,
+                    {
+                        "settings": new_settings,
+                        "updated_by": actor_id,
+                        "updated_at": now,
+                    },
+                ):
+                    raise ConfigurationRecordNotFound("Tenant settings not found.")
+                record = self.get_settings(tenant_id)
+                action = "tenant_settings.update"
         else:
             if not self._access.update(
                 TenantSettings,
@@ -159,7 +213,13 @@ class TenantConfigurationService:
         rule_id: UUID,
         payload: PolicyRuleUpdate,
     ) -> PolicyRule:
-        current = self._access.get(PolicyRule, rule_id)
+        records = self._access.list(
+            PolicyRule,
+            PolicyRule.id == rule_id,
+            for_update=True,
+            limit=1,
+        )
+        current = records[0] if records else None
         if current is None:
             raise ConfigurationRecordNotFound("Policy rule not found.")
         updates = payload.model_dump(exclude_unset=True)
@@ -197,7 +257,13 @@ class TenantConfigurationService:
         return updated
 
     def confirm_policy_rule(self, actor_id: UUID, rule_id: UUID) -> PolicyRule:
-        current = self._access.get(PolicyRule, rule_id)
+        records = self._access.list(
+            PolicyRule,
+            PolicyRule.id == rule_id,
+            for_update=True,
+            limit=1,
+        )
+        current = records[0] if records else None
         if current is None:
             raise ConfigurationRecordNotFound("Policy rule not found.")
         before = _rule_data(current)
@@ -232,14 +298,21 @@ class TenantConfigurationService:
         return document
 
     def _require_source_section(self, document_id: UUID, section: str) -> None:
-        chunks = self._access.list(
+        exact_chunks = self._access.list(
             DocumentChunk,
             DocumentChunk.document_id == document_id,
             DocumentChunk.section == section,
             limit=1,
         )
-        if not chunks:
-            raise ValueError("Source section not found in the selected document.")
+        if exact_chunks:
+            return
+        doc_chunks = self._access.list(
+            DocumentChunk,
+            DocumentChunk.document_id == document_id,
+        )
+        if any(_section_matches(chunk.section, section) for chunk in doc_chunks):
+            return
+        raise ValueError("Source section not found in the selected document.")
 
     def _audit(
         self,

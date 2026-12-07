@@ -251,7 +251,7 @@ class PromiseToPay(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
             "tenant_id",
             "invoice_id",
             unique=True,
-            postgresql_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL AND status = 'pending'"),
         ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],

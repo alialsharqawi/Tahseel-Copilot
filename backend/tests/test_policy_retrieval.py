@@ -62,17 +62,27 @@ def _agent_run():
 
 class FakeAccess:
     def __init__(
-        self, *, chunks=(), customer=None, invoices=(), rules=(), documents=()
+        self,
+        *,
+        chunks=(),
+        customer=None,
+        invoices=(),
+        payments=(),
+        rules=(),
+        documents=(),
     ):
         self.chunks = list(chunks)
         self.customer = customer
         self.invoices = list(invoices)
+        self.payments = list(payments)
         self.rules = list(rules)
         self.documents = {document.id: document for document in documents}
+        self.vector_conditions = ()
 
-    def search_vectors(self, model, embedding, *, limit):
+    def search_vectors(self, model, embedding, *extra_conditions, limit):
         assert model is DocumentChunk
         assert embedding == VECTOR
+        self.vector_conditions = extra_conditions
         return self.chunks[:limit]
 
     def get(self, model, record_id):
@@ -91,6 +101,12 @@ class FakeAccess:
             return [
                 item
                 for item in self.invoices
+                if item.customer_id == conditions[0].right.value
+            ]
+        if getattr(model, "__name__", "") == "Payment":
+            return [
+                item
+                for item in self.payments
                 if item.customer_id == conditions[0].right.value
             ]
         if model is PolicyRule:

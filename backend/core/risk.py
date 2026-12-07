@@ -14,6 +14,7 @@ from core.receivables import (
 ZERO = Decimal("0")
 ONE = Decimal("1")
 POINT = Decimal("1")
+TENTH = Decimal("0.1")
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,15 @@ class RiskScoreResult:
     factors: tuple[RiskFactor, ...]
 
 
+class RiskDateRangeError(ValueError):
+    """Raised when a report date falls outside the supported historical window."""
+
+
 def _year_window_start(report_date: date) -> date:
+    if report_date.year <= 1:
+        raise RiskDateRangeError(
+            "report_date must be in year 2 or later to evaluate a 12-month history window."
+        )
     try:
         return report_date.replace(year=report_date.year - 1)
     except ValueError:
@@ -54,7 +63,10 @@ def _year_window_start(report_date: date) -> date:
 
 
 def _decimal_text(value: Decimal) -> str:
-    return format(value.normalize(), "f")
+    rounded = value.quantize(TENTH, rounding=ROUND_HALF_UP)
+    if rounded == rounded.to_integral_value():
+        return str(int(rounded))
+    return format(rounded, "f")
 
 
 def _factor_points(raw_points: Decimal, weight: int) -> int:
@@ -114,6 +126,7 @@ def calculate_risk(
     )
     has_overdue_invoice = any(
         result.balance > ZERO
+        and not result.disputed
         and result.days_overdue is not None
         and result.days_overdue > 0
         for result in receivables.invoice_results
@@ -187,9 +200,12 @@ def calculate_risk(
         if promise.status != "broken" or promise.resolved_at is None:
             continue
         resolved_date = promise.resolved_at.date()
-        eligible_date = promise.promise_date + timedelta(
-            days=settings.promise_grace_days
-        )
+        try:
+            eligible_date = promise.promise_date + timedelta(
+                days=settings.promise_grace_days
+            )
+        except OverflowError:
+            eligible_date = date.max
         if eligible_date <= resolved_date <= report_date:
             broken_promise_dates.append(resolved_date)
     broken_promise_count = sum(
@@ -241,6 +257,7 @@ def calculate_risk(
 
 __all__ = [
     "PromiseInput",
+    "RiskDateRangeError",
     "RiskFactor",
     "RiskScoreResult",
     "RiskScoringSettings",

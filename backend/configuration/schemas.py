@@ -42,15 +42,17 @@ class RiskCaps(StrictSchema):
 
 
 class UrgencySettings(StrictSchema):
-    broken_promise_multiplier: float = Field(default=2.0, gt=0)
+    broken_promise_multiplier: float = Field(default=2.0, gt=0, allow_inf_nan=False)
     broken_promise_window_days: int = Field(default=7, gt=0)
-    escalation_crossing_multiplier: float = Field(default=2.0, gt=0)
+    escalation_crossing_multiplier: float = Field(
+        default=2.0, gt=0, allow_inf_nan=False
+    )
     escalation_crossing_window_days: int = Field(default=7, gt=0)
-    upcoming_promise_multiplier: float = Field(default=1.5, gt=0)
+    upcoming_promise_multiplier: float = Field(default=1.5, gt=0, allow_inf_nan=False)
     upcoming_promise_window_days: int = Field(default=3, gt=0)
-    no_contact_multiplier: float = Field(default=1.5, gt=0)
+    no_contact_multiplier: float = Field(default=1.5, gt=0, allow_inf_nan=False)
     follow_up_interval_days: int = Field(default=7, gt=0)
-    default_multiplier: float = Field(default=1.0, gt=0)
+    default_multiplier: float = Field(default=1.0, gt=0, allow_inf_nan=False)
 
 
 class ReminderCap(StrictSchema):
@@ -64,7 +66,9 @@ class TenantSettingsSchema(StrictSchema):
     risk_weights: RiskWeights = Field(default_factory=RiskWeights)
     risk_caps: RiskCaps = Field(default_factory=RiskCaps)
     min_history_invoices: int = Field(default=3, gt=0)
-    insufficient_history_ratio: float = Field(default=0.4, ge=0, le=1)
+    insufficient_history_ratio: float = Field(
+        default=0.4, ge=0, le=1, allow_inf_nan=False
+    )
     urgency: UrgencySettings = Field(default_factory=UrgencySettings)
     escalation_trigger_days: tuple[int, ...] = (30, 60, 90)
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { shouldUseSecureCookies } from "../../../lib/auth";
 import { fetchBackend } from "../../../lib/backend";
 
 export const runtime = "nodejs";
@@ -19,8 +20,8 @@ function errorResponse(message: string, status: number): NextResponse {
   );
 }
 
-function clearSession(response: NextResponse): void {
-  const secure = process.env.NODE_ENV === "production";
+function clearSession(response: NextResponse, request: NextRequest): void {
+  const secure = shouldUseSecureCookies(request);
 
   response.cookies.set(ACCESS_COOKIE, "", {
     httpOnly: true,
@@ -118,7 +119,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   if (upstream.status === 401) {
     const response = errorResponse("Session expired or invalid", 401);
-    clearSession(response);
+    clearSession(response, request);
     return response;
   }
 

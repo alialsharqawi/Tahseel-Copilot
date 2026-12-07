@@ -157,4 +157,35 @@ describe("Shell navigation", () => {
     );
     expect(mockRouterReplace).not.toHaveBeenCalled();
   });
+
+  it("renders a skip link, mobile menu toggle, and subtle ghost controls in the topbar", () => {
+    mockUsePathname.mockReturnValue("/dashboard");
+    renderShell("owner");
+
+    const skipLink = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skipLink.getAttribute("href")).toBe("#main-content");
+    expect(screen.getByRole("main").getAttribute("id")).toBe("main-content");
+
+    const menuButton = screen.getByRole("button", {
+      name: "Open navigation menu",
+    });
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(menuButton);
+    expect(
+      screen
+        .getByRole("button", { name: "Close navigation menu" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    expect(
+      screen
+        .getByRole("button", { name: "Sign out" })
+        .classList.contains("btn-ghost"),
+    ).toBe(true);
+    expect(
+      screen
+        .getByRole("button", { name: "Switch language to Arabic" })
+        .classList.contains("btn-ghost"),
+    ).toBe(true);
+  });
 });

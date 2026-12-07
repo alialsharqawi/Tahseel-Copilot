@@ -1,5 +1,6 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
+import { shouldUseSecureCookies } from "../../../lib/auth";
 import { hasValidCsrfToken } from "../../../lib/csrf";
 
 export const runtime = "nodejs";
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     headers: { "Cache-Control": "no-store" },
   });
 
-  const secure = process.env.NODE_ENV === "production";
+  const secure = shouldUseSecureCookies(request);
 
   response.cookies.set(ACCESS_COOKIE, "", {
     httpOnly: true,

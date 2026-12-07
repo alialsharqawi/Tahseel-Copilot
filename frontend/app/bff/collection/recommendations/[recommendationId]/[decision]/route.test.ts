@@ -149,11 +149,11 @@ describe("POST recommendation decision BFF route", () => {
     expect(mockFetchBackend).not.toHaveBeenCalled();
   });
 
-  it("blocks writes without CSRF validation", async () => {
+  it("blocks writes without CSRF validation before parsing JSON", async () => {
     mockHasValidCsrfToken.mockReturnValue(false);
 
     const response = await POST(
-      createRequest("reject", JSON.stringify({ reason: "Duplicate" }), {
+      createRequest("reject", "{not-valid-json", {
         token: "valid-token",
       }),
       {

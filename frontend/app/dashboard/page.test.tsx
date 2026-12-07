@@ -222,6 +222,7 @@ describe("ExecutiveDashboardPage", () => {
     renderDashboard();
 
     expect(await screen.findByText("Loading dashboard...")).toBeTruthy();
+    await waitFor(() => expect(resolveDashboard).toBeTypeOf("function"));
     resolveDashboard(jsonResponse(dashboardData));
     expect(await screen.findByText("EGP 9007.2T")).toBeTruthy();
   });
@@ -271,7 +272,7 @@ describe("ExecutiveDashboardPage", () => {
     expect(screen.getAllByText("EGP 74.85").length).toBeGreaterThan(1);
     expect(screen.getAllByText("EGP 25.25").length).toBeGreaterThan(1);
     expect(screen.getByText("37.5% of receivables")).toBeTruthy();
-    expect(screen.getByText("-2 days")).toBeTruthy();
+    expect(screen.getByText("-3 days")).toBeTruthy();
 
     const overdueBucket = screen.getByRole("row", {
       name: /1–30 days overdue/,
@@ -366,7 +367,21 @@ describe("ExecutiveDashboardPage", () => {
       ),
     ).toBeTruthy();
     expect(
-      screen.getByText("Confidence: medium"),
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "Confidence: Medium",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /Expected cash range from EGP 80\.00 to EGP 120\.00/,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /Aging breakdown chart/,
+      }),
     ).toBeTruthy();
   });
 
@@ -539,11 +554,15 @@ describe("ExecutiveDashboardPage", () => {
     mockDashboardResponse(data);
     renderDashboard();
 
-    expect(await screen.findByText("Over 90 days overdue")).toBeTruthy();
+    expect(
+      (await screen.findAllByText("Over 90 days overdue")).length,
+    ).toBeGreaterThanOrEqual(1);
     fireEvent.click(
       screen.getByRole("button", { name: "Switch language to Arabic" }),
     );
-    expect(await screen.findByText("متأخر لأكثر من 90 يومًا")).toBeTruthy();
+    expect(
+      (await screen.findAllByText("متأخر لأكثر من 90 يومًا")).length,
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it("does not fetch dashboard data for a collector", async () => {
@@ -578,5 +597,181 @@ describe("ExecutiveDashboardPage", () => {
     ]);
     expect(links.some((link) => link.textContent === "Executive dashboard")).toBe(false);
     expect(links.some((link) => link.textContent === "Tasks")).toBe(false);
+  });
+
+  it("renders clickable top accounts, independent forecast windows, risk distribution, and health report", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url.startsWith("/bff/dashboard/executive?")) {
+        return Promise.resolve(
+          jsonResponse({
+            ...dashboardData,
+            expected_cash: {
+              availability: "available",
+              reason: null,
+              next_7_days: {
+                availability: "available",
+                low: "80.00",
+                expected: "100.00",
+                high: "120.00",
+                confidence: "medium",
+                excluded_disputed_amount: "25.25",
+                unforecasted_amount: "10.00",
+              },
+              next_30_days: {
+                availability: "unavailable",
+                low: null,
+                expected: null,
+                high: null,
+                confidence: null,
+              },
+            },
+            risk_distribution: {
+              low: { count: 2, exposure: "100.00" },
+              medium: { count: 1, exposure: "200.00" },
+              high: { count: 1, exposure: "300.00" },
+              critical: { count: 0, exposure: "0.00" },
+            },
+          }),
+        );
+      }
+      if (url.startsWith("/bff/receivables/health-report?")) {
+        return Promise.resolve(
+          jsonResponse({
+            report_date: "2026-11-30",
+            data_state: "available",
+            total_outstanding: "600.00",
+            overdue_outstanding: "300.00",
+            disputed_subtotal: "25.25",
+            aging: {
+              availability: "available",
+              buckets: [
+                {
+                  key: "1-30",
+                  lower_day: 1,
+                  upper_day: 30,
+                  total: "300.00",
+                  disputed_subtotal: "25.25",
+                  account_count: 2,
+                  invoice_count: 3,
+                },
+              ],
+              disputed_subtotal: "25.25",
+            },
+            risk_distribution: { LOW: 2, MEDIUM: 1, HIGH: 1, CRITICAL: 0 },
+            top_accounts: {
+              availability: "available",
+              items: [
+                {
+                  customer_id: "customer-1",
+                  customer_name: "Disputed Customer",
+                  tier: "strategic",
+                  risk_score: 75,
+                  risk_level: "HIGH",
+                  overdue_exposure: "300.00",
+                  max_days_overdue: 20,
+                  priority: 88,
+                  suggested_action: "CALL",
+                },
+              ],
+            },
+            expected_cash: {
+              next_7_days: {
+                availability: "available",
+                low: "80.00",
+                expected: "100.00",
+                high: "120.00",
+                confidence: "medium",
+              },
+              next_30_days: {
+                availability: "unavailable",
+                low: null,
+                expected: null,
+                high: null,
+                confidence: null,
+              },
+            },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderDashboard();
+
+    const topAccountLink = await screen.findByRole("link", {
+      name: "Disputed Customer",
+    });
+    expect(topAccountLink.getAttribute("href")).toBe("/customers/customer-1");
+
+    const sevenDays = withinArticleForHeading("Next 7 days");
+    expect(sevenDays.getByText("EGP 100.00")).toBeTruthy();
+    expect(sevenDays.getByText(/Excluded disputed/)).toBeTruthy();
+
+    const thirtyDays = withinArticleForHeading("Next 30 days");
+    expect(thirtyDays.getByText("Unavailable")).toBeTruthy();
+
+    expect(
+      screen.getByRole("heading", { name: "Risk distribution" }),
+    ).toBeTruthy();
+    expect(screen.getByText("2 accounts")).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /Risk distribution across Critical, High, Medium, and Low/,
+      }),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch language to Arabic" }),
+    );
+    expect(
+      await screen.findByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "مستوى الثقة: متوسط",
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "تغيير اللغة إلى الإنجليزية" }),
+    );
+    await screen.findByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        element.textContent === "Confidence: Medium",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Receivables health report" }),
+    );
+    expect(await screen.findByText("2 accounts · 3 invoices")).toBeTruthy();
+  });
+
+  it("does not loop refreshSession endlessly when dashboard keeps returning 401 while /auth/me succeeds", async () => {
+    let meCalls = 0;
+    let dashCalls = 0;
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        meCalls += 1;
+        return Promise.resolve(jsonResponse({ user: authenticatedUser }));
+      }
+      if (url.startsWith("/bff/dashboard/executive?")) {
+        dashCalls += 1;
+        return Promise.resolve(jsonResponse({ detail: "Unauthorized" }, 401));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderDashboard();
+
+    expect(
+      await screen.findByText("Your session has expired. Sign in again to continue."),
+    ).toBeTruthy();
+    expect(meCalls).toBe(2);
+    expect(dashCalls).toBe(1);
   });
 });

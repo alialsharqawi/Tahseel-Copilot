@@ -1,8 +1,8 @@
-﻿// @vitest-environment node
+// @vitest-environment node
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fetchBackend, getBackendUrl } from "./backend";
+import { fetchBackend, getBackendTimeoutMs, getBackendUrl } from "./backend";
 
 describe("Backend helper", () => {
   beforeEach(() => {
@@ -47,8 +47,21 @@ describe("Backend helper", () => {
       expect(result).toBe(response);
       expect(fetchSpy).toHaveBeenCalledWith(
         new URL("http://backend:8000/api/v1/auth/me"),
-        expect.objectContaining({ cache: "no-store" }),
+        expect.objectContaining({
+          cache: "no-store",
+          signal: expect.any(AbortSignal),
+        }),
       );
+    });
+
+    it("reads a positive BACKEND_FETCH_TIMEOUT_MS override and falls back to 30s", () => {
+      expect(getBackendTimeoutMs()).toBe(30_000);
+
+      vi.stubEnv("BACKEND_FETCH_TIMEOUT_MS", "5000");
+      expect(getBackendTimeoutMs()).toBe(5000);
+
+      vi.stubEnv("BACKEND_FETCH_TIMEOUT_MS", "invalid");
+      expect(getBackendTimeoutMs()).toBe(30_000);
     });
   });
 });
