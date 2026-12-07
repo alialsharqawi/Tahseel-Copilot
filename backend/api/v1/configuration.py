@@ -3,6 +3,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from auth.dependencies import (
@@ -59,13 +60,23 @@ def put_settings(
     access: TenantScopedDataAccess = Depends(get_tenant_access),
     db: Session = Depends(get_db),
 ) -> TenantSettingsResponse:
-    record = TenantConfigurationService(access).put_settings(
-        user.tenant_id,
-        user.id,
-        payload,
-    )
-    db.commit()
-    db.refresh(record)
+    try:
+        record = TenantConfigurationService(access).put_settings(
+            user.tenant_id,
+            user.id,
+            payload,
+        )
+        db.commit()
+        db.refresh(record)
+    except ConfigurationRecordNotFound as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Tenant settings could not be saved.",
+        ) from exc
     return TenantSettingsResponse.model_validate(record)
 
 
@@ -103,12 +114,20 @@ def create_policy_rule(
             user.id,
             payload,
         )
+        db.commit()
+        db.refresh(record)
     except ConfigurationRecordNotFound as exc:
+        db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    db.commit()
-    db.refresh(record)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Policy rule could not be created.",
+        ) from exc
     return PolicyRuleResponse.model_validate(record)
 
 
@@ -132,12 +151,20 @@ def update_policy_rule(
             rule_id,
             payload,
         )
+        db.commit()
+        db.refresh(record)
     except ConfigurationRecordNotFound as exc:
+        db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    db.commit()
-    db.refresh(record)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Policy rule could not be updated.",
+        ) from exc
     return PolicyRuleResponse.model_validate(record)
 
 
@@ -158,8 +185,15 @@ def confirm_policy_rule(
         record = TenantConfigurationService(access).confirm_policy_rule(
             user.id, rule_id
         )
+        db.commit()
+        db.refresh(record)
     except ConfigurationRecordNotFound as exc:
+        db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    db.commit()
-    db.refresh(record)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Policy rule could not be confirmed.",
+        ) from exc
     return PolicyRuleResponse.model_validate(record)

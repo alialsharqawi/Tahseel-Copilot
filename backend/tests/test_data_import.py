@@ -363,3 +363,280 @@ def test_separate_payments_file_reports_invalid_references_and_amounts() -> None
         ],
     )
     assert [error["row"] for error in result["errors"]] == [2, 3]
+
+
+def test_amounts_strip_currency_tokens_commas_and_reject_numeric_overflow() -> None:
+    headers = ["Client", "Ref", "Issued", "Due", "Amount"]
+    mapping = {
+        "customer_name": "Client",
+        "invoice_number": "Ref",
+        "invoice_date": "Issued",
+        "due_date": "Due",
+        "invoice_amount": "Amount",
+    }
+    rows = [
+        dict(zip(headers, ["A", "INV-1", "2026-01-01", "2026-02-01", "EGP 32,500"])),
+        dict(
+            zip(headers, ["B", "INV-2", "2026-01-01", "2026-02-01", "25,000.50 L.E."])
+        ),
+        dict(zip(headers, ["C", "INV-3", "2026-01-01", "2026-02-01", "ج.م. 1,250.25"])),
+        dict(zip(headers, ["D", "INV-4", "2026-01-01", "2026-02-01", "500 جنيه"])),
+        dict(zip(headers, ["E", "INV-5", "2026-01-01", "2026-02-01", "جنية 750.00"])),
+        dict(zip(headers, ["F", "INV-6", "2026-01-01", "2026-02-01", "1000000000000"])),
+    ]
+    preview = preview_records(headers, rows, mapping, date(2026, 3, 1))
+    assert preview["valid_rows"] == 5
+    assert preview["error_rows"] == 1
+    assert [row["invoice_amount"] for row in preview["mapped_rows"][:5]] == [
+        "32500",
+        "25000.50",
+        "1250.25",
+        "500",
+        "750.00",
+    ]
+    assert any(
+        error["row"] == 7 and "NUMERIC(14,2)" in error["reason"]
+        for error in preview["errors"]
+    )
+
+
+def test_cumulative_inline_and_external_payments_overflow_is_rejected_in_preview() -> (
+    None
+):
+    headers = ["Client", "Ref", "Issued", "Due", "Amount", "Paid", "Paid On"]
+    mapping = {
+        "customer_name": "Client",
+        "invoice_number": "Ref",
+        "invoice_date": "Issued",
+        "due_date": "Due",
+        "invoice_amount": "Amount",
+        "paid_amount": "Paid",
+        "payment_date": "Paid On",
+    }
+    rows = [
+        dict(
+            zip(
+                headers,
+                [
+                    "Acme",
+                    "INV-OVERFLOW",
+                    "2026-01-01",
+                    "2026-02-01",
+                    "1000",
+                    "600000000000",
+                    "2026-01-10",
+                ],
+            )
+        )
+    ]
+    base = preview_records(headers, rows, mapping, date(2026, 3, 1))
+    payment_preview = preview_payment_file(
+        ["Ref", "Date", "Amount"],
+        [{"Ref": "INV-OVERFLOW", "Date": "2026-01-15", "Amount": "500000000000"}],
+        {"invoice_number": "Ref", "payment_date": "Date", "amount": "Amount"},
+        base["mapped_rows"],
+    )
+    assert any("NUMERIC(14,2)" in err["reason"] for err in payment_preview["errors"])
+
+    direct = preview_records(
+        headers,
+        rows,
+        mapping,
+        date(2026, 3, 1),
+        external_payments=[
+            {
+                "invoice_number": "INV-OVERFLOW",
+                "payment_date": "2026-01-15",
+                "amount": "500000000000",
+            }
+        ],
+    )
+    assert direct["error_rows"] == 1
+    assert direct["summary"]["invoices"] == 0
+    assert any("NUMERIC(14,2)" in err["reason"] for err in direct["errors"])
+
+
+def test_flexible_dates_and_demo_sample_csv_parse_cleanly() -> None:
+    from pathlib import Path
+
+    sample_path = (
+        Path(__file__).resolve().parents[2]
+        / "data"
+        / "demo"
+        / "receivables_import_sample.csv"
+    )
+    headers, rows = parse_upload(sample_path.name, sample_path.read_bytes())
+    mapping = suggest_mapping(headers)
+    assert mapping["phone"] == "phone"
+    assert mapping["email"] == "email"
+    assert mapping["status"] == "status"
+
+    preview = preview_records(headers, rows, mapping, date(2026, 8, 1))
+    assert preview["row_count"] == 7
+    assert preview["valid_rows"] == 6
+    assert preview["error_rows"] == 1
+    assert len(preview["errors"]) == 1
+    assert preview["errors"][0]["row"] == 5
+    assert "Duplicate invoice number: SYN-IMP-003" in preview["errors"][0]["reason"]
+    by_number = {
+        row["invoice_number"]: row for row in preview["mapped_rows"] if row["row"] != 5
+    }
+    assert by_number["SYN-IMP-002"]["invoice_date"] == "2026-02-15"
+    assert by_number["SYN-IMP-002"]["invoice_amount"] == "25000.50"
+    assert by_number["SYN-IMP-002"]["status"] == "paid"
+    assert by_number["SYN-IMP-004"]["invoice_date"] == "2026-04-15"
+    assert by_number["SYN-IMP-004"]["invoice_amount"] == "32500"
+    assert by_number["SYN-IMP-004"]["status"] == "disputed"
+    assert by_number["SYN-IMP-006"]["invoice_date"] == "2026-06-20"
+    assert by_number["SYN-IMP-006"]["invoice_amount"] == "1500.75"
+
+
+def test_invalid_status_enum_is_rejected() -> None:
+    headers = ["Client", "Ref", "Issued", "Due Date", "Amount", "Status"]
+    mapping = suggest_mapping(headers)
+    rows = [
+        dict(
+            zip(
+                headers,
+                ["Acme", "INV-1", "2026-01-01", "2026-02-01", "100", "cancelled"],
+            )
+        )
+    ]
+    preview = preview_records(headers, rows, mapping, date(2026, 3, 1))
+    assert preview["error_rows"] == 1
+    assert preview["summary"]["invoices"] == 0
+    assert any("open, paid, disputed" in err["reason"] for err in preview["errors"])
+
+
+def test_large_6000_row_preview_token_stays_compact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.data_import import decode_preview, encode_preview
+
+    monkeypatch.setenv("APP_SECRET_KEY", "t030-synthetic-secret-key-at-least-32-bytes")
+    payload = {
+        "tenant_id": "11111111-1111-1111-1111-111111111111",
+        "user_id": "22222222-2222-2222-2222-222222222222",
+        "rows": [
+            {
+                "Client": f"Customer {idx}",
+                "Ref": f"INV-{idx:05d}",
+                "Issued": "2026-01-01",
+                "Due": "2026-02-01",
+                "Amount": "1500.00",
+            }
+            for idx in range(6000)
+        ],
+    }
+    token = encode_preview(payload)
+    assert len(token.encode("utf-8")) < 512
+    decoded = decode_preview(token)
+    assert len(decoded["rows"]) == 6000
+    assert decoded["rows"][5999]["Ref"] == "INV-05999"
+
+
+def test_csv_parser_handles_null_bytes_oversized_fields_bom_fallback_and_blank_line_numbers() -> (
+    None
+):
+    with pytest.raises(ImportFileError, match="null bytes"):
+        parse_upload("utf16.csv", "Client,Ref\nA,1\n".encode("utf-16"))
+
+    oversized_cell = "x" * 200_000
+    with pytest.raises(ImportFileError, match="malformed|oversized"):
+        parse_upload("huge_cell.csv", f"Client,Ref\n{oversized_cell},1\n".encode())
+
+    # UTF-8 BOM followed by cp1256 Arabic bytes: BOM must be stripped before cp1256 fallback.
+    cp1256_bytes = b"\xef\xbb\xbfClient,Ref\n" + "شركة".encode("cp1256") + b",INV-1\n"
+    headers, rows = parse_upload("mixed_bom.csv", cp1256_bytes)
+    assert headers == ["Client", "Ref"]
+    assert rows[0]["Client"] == "شركة"
+
+    # Blank line at physical line 3 must preserve line 4 on the invalid row.
+    csv_with_blank = (
+        b"Client,Ref,Issued,Due Date,Amount\n"
+        b"Acme,INV-1,2026-01-01,2026-02-01,100\n"
+        b"\n"
+        b"Beta,INV-2,bad-date,2026-02-01,100\n"
+    )
+    headers, rows = parse_upload("blanks.csv", csv_with_blank)
+    preview = preview_records(headers, rows, suggest_mapping(headers), date(2026, 3, 1))
+    assert preview["errors"][0]["row"] == 4
+
+
+def test_xlsx_parser_strips_trailing_empty_columns_skips_blank_rows_and_cleans_floats() -> (
+    None
+):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Client", "Ref", "Issued", "Due", "Amount", None, None])
+    sheet.append(["Acme", "INV-1", "2026-01-01", "2026-02-01", 0.1 + 0.2, None, None])
+    sheet.append([None, None, None, None, None, None, None])
+    sheet.append(["Beta", "INV-2", "2026-01-01", "2026-02-01", 1500.0, None, None])
+    stream = BytesIO()
+    workbook.save(stream)
+
+    headers, rows = parse_upload("clean.xlsx", stream.getvalue())
+    assert headers == ["Client", "Ref", "Issued", "Due", "Amount"]
+    assert len(rows) == 2
+    assert rows[0]["Amount"] == "0.3"
+    assert rows[1]["Amount"] == "1500"
+    assert getattr(rows[0], "source_row") == 2
+    assert getattr(rows[1], "source_row") == 4
+
+
+def test_preview_summary_excludes_failed_inline_payment_and_existing_db_invoices() -> (
+    None
+):
+    headers = ["Client", "Ref", "Issued", "Due", "Amount", "Paid", "Paid On"]
+    mapping = {
+        "customer_name": "Client",
+        "invoice_number": "Ref",
+        "invoice_date": "Issued",
+        "due_date": "Due",
+        "invoice_amount": "Amount",
+        "paid_amount": "Paid",
+        "payment_date": "Paid On",
+    }
+    rows = [
+        dict(
+            zip(
+                headers,
+                ["Good Co", "INV-GOOD", "2026-01-01", "2026-02-01", "1000", "", ""],
+            )
+        ),
+        dict(
+            zip(
+                headers,
+                [
+                    "Bad Pay Co",
+                    "INV-BADPAY",
+                    "2026-01-01",
+                    "2026-02-01",
+                    "5000",
+                    "100",
+                    "",
+                ],
+            )
+        ),
+        dict(
+            zip(
+                headers,
+                ["Dup Co", "INV-EXISTING", "2026-01-01", "2026-02-01", "9000", "", ""],
+            )
+        ),
+    ]
+    preview = preview_records(
+        headers,
+        rows,
+        mapping,
+        date(2026, 3, 1),
+        existing_invoice_numbers={"INV-EXISTING"},
+    )
+    assert preview["valid_rows"] == 1
+    assert preview["error_rows"] == 2
+    assert preview["summary"] == {
+        "customers": 1,
+        "invoices": 1,
+        "payments": 0,
+        "outstanding_balance": "1000",
+    }

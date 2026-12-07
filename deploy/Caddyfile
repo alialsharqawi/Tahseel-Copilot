@@ -1,4 +1,10 @@
 {$DOMAIN:localhost} {
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
 	@backend_health path /health
 	handle @backend_health {
 		reverse_proxy backend:8000
@@ -17,6 +23,22 @@
 		reverse_proxy backend:8000
 	}
 
+	@imports_api path /api/v1/imports/*
+	handle @imports_api {
+		request_body {
+			max_size 22MiB
+		}
+		reverse_proxy backend:8000
+	}
+
+	@imports_bff path /bff/imports/*
+	handle @imports_bff {
+		request_body {
+			max_size 22MiB
+		}
+		reverse_proxy frontend:3000
+	}
+
 	handle /api/* {
 		reverse_proxy backend:8000
 	}
@@ -28,7 +50,7 @@
 	handle_errors {
 		@upload_too_large expression {http.error.status_code} == 413
 		handle @upload_too_large {
-			respond "Upload request body exceeds the 6 MiB limit." 413
+			respond "Upload request body exceeds the allowed size limit." 413
 		}
 	}
 }
