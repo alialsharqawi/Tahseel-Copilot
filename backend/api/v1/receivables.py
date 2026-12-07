@@ -22,6 +22,7 @@ from auth.dependencies import require_permission
 from core.forecast import ForecastValidationError
 from core.receivables import ReceivablesValidationError
 from db.tenant_access import TenantScopedDataAccess
+from services.financial_loader import utc_today
 from services.health_report import (
     HealthReportDataIntegrityError,
     calculate_health_report,
@@ -59,7 +60,7 @@ def get_health_report(
     report_date: date | None = None,
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> HealthReportResponse:
-    resolved_report_date = date.today() if report_date is None else report_date
+    resolved_report_date = utc_today() if report_date is None else report_date
     try:
         report = calculate_health_report(access, resolved_report_date)
     except RiskConfigurationNotFound as exc:

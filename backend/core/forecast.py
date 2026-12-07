@@ -26,6 +26,7 @@ TENANT_PAYMENT_HISTORY_MINIMUM = 20
 CUSTOMER_PROMISE_HISTORY_MINIMUM = 5
 TENANT_PROMISE_HISTORY_MINIMUM = 20
 HISTORY_DAYS = 365
+OVER_90_COHORT_MIN_DAYS = 91
 CONFIDENCE_HIGH_MINIMUM_N = 30
 CONFIDENCE_MEDIUM_MINIMUM_N = 10
 CONFIDENCE_HIGH_MAXIMUM_WIDTH = Decimal("0.25")
@@ -34,6 +35,10 @@ CONFIDENCE_MEDIUM_MAXIMUM_WIDTH = Decimal("0.50")
 
 class ForecastValidationError(ValueError):
     """Invalid input for the pure forecast engine."""
+
+
+class ForecastDateRangeError(ForecastValidationError):
+    """Raised when as_of falls outside the supported forecast date range."""
 
 
 @dataclass(frozen=True)
@@ -153,6 +158,13 @@ def _validate_forecast_input(
         or window_days not in (7, 30)
     ):
         raise ForecastValidationError("window_days must be 7 or 30")
+    try:
+        _ = as_of + timedelta(days=window_days)
+        _ = as_of - timedelta(days=HISTORY_DAYS)
+    except OverflowError as exc:
+        raise ForecastDateRangeError(
+            "as_of date is out of supported forecast range"
+        ) from exc
 
     invoice_list = list(invoices)
     payment_list = list(payments)
@@ -291,6 +303,8 @@ def _payment_probability(
     eligible_outcomes = 0
 
     for historic_invoice in invoices:
+        if historic_invoice.status == "disputed":
+            continue
         if customer_id is not None and historic_invoice.customer_id != customer_id:
             continue
         if not (historical_lower_bound <= historic_invoice.due_date < as_of):
@@ -357,6 +371,53 @@ def _payment_probability(
         else TENANT_PAYMENT_HISTORY_MINIMUM
     )
     if eligible_outcomes < minimum:
+        return None
+    return wilson_interval(successes, eligible_outcomes)
+
+
+def _over_90_cohort_payment_probability(
+    *,
+    invoices: list[InvoiceInput],
+    as_of: date,
+    window_days: int,
+    payment_balance_index: _PaymentBalanceIndex,
+) -> ProbabilityEstimate | None:
+    """Tenant Over 90 aging cohort fallback for invoices hitting the 365-day cliff."""
+    historical_lower_bound = as_of - timedelta(days=HISTORY_DAYS)
+    cohort_offset = timedelta(days=OVER_90_COHORT_MIN_DAYS)
+    window_delta = timedelta(days=window_days)
+    successes = 0
+    eligible_outcomes = 0
+
+    for historic_invoice in invoices:
+        if historic_invoice.status == "disputed":
+            continue
+        if not (historical_lower_bound <= historic_invoice.due_date < as_of):
+            continue
+        cohort_date = historic_invoice.due_date + cohort_offset
+        if cohort_date + window_delta > as_of:
+            continue
+        if historic_invoice.invoice_date > cohort_date:
+            continue
+
+        cohort_balance = payment_balance_index.balance_at(
+            historic_invoice,
+            cohort_date,
+        )
+        if cohort_balance is None or cohort_balance <= ZERO:
+            continue
+        end_balance = payment_balance_index.balance_at(
+            historic_invoice,
+            cohort_date + window_delta,
+        )
+        if end_balance is None:
+            continue
+
+        eligible_outcomes += 1
+        if end_balance == ZERO:
+            successes += 1
+
+    if eligible_outcomes < TENANT_PAYMENT_HISTORY_MINIMUM:
         return None
     return wilson_interval(successes, eligible_outcomes)
 
@@ -500,6 +561,16 @@ def calculate_forecast(
     forecasted_invoice_keys: list[tuple[str, str]] = []
     forecasted_balance = ZERO
     smallest_evidence_count: int | None = None
+    used_cohort_fallback = False
+    over_90_cohort_computed = False
+    over_90_cohort_probability: ProbabilityEstimate | None = None
+
+    tenant_promise_probability = _promise_keep_probability(
+        promises=promise_list,
+        as_of=as_of,
+        customer_id=None,
+    )
+    customer_promise_prob_cache: dict[str, ProbabilityEstimate | None] = {}
 
     with localcontext() as context:
         context.prec = WILSON_PRECISION
@@ -524,6 +595,21 @@ def calculate_forecast(
                     customer_id=None,
                     payment_balance_index=payment_balance_index,
                 )
+            if (
+                invoice_probability is None
+                and (as_of - target_invoice.due_date).days >= OVER_90_COHORT_MIN_DAYS
+            ):
+                if not over_90_cohort_computed:
+                    over_90_cohort_probability = _over_90_cohort_payment_probability(
+                        invoices=invoice_list,
+                        as_of=as_of,
+                        window_days=window_days,
+                        payment_balance_index=payment_balance_index,
+                    )
+                    over_90_cohort_computed = True
+                if over_90_cohort_probability is not None:
+                    invoice_probability = over_90_cohort_probability
+                    used_cohort_fallback = True
             if invoice_probability is None:
                 unforecasted_amount += balance
                 continue
@@ -533,16 +619,17 @@ def calculate_forecast(
             )
             forecasted_balance += balance
 
-            customer_promise_probability = _promise_keep_probability(
-                promises=promise_list,
-                as_of=as_of,
-                customer_id=target_invoice.customer_id,
-            )
-            tenant_promise_probability = _promise_keep_probability(
-                promises=promise_list,
-                as_of=as_of,
-                customer_id=None,
-            )
+            if target_invoice.customer_id not in customer_promise_prob_cache:
+                customer_promise_prob_cache[target_invoice.customer_id] = (
+                    _promise_keep_probability(
+                        promises=promise_list,
+                        as_of=as_of,
+                        customer_id=target_invoice.customer_id,
+                    )
+                )
+            customer_promise_probability = customer_promise_prob_cache[
+                target_invoice.customer_id
+            ]
             promise_probability = (
                 customer_promise_probability or tenant_promise_probability
             )
@@ -558,7 +645,6 @@ def calculate_forecast(
                     and promise.invoice_number == target_invoice.invoice_number
                     and promise.status == "pending"
                     and promise.promise_date > as_of
-                    and window_start <= promise.promise_date <= window_end
                 ),
                 key=lambda promise: promise.promise_date,
             )
@@ -608,6 +694,8 @@ def calculate_forecast(
         high=high_total,
         non_disputed_open_balance=non_disputed_open_balance,
     )
+    if used_cohort_fallback:
+        confidence = "low"
 
     if unforecasted_amount > ZERO:
         availability = "unavailable"

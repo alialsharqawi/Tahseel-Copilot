@@ -17,7 +17,9 @@ from auth.dependencies import (
     list_accessible_customers,
 )
 from core.receivables import ReceivablesValidationError
+from core.risk import RiskDateRangeError
 from db.tenant_access import TenantScopedDataAccess
+from services.financial_loader import utc_today
 from services.priority import (
     PriorityDataIntegrityError,
     calculate_collection_queue,
@@ -55,7 +57,7 @@ def get_collection_queue(
     current_user: AuthenticatedUser = Depends(get_current_user),
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> CollectionQueueResponse:
-    resolved_report_date = date.today() if report_date is None else report_date
+    resolved_report_date = utc_today() if report_date is None else report_date
     customers = list_accessible_customers(access, current_user)
     try:
         items = calculate_collection_queue(access, customers, resolved_report_date)
@@ -68,6 +70,11 @@ def get_collection_queue(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Stored tenant risk settings failed validation.",
+        ) from exc
+    except RiskDateRangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
         ) from exc
     except (
         PriorityDataIntegrityError,

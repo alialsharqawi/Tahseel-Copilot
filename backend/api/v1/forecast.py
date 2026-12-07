@@ -8,16 +8,37 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from api.v1.schemas import ErrorResponse, ForecastResponse
 from auth.dependencies import get_tenant_access, require_permission
 from auth.permissions import Permission
-from core.forecast import ForecastValidationError, PromiseInput, calculate_forecast
-from core.receivables import (
-    InvoiceInput,
-    PaymentInput,
-    ReceivablesValidationError,
+from core.forecast import (
+    ForecastDateRangeError,
+    ForecastValidationError,
+    calculate_forecast,
 )
-from db.models import Invoice, Payment, PromiseToPay
+from core.receivables import ReceivablesValidationError
 from db.tenant_access import TenantScopedDataAccess
+from services.financial_loader import (
+    FinancialDataIntegrityError,
+    load_financial_data,
+    utc_today,
+)
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
+
+_INTEGRITY_DETAILS = {
+    "payment_missing_invoice": (
+        "Forecast data contains a payment whose invoice is unavailable "
+        "in the authenticated tenant."
+    ),
+    "payment_customer_mismatch": (
+        "Forecast data contains a payment whose customer does not match its invoice."
+    ),
+    "promise_missing_invoice": (
+        "Forecast data contains a promise whose invoice is unavailable "
+        "in the authenticated tenant."
+    ),
+    "promise_customer_mismatch": (
+        "Forecast data contains a promise whose customer does not match its invoice."
+    ),
+}
 
 
 @router.get(
@@ -59,101 +80,29 @@ def get_forecast(
             detail="window must be 7 or 30.",
         )
     window_days = int(window)
-    resolved_as_of = date.today() if as_of is None else as_of
+    resolved_as_of = utc_today() if as_of is None else as_of
 
-    invoices = access.list(Invoice)
-    payments = access.list(Payment)
-    promises = access.list(PromiseToPay)
-
-    invoice_by_id = {invoice.id: invoice for invoice in invoices}
-    invoice_inputs: list[InvoiceInput] = []
-    for invoice in invoices:
-        invoice_inputs.append(
-            InvoiceInput(
-                customer_id=str(invoice.customer_id),
-                invoice_number=invoice.invoice_number,
-                invoice_date=invoice.invoice_date,
-                due_date=invoice.due_date,
-                amount=invoice.amount,
-                status=invoice.status,
-            )
-        )
-
-    payment_inputs: list[PaymentInput] = []
-    for payment in payments:
-        if payment.payment_date > resolved_as_of:
-            continue
-        invoice = invoice_by_id.get(payment.invoice_id)
-        if invoice is None:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Forecast data contains a payment whose invoice is unavailable "
-                    "in the authenticated tenant."
-                ),
-            )
-        if payment.customer_id != invoice.customer_id:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Forecast data contains a payment whose customer does not "
-                    "match its invoice."
-                ),
-            )
-        payment_inputs.append(
-            PaymentInput(
-                customer_id=str(payment.customer_id),
-                invoice_number=invoice.invoice_number,
-                payment_date=payment.payment_date,
-                amount=payment.amount,
-            )
-        )
-
-    promise_inputs: list[PromiseInput] = []
-    for promise in promises:
-        # A historical forecast may only use promises that had been recorded
-        # by its cutoff, even when the promise date or current status is older.
-        if promise.created_at.date() > resolved_as_of:
-            continue
-        invoice = invoice_by_id.get(promise.invoice_id)
-        if invoice is None:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Forecast data contains a promise whose invoice is unavailable "
-                    "in the authenticated tenant."
-                ),
-            )
-        if promise.customer_id != invoice.customer_id:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=(
-                    "Forecast data contains a promise whose customer does not "
-                    "match its invoice."
-                ),
-            )
-        resolved_at = (
-            promise.resolved_at.date() if promise.resolved_at is not None else None
-        )
-        promise_inputs.append(
-            PromiseInput(
-                customer_id=str(promise.customer_id),
-                invoice_number=invoice.invoice_number,
-                promised_amount=promise.promised_amount,
-                promise_date=promise.promise_date,
-                status=promise.status,
-                resolved_at=resolved_at,
-            )
-        )
+    try:
+        financial_data = load_financial_data(access, resolved_as_of)
+    except FinancialDataIntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=_INTEGRITY_DETAILS[exc.reason],
+        ) from exc
 
     try:
         result = calculate_forecast(
-            invoices=invoice_inputs,
-            payments=payment_inputs,
-            promises=promise_inputs,
+            invoices=financial_data.invoice_inputs,
+            payments=financial_data.payment_inputs,
+            promises=financial_data.forecast_promise_inputs,
             as_of=resolved_as_of,
             window_days=window_days,
         )
+    except ForecastDateRangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
     except (ForecastValidationError, ReceivablesValidationError) as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

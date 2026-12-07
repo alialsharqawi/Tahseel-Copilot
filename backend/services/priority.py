@@ -22,21 +22,23 @@ from core.receivables import (
     PaymentInput,
     calculate_receivables,
 )
+from core.risk import RiskScoreResult
 from db.models import (
     Customer,
     CustomerNote,
     DraftVersion,
-    Invoice,
-    Payment,
-    PromiseToPay,
     Recommendation,
-    TenantSettings,
 )
 from db.tenant_access import TenantScopedDataAccess
-from services.customer_memory import derive_promise_status
+from services.financial_loader import (
+    FinancialDataIntegrityError,
+    LoadedFinancialData,
+    load_financial_data,
+    load_tenant_settings,
+)
 from services.risk import (
     RiskConfigurationNotFound,
-    calculate_customer_risk,
+    calculate_customer_risk_from_records,
 )
 
 InvoiceStatus = Literal["open", "paid", "disputed"]
@@ -67,54 +69,75 @@ def calculate_collection_queue(
     access: TenantScopedDataAccess,
     customers: list[Customer],
     report_date: date,
+    *,
+    preloaded_settings: TenantSettingsSchema | None = None,
+    preloaded_financial_data: LoadedFinancialData | None = None,
+    preloaded_risk_results: dict[UUID, RiskScoreResult] | None = None,
 ) -> tuple[CollectionQueueItem, ...]:
     if not customers:
         return ()
 
-    tenant_settings = access.get(TenantSettings, access.tenant_id)
-    if tenant_settings is None:
-        raise RiskConfigurationNotFound("Tenant risk settings are unavailable.")
-    settings = TenantSettingsSchema.model_validate(tenant_settings.settings)
+    settings = (
+        preloaded_settings
+        if preloaded_settings is not None
+        else load_tenant_settings(access, fallback_default=False)
+    )
     priority_settings = _priority_urgency_settings(settings)
     customer_ids = [customer.id for customer in customers]
+    customer_id_set = set(customer_ids)
 
-    invoices = access.list(Invoice, Invoice.customer_id.in_(customer_ids))
-    invoice_by_id = {invoice.id: invoice for invoice in invoices}
-    invoice_by_key = {
-        (str(invoice.customer_id), invoice.invoice_number): invoice
-        for invoice in invoices
-    }
-    invoice_inputs = [
-        InvoiceInput(
-            customer_id=str(invoice.customer_id),
-            invoice_number=invoice.invoice_number,
-            invoice_date=invoice.invoice_date,
-            due_date=invoice.due_date,
-            amount=invoice.amount,
-            status=cast(InvoiceStatus, invoice.status),
-        )
-        for invoice in invoices
-    ]
-
-    payment_inputs: list[PaymentInput] = []
-    payments_by_invoice: dict[UUID, list[Payment]] = {}
-    for payment in access.list(Payment, Payment.customer_id.in_(customer_ids)):
-        if payment.payment_date > report_date:
-            continue
-        invoice = invoice_by_id.get(payment.invoice_id)
-        if invoice is None or invoice.customer_id != payment.customer_id:
-            raise PriorityDataIntegrityError(
-                "A payment does not match an invoice for the visible customer."
+    if preloaded_financial_data is not None:
+        financial_data = preloaded_financial_data
+        scoped_invoices = [
+            invoice
+            for invoice in financial_data.eligible_invoices
+            if invoice.customer_id in customer_id_set
+        ]
+        scoped_payments = [
+            payment
+            for payment in financial_data.eligible_payments
+            if payment.customer_id in customer_id_set
+        ]
+        invoice_inputs = [
+            InvoiceInput(
+                customer_id=str(invoice.customer_id),
+                invoice_number=invoice.invoice_number,
+                invoice_date=invoice.invoice_date,
+                due_date=invoice.due_date,
+                amount=invoice.amount,
+                status=cast(InvoiceStatus, invoice.status),
             )
-        payments_by_invoice.setdefault(invoice.id, []).append(payment)
-        payment_inputs.append(
+            for invoice in scoped_invoices
+        ]
+        payment_inputs = [
             PaymentInput(
                 customer_id=str(payment.customer_id),
-                invoice_number=invoice.invoice_number,
+                invoice_number=financial_data.invoice_by_id[
+                    payment.invoice_id
+                ].invoice_number,
                 payment_date=payment.payment_date,
                 amount=payment.amount,
             )
-        )
+            for payment in scoped_payments
+        ]
+    else:
+        try:
+            financial_data = load_financial_data(
+                access,
+                report_date,
+                customer_ids=customer_ids,
+                settings=settings,
+            )
+        except FinancialDataIntegrityError as exc:
+            raise PriorityDataIntegrityError(str(exc)) from exc
+        scoped_invoices = list(financial_data.eligible_invoices)
+        invoice_inputs = list(financial_data.invoice_inputs)
+        payment_inputs = list(financial_data.payment_inputs)
+
+    invoice_by_key = {
+        (str(invoice.customer_id), invoice.invoice_number): invoice
+        for invoice in scoped_invoices
+    }
 
     receivables = calculate_receivables(
         invoices=invoice_inputs,
@@ -155,29 +178,30 @@ def calculate_collection_queue(
     if not eligible_customers:
         return ()
 
-    promises = access.list(PromiseToPay, PromiseToPay.customer_id.in_(customer_ids))
-    promises_by_customer: dict[UUID, list[PromiseToPay]] = {}
-    for promise in promises:
-        invoice = invoice_by_id.get(promise.invoice_id)
-        if invoice is None or invoice.customer_id != promise.customer_id:
-            raise PriorityDataIntegrityError(
-                "A promise does not match an invoice for the visible customer."
-            )
-        if (
-            promise.created_at.date() > report_date
-            or invoice.invoice_date > report_date
-        ):
-            continue
-        if invoice.status == "disputed":
-            continue
-        promises_by_customer.setdefault(promise.customer_id, []).append(promise)
-
-    notes = access.list(CustomerNote, CustomerNote.customer_id.in_(customer_ids))
+    eligible_customer_ids = [customer.id for customer in eligible_customers]
+    notes = access.list(
+        CustomerNote, CustomerNote.customer_id.in_(eligible_customer_ids)
+    )
     recommendations = access.list(
         Recommendation,
-        Recommendation.customer_id.in_(customer_ids),
+        Recommendation.customer_id.in_(eligible_customer_ids),
     )
-    drafts = access.list(DraftVersion)
+    relevant_recommendation_ids = [
+        recommendation.id
+        for recommendation in recommendations
+        if recommendation.action in {"EMAIL", "WHATSAPP"}
+        and recommendation.status in {"approved", "edited"}
+        and recommendation.decided_at is not None
+        and recommendation.decided_at.date() <= report_date
+    ]
+    drafts = (
+        access.list(
+            DraftVersion,
+            DraftVersion.recommendation_id.in_(relevant_recommendation_ids),
+        )
+        if relevant_recommendation_ids
+        else []
+    )
     draft_recommendation_ids = {
         draft.recommendation_id
         for draft in drafts
@@ -204,10 +228,18 @@ def calculate_collection_queue(
             recommendation.decided_at.date(),
         )
 
-    risk_results = {
-        customer.id: calculate_customer_risk(access, customer.id, report_date)
-        for customer in eligible_customers
-    }
+    risk_results: dict[UUID, RiskScoreResult] = {}
+    for customer in eligible_customers:
+        if preloaded_risk_results is not None and customer.id in preloaded_risk_results:
+            risk_results[customer.id] = preloaded_risk_results[customer.id]
+        else:
+            risk_results[customer.id] = calculate_customer_risk_from_records(
+                customer_id=customer.id,
+                report_date=report_date,
+                settings=settings,
+                financial_data=financial_data,
+            )
+
     candidates: list[PriorityCandidate] = []
     urgency_by_customer = {}
     action_by_customer = {}
@@ -217,27 +249,16 @@ def calculate_collection_queue(
         broken_promise_dates: list[date] = []
         pending_promise_dates: list[date] = []
         has_pending_within_grace = False
-        for promise in promises_by_customer.get(customer.id, []):
-            promise_payments = [
-                payment
-                for payment in payments_by_invoice.get(promise.invoice_id, [])
-                if payment.payment_date <= report_date
-            ]
-            status, _resolved_at = derive_promise_status(
-                promised_amount=promise.promised_amount,
-                promise_date=promise.promise_date,
-                payments=promise_payments,
-                grace_days=settings.promise_grace_days,
-                reference_date=report_date,
-            )
-            if status == "broken":
-                broken_promise_dates.append(
-                    promise.promise_date + timedelta(days=settings.promise_grace_days)
-                )
-            elif status == "pending":
-                pending_promise_dates.append(promise.promise_date)
+        for derived in financial_data.derived_promises_by_customer.get(customer.id, ()):
+            if derived.invoice.status == "disputed":
+                continue
+            if derived.status == "broken" and derived.resolved_date is not None:
+                broken_promise_dates.append(derived.resolved_date)
+            elif derived.status == "pending":
+                pending_promise_dates.append(derived.promise.promise_date)
                 if (
-                    promise.promise_date + timedelta(days=settings.promise_grace_days)
+                    derived.promise.promise_date
+                    + timedelta(days=settings.promise_grace_days)
                     >= report_date
                 ):
                     has_pending_within_grace = True
@@ -335,3 +356,11 @@ def _update_latest_date(
 ) -> None:
     if candidate_date > latest_by_customer.get(customer_id, date.min):
         latest_by_customer[customer_id] = candidate_date
+
+
+__all__ = [
+    "CollectionQueueItem",
+    "PriorityDataIntegrityError",
+    "RiskConfigurationNotFound",
+    "calculate_collection_queue",
+]

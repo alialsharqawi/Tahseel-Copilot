@@ -30,8 +30,9 @@ def seed_tenant_settings(tenant_id: UUID, actor_id: UUID) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Seed exact PRD section 11 and 12 tenant settings. Policy-rule seeding "
-            "is deferred until T-021 provides approved source documents."
+            "Seed exact PRD section 11 and 12 tenant settings without overwriting "
+            "existing configuration. Demo policy documents and rules are seeded via "
+            "scripts/seed_demo.py."
         )
     )
     parser.add_argument("--tenant-id", required=True, type=UUID)

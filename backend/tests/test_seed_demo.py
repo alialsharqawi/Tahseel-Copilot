@@ -16,25 +16,35 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from api.v1.dashboard import get_executive_dashboard
+from api.v1.risk import _response as risk_score_response
 from auth.permissions import Role
 from auth.security import verify_password
-from configuration.schemas import PolicyRuleUpdate
+from configuration.schemas import PolicyRuleUpdate, TenantSettingsSchema
 from configuration.service import TenantConfigurationService
 from db.models import (
+    AgentRun,
     AuditLog,
     Customer,
+    CustomerNote,
     Document,
     DocumentChunk,
+    DraftVersion,
     Invoice,
     Payment,
     PolicyRule,
     PromiseToPay,
+    Recommendation,
+    RiskScore,
     Tenant,
     TenantSettings,
     User,
 )
 from db.tenant_access import TenantContext, TenantScopedDataAccess
-from services.embeddings import EMBEDDING_DIMENSION, EMBEDDING_MAX_TOKENS
+from services.embeddings import (
+    EMBEDDING_DIMENSION,
+    EMBEDDING_MAX_TOKENS,
+    EmbeddingError,
+)
 from services.document_storage import DocumentStorage
 from services.policy_documents import chunk_policy_passages, parse_policy_document
 from scripts.generate_synthetic_data import (
@@ -43,12 +53,17 @@ from scripts.generate_synthetic_data import (
     DEFAULT_TENANT_ID,
     generate_synthetic_data,
 )
+import scripts.seed_defaults as seed_defaults_module
 import scripts.seed_demo as seed_demo_module
 from scripts.seed_demo import (
     _policy_document_id,
+    _promise_created_at,
+    _seed_customer_notes,
     _seed_demo_and_commit,
     _seed_policy_documents,
+    _seed_recommendations_and_drafts,
     load_or_generate_fixture,
+    resolve_data_dir,
     resolve_demo_config,
     seed_demo_data,
 )
@@ -555,12 +570,20 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     assert first.settings_seeded is True
     assert first.customers_created == 120
     assert first.invoices_created == 1500
-    assert first.payments_created == 2500
+    assert first.payments_created == len(fixture["payments"])
     assert first.promises_created == 30
     assert first.policy_documents_created == 20
     assert first.policy_documents_existing == 0
     assert first.policy_rules_created == 1
     assert first.policy_rules_existing == 0
+    assert first.risk_scores_created == 120
+    assert first.risk_scores_existing == 0
+    assert first.customer_notes_created >= 15
+    assert first.customer_notes_existing == 0
+    assert first.recommendations_created == 4
+    assert first.recommendations_existing == 0
+    assert first.draft_versions_created == 4
+    assert first.draft_versions_existing == 0
 
     users = list(
         postgres_session.scalars(select(User).where(User.tenant_id == tenant_id)).all()
@@ -616,9 +639,14 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
 
     assert len(customers) == 120
     assert len(invoices) == 1500
-    assert len(payments) == 2500
+    assert len(payments) == len(fixture["payments"])
     assert len(promises) == 30
     assert {promise.source for promise in promises} == {"import"}
+    assert all(
+        promise.created_at.date() < promise.promise_date
+        and promise.created_at.date() <= DEFAULT_REFERENCE_DATE
+        for promise in promises
+    )
 
     customer_ids = {customer.id for customer in customers}
     invoice_by_id = {invoice.id: invoice for invoice in invoices}
@@ -641,6 +669,11 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
 
     settings = postgres_session.get(TenantSettings, tenant_id)
     assert settings is not None
+    assert settings.settings["tone_defaults_by_tier"] == {
+        "strategic": "formal",
+        "regular": "friendly",
+    }
+    assert TenantSettingsSchema().tone_defaults_by_tier is None
     audit_actions = {
         entry.action
         for entry in postgres_session.scalars(
@@ -648,6 +681,72 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
         ).all()
     }
     assert {"tenant_settings.seed", "demo.seed"}.issubset(audit_actions)
+
+    risk_scores = list(
+        postgres_session.scalars(
+            select(RiskScore).where(RiskScore.tenant_id == tenant_id)
+        ).all()
+    )
+    assert len(risk_scores) == 120
+    assert {row.customer_id for row in risk_scores} == customer_ids
+    for row in risk_scores[:5]:
+        validated_risk = risk_score_response(row)
+        assert 0 <= validated_risk.score <= 100
+        assert len(validated_risk.factors) == 4
+
+    notes = list(
+        postgres_session.scalars(
+            select(CustomerNote).where(CustomerNote.tenant_id == tenant_id)
+        ).all()
+    )
+    assert len(notes) >= 15
+    assert {note.source for note in notes} == {"ui"}
+    assert {"collector", "call_outcome", "sales_rep"}.issubset(
+        {note.note_type for note in notes}
+    )
+    strategic_ids = {c.id for c in customers if c.tier == "strategic"}
+    assert any(
+        note.note_type == "sales_rep" and note.customer_id in strategic_ids
+        for note in notes
+    )
+    assert all(
+        note.embedding is not None and len(note.embedding) == EMBEDDING_DIMENSION
+        for note in notes
+    )
+
+    recommendations = list(
+        postgres_session.scalars(
+            select(Recommendation).where(Recommendation.tenant_id == tenant_id)
+        ).all()
+    )
+    draft_versions = list(
+        postgres_session.scalars(
+            select(DraftVersion).where(DraftVersion.tenant_id == tenant_id)
+        ).all()
+    )
+    agent_runs = {
+        run.id: run
+        for run in postgres_session.scalars(
+            select(AgentRun).where(AgentRun.tenant_id == tenant_id)
+        ).all()
+    }
+    assert len(recommendations) == 4
+    assert len(draft_versions) == 4
+    assert any(not rec.requires_manager_review for rec in recommendations)
+    assert any(rec.requires_manager_review for rec in recommendations)
+    assert any(
+        rec.action == "TALK_TO_SALES_REP" and rec.customer_id in strategic_ids
+        for rec in recommendations
+    )
+    for rec in recommendations:
+        run = agent_runs[rec.agent_run_id]
+        assert run.run_type == "recommendation"
+        assert str(run.input.get("customer_id")) == str(rec.customer_id)
+    assert all(
+        draft.check_result.get("outcome") == "passed"
+        and draft.check_result.get("unmatched_count") == 0
+        for draft in draft_versions
+    )
 
     documents = list(
         postgres_session.scalars(
@@ -728,13 +827,21 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     assert second.invoices_created == 0
     assert second.invoices_existing == 1500
     assert second.payments_created == 0
-    assert second.payments_existing == 2500
+    assert second.payments_existing == len(fixture["payments"])
     assert second.promises_created == 0
     assert second.promises_existing == 30
     assert second.policy_documents_created == 0
     assert second.policy_documents_existing == 20
     assert second.policy_rules_created == 0
     assert second.policy_rules_existing == 1
+    assert second.risk_scores_created == 0
+    assert second.risk_scores_existing == 120
+    assert second.customer_notes_created == 0
+    assert second.customer_notes_existing == first.customer_notes_created
+    assert second.recommendations_created == 0
+    assert second.recommendations_existing == 4
+    assert second.draft_versions_created == 0
+    assert second.draft_versions_existing == 4
 
     repeated_rules = list(
         postgres_session.scalars(
@@ -827,6 +934,30 @@ def test_seed_demo_data_keeps_unrelated_tenants_isolated(
         ).all()
         == []
     )
+    assert (
+        postgres_session.scalars(
+            select(RiskScore).where(RiskScore.tenant_id == other_tenant.id)
+        ).all()
+        == []
+    )
+    assert (
+        postgres_session.scalars(
+            select(CustomerNote).where(CustomerNote.tenant_id == other_tenant.id)
+        ).all()
+        == []
+    )
+    assert (
+        postgres_session.scalars(
+            select(Recommendation).where(Recommendation.tenant_id == other_tenant.id)
+        ).all()
+        == []
+    )
+    assert (
+        postgres_session.scalars(
+            select(DraftVersion).where(DraftVersion.tenant_id == other_tenant.id)
+        ).all()
+        == []
+    )
     # The demo tenant itself received seeded records; isolation applies only
     # to unrelated tenants.
     assert (
@@ -835,3 +966,273 @@ def test_seed_demo_data_keeps_unrelated_tenants_isolated(
         ).all()
         != []
     )
+
+
+class FailingSeedEmbeddings:
+    def passage_token_count(self, text: str) -> int:
+        return len(text.split())
+
+    def embed_passages(self, passages: list[str]) -> list[list[float]]:
+        raise EmbeddingError("Model cache not available offline.")
+
+
+class InMemorySeedSession:
+    """Minimal SQLAlchemy-like session stub for unit-testing seed helpers offline."""
+
+    def __init__(self) -> None:
+        self.added: list[object] = []
+        self.flushes = 0
+
+    def scalars(self, statement):
+        entity = statement.column_descriptions[0]["entity"]
+        col = statement.column_descriptions[0].get("expr")
+        matches = [obj for obj in self.added if isinstance(obj, entity)]
+        if hasattr(col, "key") and col is not entity:
+            values = [getattr(obj, col.key) for obj in matches]
+        else:
+            values = matches
+        return SimpleNamespace(all=lambda: list(values))
+
+    def add(self, obj: object) -> None:
+        self.added.append(obj)
+
+    def add_all(self, objs) -> None:
+        self.added.extend(objs)
+
+    def flush(self) -> None:
+        self.flushes += 1
+
+
+def test_resolve_data_dir_supports_env_override_and_preserves_default(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("TAHSEEL_DATA_DIR", raising=False)
+    assert resolve_data_dir() == Path(__file__).resolve().parents[2] / "data"
+
+    custom_dir = tmp_path / "custom-data"
+    monkeypatch.setenv("TAHSEEL_DATA_DIR", str(custom_dir))
+    assert resolve_data_dir() == custom_dir
+
+    # load_or_generate_fixture picks up TAHSEEL_DATA_DIR/demo/receivables.json
+    import json
+
+    fixture = generate_synthetic_data(
+        seed=DEFAULT_SEED,
+        reference_date=DEFAULT_REFERENCE_DATE,
+        tenant_id=DEFAULT_TENANT_ID,
+    )
+    fixture["metadata"]["description"] = "Loaded via TAHSEEL_DATA_DIR override"
+    demo_dir = custom_dir / "demo"
+    demo_dir.mkdir(parents=True)
+    (demo_dir / "receivables.json").write_text(json.dumps(fixture), encoding="utf-8")
+
+    loaded = load_or_generate_fixture()
+    assert loaded["metadata"]["description"] == "Loaded via TAHSEEL_DATA_DIR override"
+
+
+def test_promise_created_at_is_historical_and_strictly_before_promise_date() -> None:
+    ref_date = date(2026, 12, 15)
+    inv_date = date(2026, 10, 1)
+
+    with_timestamp = _promise_created_at(
+        {
+            "promise_date": "2026-12-18",
+            "created_at": "2026-12-12T00:00:00+00:00",
+        },
+        invoice_date=inv_date,
+        reference_date=ref_date,
+    )
+    assert with_timestamp.date() == date(2026, 12, 12)
+    assert with_timestamp.date() < date(2026, 12, 18)
+    assert with_timestamp.date() <= ref_date
+
+    fallback = _promise_created_at(
+        {"promise_date": "2026-11-20"},
+        invoice_date=inv_date,
+        reference_date=ref_date,
+    )
+    assert inv_date <= fallback.date() < date(2026, 11, 20)
+    assert fallback.date() <= ref_date
+
+
+def test_seed_customer_notes_degrades_gracefully_and_backfills_embeddings() -> None:
+    from core.risk import RiskScoreResult
+
+    tenant_id = uuid4()
+    owner = SimpleNamespace(id=uuid4())
+    manager = SimpleNamespace(id=uuid4())
+    collector = SimpleNamespace(id=uuid4())
+    ref_date = DEFAULT_REFERENCE_DATE
+
+    customers = []
+    invoices_by_customer = {}
+    risk_by_customer = {}
+    for idx in range(20):
+        cid = uuid4()
+        customers.append(
+            SimpleNamespace(
+                id=cid,
+                name=f"Synthetic Distributor {idx + 1:03d}",
+                tier="strategic" if idx % 5 == 0 else "regular",
+                assigned_collector=collector.id,
+                preferred_channel="whatsapp",
+            )
+        )
+        invoices_by_customer[cid] = [
+            SimpleNamespace(
+                id=uuid4(),
+                customer_id=cid,
+                invoice_number=f"SYN-TEST-{idx + 1:04d}",
+                invoice_date=date(2026, 10, 1),
+                due_date=date(2026, 11, 1 + (idx % 20)),
+                amount=Decimal("100000.00") + Decimal(idx * 5000),
+                paid_amount=Decimal("0.00"),
+                status="open",
+            )
+        ]
+        risk_by_customer[cid] = RiskScoreResult(
+            score=40 + idx, level="MEDIUM", factors=()
+        )
+
+    session = InMemorySeedSession()
+    created, existing = _seed_customer_notes(
+        session,
+        tenant_id=tenant_id,
+        customers=customers,
+        invoices_by_customer=invoices_by_customer,
+        risk_by_customer=risk_by_customer,
+        owner_user=owner,
+        finance_manager_user=manager,
+        embeddings=FailingSeedEmbeddings(),
+        reference_date=ref_date,
+    )
+    notes = [obj for obj in session.added if isinstance(obj, CustomerNote)]
+    assert created == len(notes) >= 15
+    assert existing == 0
+    assert all(note.embedding is None for note in notes)
+    assert all(note.source == "ui" for note in notes)
+    assert {"collector", "call_outcome", "sales_rep"}.issubset(
+        {note.note_type for note in notes}
+    )
+    assert any(any("\u0621" <= ch <= "\u064a" for ch in note.text) for note in notes)
+    assert any(any("a" <= ch.lower() <= "z" for ch in note.text) for note in notes)
+
+    # Re-run when embeddings become available: preserves notes and backfills embeddings.
+    created_2, existing_2 = _seed_customer_notes(
+        session,
+        tenant_id=tenant_id,
+        customers=customers,
+        invoices_by_customer=invoices_by_customer,
+        risk_by_customer=risk_by_customer,
+        owner_user=owner,
+        finance_manager_user=manager,
+        embeddings=FixedSeedEmbeddings(),
+        reference_date=ref_date,
+    )
+    assert created_2 == 0
+    assert existing_2 == created
+    assert all(
+        note.embedding is not None and len(note.embedding) == EMBEDDING_DIMENSION
+        for note in notes
+    )
+
+
+def test_seed_recommendations_and_drafts_pass_number_check_and_provenance() -> None:
+    from core.risk import RiskScoreResult
+
+    tenant_id = uuid4()
+    owner = SimpleNamespace(id=uuid4())
+    manager = SimpleNamespace(id=uuid4())
+    collector_1 = SimpleNamespace(id=uuid4())
+    collector_2 = SimpleNamespace(id=uuid4())
+    ref_date = DEFAULT_REFERENCE_DATE
+
+    fixture = generate_synthetic_data(
+        seed=DEFAULT_SEED,
+        reference_date=ref_date,
+        tenant_id=tenant_id,
+    )
+    customers = [
+        SimpleNamespace(
+            id=uuid4(),
+            name=c["name"],
+            tier=c["tier"],
+            assigned_collector=collector_1.id if i % 2 == 0 else collector_2.id,
+            preferred_channel=c["preferred_channel"],
+        )
+        for i, c in enumerate(fixture["customers"])
+    ]
+    fixture_cust_to_obj = {
+        c["id"]: customers[i] for i, c in enumerate(fixture["customers"])
+    }
+    invoices_by_customer: dict = {}
+    for inv in fixture["invoices"]:
+        cust = fixture_cust_to_obj[inv["customer_id"]]
+        invoices_by_customer.setdefault(cust.id, []).append(
+            SimpleNamespace(
+                id=uuid4(),
+                customer_id=cust.id,
+                invoice_number=inv["invoice_number"],
+                invoice_date=date.fromisoformat(inv["invoice_date"]),
+                due_date=date.fromisoformat(inv["due_date"]),
+                amount=Decimal(inv["amount"]),
+                paid_amount=Decimal(inv["paid_amount"]),
+                status=inv["status"],
+            )
+        )
+    risk_by_customer = {
+        c.id: RiskScoreResult(score=65, level="HIGH", factors=()) for c in customers
+    }
+
+    session = InMemorySeedSession()
+    recs_c, recs_e, drafts_c, drafts_e = _seed_recommendations_and_drafts(
+        session,
+        tenant_id=tenant_id,
+        customers=customers,
+        invoices_by_customer=invoices_by_customer,
+        risk_by_customer=risk_by_customer,
+        owner_user=owner,
+        finance_manager_user=manager,
+        reference_date=ref_date,
+    )
+    assert (recs_c, recs_e, drafts_c, drafts_e) == (4, 0, 4, 0)
+
+    runs = {obj.id: obj for obj in session.added if isinstance(obj, AgentRun)}
+    recs = [obj for obj in session.added if isinstance(obj, Recommendation)]
+    drafts = [obj for obj in session.added if isinstance(obj, DraftVersion)]
+
+    assert len(recs) == 4
+    assert len(drafts) == 4
+    assert any(not rec.requires_manager_review for rec in recs)
+    assert any(rec.requires_manager_review for rec in recs)
+    assert any(rec.action == "TALK_TO_SALES_REP" for rec in recs)
+    assert any(rec.action == "ESCALATE_TO_MANAGER" for rec in recs)
+    for rec in recs:
+        run = runs[rec.agent_run_id]
+        assert run.run_type == "recommendation"
+        assert str(run.input["customer_id"]) == str(rec.customer_id)
+        assert run.status == "completed"
+    for draft in drafts:
+        assert draft.check_result["outcome"] == "passed"
+        assert draft.check_result["unmatched_count"] == 0
+        assert any("\u0621" <= ch <= "\u064a" for ch in draft.original_text)
+
+    # Repeat call is idempotent.
+    recs_c2, recs_e2, drafts_c2, drafts_e2 = _seed_recommendations_and_drafts(
+        session,
+        tenant_id=tenant_id,
+        customers=customers,
+        invoices_by_customer=invoices_by_customer,
+        risk_by_customer=risk_by_customer,
+        owner_user=owner,
+        finance_manager_user=manager,
+        reference_date=ref_date,
+    )
+    assert (recs_c2, recs_e2, drafts_c2, drafts_e2) == (0, 4, 0, 4)
+
+
+def test_seed_defaults_description_has_no_stale_t021_comment() -> None:
+    source = Path(seed_defaults_module.__file__).read_text(encoding="utf-8")
+    assert "T-021" not in source
+    assert "deferred" not in source.lower()
