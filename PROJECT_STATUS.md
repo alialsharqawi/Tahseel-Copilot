@@ -1,7 +1,7 @@
 # Project Status
 
 **Last updated:** 7 December 2026
-**Phase:** P1 setup and data foundation is complete; P2 core vertical slice and platform integration are implemented on `feat/platform-overhaul` (building on `origin/main` through PRs #111–#134, including T-030/T-031 import, T-013/T-014/T-015/T-017/T-032 financial engines, T-043/T-044/T-046/T-048/T-049 agent/RAG/memory/draft/approval services, and T-061/T-063/T-064/T-065/T-100 UI). Missions 1–7 plus the Live Visual Polish pass on `feat/platform-overhaul` close backend consistency, calibrated E5 retrieval, unified Customer Copilot, recommendation generation, T-051 guardrails, FR-17 multi-turn conversations, all D47 frontend screens, and live Docker Compose + Brave EN/AR RTL verification. Open PRs #135, #136, and #130 are queued next (in that order), followed by evaluation/ablation runs and final presentation deliverables. **Final defense: Tuesday, 15 December 2026.**
+**Phase:** P1 setup and data foundation is complete; P2 core vertical slice and platform overhaul are merged to `origin/main` (PR `#137`, building on PRs `#111–#134`). PR `#135` (`T-072` safety tests) is reconciled with `main` and verified for merge, with PRs `#136` and `#130` queued next (in that order), followed by evaluation/ablation runs and final presentation deliverables. **Final defense: Tuesday, 15 December 2026.**
 
 ## Platform Overhaul & Integration (`feat/platform-overhaul` — 7 December 2026)
 
@@ -23,14 +23,14 @@
 
 ### Agent & Contributor Handoff Snapshot (7 December 2026)
 
-- **Current branch state:** `feat/platform-overhaul` (branched from `origin/main` at `38a24b3` / PR `#133`, ready for PR). Includes Alembic migrations through `0008_promise_pending_unique`, Decisions `D60–D64`, and all verified checks above. Do not push or merge without human review (D37/D38).
-- **Open PR reconciliation order (strict sequence after `feat/platform-overhaul` merges):**
-  1. **PR `#135` (`T-072` safety tests — Mariam Abd Elhady):** Rebase onto updated `main`, confirm injection/cross-tenant/approval tests pass against unified `/copilot/ask` and D64 guardrails, and merge first.
-  2. **PR `#136` (`T-050` tasks & append-only audit log — Mariam Abd Elhady):** Rebase onto `main`; renumber any new Alembic migration to `0009_*` (after `0008_promise_pending_unique`) and any new Decision Log entries to `D65–D67` (after `D64`); wire `require_approved_recommendation` into the execution path (D59) and verify `/audit` switches from `pending_backend` to live audit rows.
-  3. **PR `#130` (`T-070` evaluation harness — Alaa Samy):** Rebase after PR `#136` so the evaluation harness exercises the complete backend, guardrails, tasks, and audit stack.
-- **Status of the 12 remaining open backlog tasks / GitHub issues** (check GitHub / `docs/team/team-now.html` for live issue numbers):
-  - **Implemented on `feat/platform-overhaul` (5 tasks — close on PR merge):** `T-047` (FR-17 multi-turn conversations), `T-051` (guardrails: disputes, reminder cap, FR-24 compliance), `T-052` (strategic-account `TALK_TO_SALES_REP` in T-015 + recommendation generation), `T-066` (Policies & Settings screens), `T-099` (Owner-only user management inside Settings).
-  - **Open PRs queued for reconciliation (3 tasks):** `T-072` (PR `#135`), `T-050` (PR `#136`), `T-070` (PR `#130`).
+- **Current branch state:** `main` includes merged PR `#137` (`feat/platform-overhaul`, Alembic `0008_promise_pending_unique`, Decisions `D60–D64`). PR `#135` (`test/T-072-safety-tests`) has merged `origin/main` with all 60 safety tests passing on PostgreSQL. Do not push directly to `main` or merge without human review (D37/D38).
+- **Open PR reconciliation order (strict sequence):**
+  1. **PR `#135` (`T-072` safety tests — Mariam Abd Elhady):** Merged `origin/main` cleanly preserving commit `8dbc406`, allowlisted `/api/v1/customers/{customer_id}/recommendations/generate`, and verified on PostgreSQL — ready to merge first.
+  2. **PR `#136` (`T-050` tasks & append-only audit log — Mariam Abd Elhady):** Merge `origin/main` after PR `#135` merges; renumber its Alembic migration to `0009_*` (after `0008_promise_pending_unique`) and Decision Log entries to `D65–D66` (after `D64`); wire `require_approved_recommendation` into the execution path (D59) and verify `/audit` switches from `pending_backend` to live audit rows.
+  3. **PR `#130` (`T-070` evaluation harness — Alaa Samy):** Merge `origin/main` after PR `#136` merges so the evaluation harness exercises the complete backend, guardrails, tasks, and audit stack.
+- **Status of remaining open backlog tasks / GitHub issues** (check GitHub / `docs/team/team-now.html` for live issue numbers):
+  - **Merged in PR `#137` (closed on GitHub):** `T-047` (`#48`), `T-051` (`#53`), `T-052` (`#54`), `T-066` (`#43`), `T-099` (`#105`).
+  - **Open PRs queued for reconciliation (3 tasks):** `T-072` (PR `#135` — ready for merge), `T-050` (PR `#136`), `T-070` (PR `#130`).
   - **Remaining execution & final-defense deliverables (4 tasks):** `T-071` (LLM-only vs tool-grounded ablation — depends on `T-070`), `T-073` (12-step demo rehearsal & bug list — run after PR `#136`), `T-092` (presentation slides PDF with measured eval numbers), `T-093` (recorded demo video — depends on `T-073`).
 
 ## T-072 Safety tests — implemented, awaiting review (5 December 2026; `test/T-072-safety-tests`)

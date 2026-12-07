@@ -379,6 +379,7 @@ def test_only_approve_and_reject_mutate_recommendations() -> None:
         r for r in _mutating_routes() if "/recommendations" in r[1]
     }
     assert recommendation_routes == {
+        ("POST", "/api/v1/customers/{customer_id}/recommendations/generate"),
         ("POST", "/api/v1/collection/recommendations/{recommendation_id}/approve"),
         ("POST", "/api/v1/collection/recommendations/{recommendation_id}/reject"),
     }
