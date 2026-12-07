@@ -89,7 +89,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function mockQueue(
   queueResponse: () => Response,
-  options: { role?: string } = {},
+  options: { role?: string; disputedCount?: number } = {},
 ) {
   fetchMock.mockImplementation((input) => {
     const url = String(input);
@@ -100,6 +100,16 @@ function mockQueue(
     }
     if (url === "/bff/collection/queue") {
       return Promise.resolve(queueResponse());
+    }
+    if (url === "/bff/invoices/disputed") {
+      return Promise.resolve(
+        jsonResponse({
+          report_date: "2026-12-03",
+          count: options.disputedCount ?? 2,
+          total_disputed_outstanding: "5000.00",
+          items: [],
+        }),
+      );
     }
     return Promise.reject(new Error(`Unexpected request: ${url}`));
   });
@@ -168,20 +178,16 @@ describe("CollectionQueuePage", () => {
     expect(third.getByText("Follow-up overdue")).toBeTruthy();
   });
 
-  it("explains that the disputed list is unavailable instead of linking to a missing page", async () => {
-    mockQueue(() => jsonResponse(queueBody));
+  it("shows live disputed invoices count and links to the disputed invoices page", async () => {
+    mockQueue(() => jsonResponse(queueBody), { disputedCount: 3 });
     renderPage();
 
     await screen.findByRole("table");
-    expect(
-      screen.getByText("The disputed invoices list is not available yet."),
-    ).toBeTruthy();
-    // The sidebar item is owned by the shared shell (D47); the queue content adds none.
-    expect(
-      within(screen.getByRole("main"))
-        .queryAllByRole("link")
-        .some((link) => link.getAttribute("href") === "/disputed-invoices"),
-    ).toBe(false);
+    expect(await screen.findByText("Disputed invoices: 3")).toBeTruthy();
+    const reviewLink = within(screen.getByRole("main")).getByRole("link", {
+      name: "Review disputed invoices",
+    });
+    expect(reviewLink.getAttribute("href")).toBe("/disputed-invoices");
   });
 
   it("tells collectors the list is already limited to their customers and never loads the customer list", async () => {
@@ -224,6 +230,9 @@ describe("CollectionQueuePage", () => {
         );
       }
       if (url === "/bff/collection/queue") {
+        return Promise.resolve(jsonResponse({ detail: "expired" }, 401));
+      }
+      if (url === "/bff/invoices/disputed") {
         return Promise.resolve(jsonResponse({ detail: "expired" }, 401));
       }
       return Promise.reject(new Error(`Unexpected request: ${url}`));
@@ -308,11 +317,51 @@ describe("CollectionQueuePage", () => {
 
     const table = await screen.findByRole("table");
     expect(table.closest("[dir='rtl']")).not.toBeNull();
+    expect(within(table).getByText("\u2066310.0K\u2069 ج.م.")).toBeTruthy();
     expect(within(table).getByText(/مرتفعة\s*·\s*70/)).toBeTruthy();
     expect(within(table).getByText("تحدّث مع مندوب المبيعات أولًا")).toBeTruthy();
     expect(within(table).getByText("درجة الاستعجال")).toBeTruthy();
     expect(within(table).getByText("درجة الاستعجال المعتادة")).toBeTruthy();
     expect(within(table).getByText("موعد السداد الموعود خلال 3 أيام")).toBeTruthy();
     expect(table.textContent).not.toMatch(/[٠-٩]/);
+    expect(table.textContent).not.toContain("EGP");
+    expect(
+      table.closest(".table-scroll-container")?.getAttribute("tabindex"),
+    ).toBe("0");
+  });
+
+  it("paginates 20 rows per page while preserving exact API ranks", async () => {
+    const manyItems = Array.from({ length: 25 }, (_, index) => ({
+      ...baseItem,
+      customer_id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      customer_name: `Account ${index + 1}`,
+      risk_score: 70,
+      risk_level: "HIGH",
+      overdue_exposure: "50000.00",
+      max_days_overdue: 30,
+      priority: 100 - index,
+      suggested_action: "CALL",
+    }));
+    mockQueue(() =>
+      jsonResponse({ report_date: "2026-12-03", items: manyItems }),
+    );
+    renderPage();
+
+    const table = await screen.findByRole("table");
+    // 1 header row + 20 body rows
+    expect(within(table).getAllByRole("row")).toHaveLength(21);
+    expect(screen.getByText("Showing 1–20 of 25")).toBeTruthy();
+    expect(within(table).getByText("Account 1")).toBeTruthy();
+    expect(within(table).queryByText("Account 21")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Showing 21–25 of 25")).toBeTruthy();
+    const pageTwoRows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(pageTwoRows).toHaveLength(6);
+    expect(within(pageTwoRows[1]).getByText("21")).toBeTruthy();
+    expect(within(pageTwoRows[1]).getByText("Account 21")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(screen.getByText("Showing 1–20 of 25")).toBeTruthy();
   });
 });

@@ -169,8 +169,15 @@ describe("directional layout styles", () => {
       stylesheets.split("@media (max-width: 32rem)").at(-1) ?? "";
 
     expect(ruleStyles(".customer-summary-grid")).toMatch(
-      /grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/,
+      /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(11\.5rem,\s*1fr\)\)/,
     );
+    expect(ruleStyles(".customer-summary-value")).toMatch(
+      /white-space:\s*nowrap/,
+    );
+    expect(ruleStyles(".customer-summary-value")).toMatch(
+      /font-variant-numeric:\s*tabular-nums/,
+    );
+    expect(ruleStyles("button:disabled")).toMatch(/cursor:\s*not-allowed/);
     expect(tabletStyles).toMatch(
       /\.customer-summary-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
     );

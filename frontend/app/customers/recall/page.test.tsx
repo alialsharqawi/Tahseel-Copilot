@@ -181,7 +181,9 @@ describe("CustomersPage", () => {
     });
     expect(document.querySelector(".memory-citation")?.textContent).toContain(noteId);
     expect(
-      screen.getByRole("link", { name: `customer_note: ${noteId}` }).getAttribute("href"),
+      screen
+        .getByRole("link", { name: `Customer note: ${noteId}` })
+        .getAttribute("href"),
     ).toBe(`#note-${noteId}`);
 
     fireEvent.click(screen.getByRole("button", { name: "Switch language to Arabic" }));
@@ -189,6 +191,14 @@ describe("CustomersPage", () => {
       expect(screen.getByRole("main").getAttribute("dir")).toBe("rtl");
       expect(screen.getByRole("main").getAttribute("lang")).toBe("ar");
     });
+    expect(
+      screen
+        .getByRole("link", { name: `ملاحظة عميل: ${noteId}` })
+        .getAttribute("href"),
+    ).toBe(`#note-${noteId}`);
+    expect(
+      document.querySelector(".memory-sources time")?.textContent ?? "",
+    ).not.toMatch(/[٠-٩]/);
     fireEvent.click(screen.getByRole("button", { name: "اسأل المساعد" }));
     await waitFor(() => expect(askCount).toBe(2));
   });
@@ -320,4 +330,69 @@ describe("CustomersPage", () => {
       expect(screen.queryByText("Forged citation content.")).toBeNull();
     },
   );
+
+  it("shows a back link, surfaces missing CSRF error, warns on non-completed status, and avoids false empty state on 401", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") return Promise.resolve(jsonResponse({ user }));
+      if (url === "/bff/customers") return Promise.resolve(jsonResponse(customers));
+      if (url.endsWith("/agent/ask")) {
+        return Promise.resolve(
+          jsonResponse({
+            ...answer(customers[0].id, "Partial note"),
+            status: "unverified_numbers",
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderCustomersPage();
+    const backLink = await screen.findByRole("link", {
+      name: "Back to customers",
+    });
+    expect(backLink.getAttribute("href")).toBe("/customers");
+
+    // Missing CSRF should show error instead of silently dropping
+    const questionInput = await screen.findByLabelText(
+      "Ask about a previous agreement",
+    );
+    document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
+    fireEvent.change(questionInput, {
+      target: { value: "Check payment" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Ask the agent" }));
+    expect(
+      await screen.findByText(
+        "Your security token is missing or could not be verified. Refresh the page and try again.",
+      ),
+    ).toBeTruthy();
+
+    // Restore CSRF and verify non-completed status warning
+    document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
+    fireEvent.click(screen.getByRole("button", { name: "Ask the agent" }));
+    expect(
+      await screen.findByText(
+        "Some figures in this answer could not be verified automatically.",
+      ),
+    ).toBeTruthy();
+    cleanup();
+
+    // 401 on customer list while /auth/me remains 200 should show unauthorized error, not empty state
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") return Promise.resolve(jsonResponse({ user }));
+      if (url === "/bff/customers") {
+        return Promise.resolve(jsonResponse({ detail: "Unauthorized" }, 401));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    renderCustomersPage();
+    expect(
+      await screen.findByText("Your session has expired. Sign in again to continue."),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("No accessible customers are available."),
+    ).toBeNull();
+  });
 });

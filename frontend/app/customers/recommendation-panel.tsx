@@ -11,7 +11,11 @@ import {
 import { useAuth } from "../components/auth-provider";
 import { useLocale } from "../i18n/locale-provider";
 import type { TranslationKey } from "../i18n/dictionaries";
-import { formatCurrency, formatDate, formatDateTime } from "../i18n/formatters";
+import {
+  formatDate,
+  formatDateTime,
+  formatExactCurrency,
+} from "../i18n/formatters";
 import {
   CustomerApiError,
   customerErrorCode,
@@ -26,6 +30,7 @@ import {
 } from "../queue/queue-data";
 import {
   parseGeneratedDraft,
+  parseRecommendation,
   parseRecommendations,
   type GeneratedDraft,
   type Recommendation,
@@ -33,9 +38,16 @@ import {
   type RecommendationDraft,
 } from "./recommendation-data";
 
+export type QueueResolutionInfo = {
+  item: QueueItem | null;
+  rank: number | null;
+  nextCustomerId: string | null;
+};
+
 type Props = {
   customerId: string;
   invoiceState: LoadState<{ invoices: CustomerInvoice[] }>;
+  onQueueResolved?: (info: QueueResolutionInfo) => void;
 };
 
 type RecommendationState =
@@ -53,6 +65,11 @@ type DecisionAction = "approve" | "edit" | "reject";
 type Feedback =
   | { type: "error"; recommendationId: string; key: TranslationKey }
   | { type: "success"; recommendationId: string; key: TranslationKey }
+  | null;
+
+type GenerateFeedback =
+  | { type: "error"; key: TranslationKey }
+  | { type: "success"; key: TranslationKey }
   | null;
 
 const toneKeys = {
@@ -136,7 +153,7 @@ function displayCitation(value: unknown): {
 
 function errorKey(
   status: number | null,
-  action?: DecisionAction | "draft",
+  action?: DecisionAction | "draft" | "generate",
   csrfInvalid = false,
 ): TranslationKey {
   if (csrfInvalid) {
@@ -158,8 +175,14 @@ function errorKey(
         ? "recommendations.error.draftConflict"
         : "recommendations.error.conflict";
   }
-  if (status === 422) {
+  if (status === 413) {
+    return "recommendations.error.tooLarge";
+  }
+  if (status === 400 || status === 422) {
     return "recommendations.error.invalid";
+  }
+  if (status === 500) {
+    return "recommendations.error.serverError";
   }
   if (status === 502 || status === 503 || status === null) {
     return "recommendations.error.unavailable";
@@ -186,6 +209,7 @@ function isDecisionResponse(
 export function RecommendationPanel({
   customerId,
   invoiceState,
+  onQueueResolved,
 }: Props) {
   const { status: authStatus, user, refreshSession } = useAuth();
   const { locale, t } = useLocale();
@@ -198,6 +222,10 @@ export function RecommendationPanel({
   const [busyRecommendationId, setBusyRecommendationId] = useState<
     string | null
   >(null);
+  const [generatingRecommendation, setGeneratingRecommendation] =
+    useState(false);
+  const [generateFeedback, setGenerateFeedback] =
+    useState<GenerateFeedback>(null);
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -210,16 +238,23 @@ export function RecommendationPanel({
     "idle" | "loading" | "error" | "success"
   >("idle");
   const [draftError, setDraftError] = useState<TranslationKey | null>(null);
+  const [draftCapConflict, setDraftCapConflict] = useState(false);
   const [generatedDraft, setGeneratedDraft] = useState<GeneratedDraft | null>(
     null,
   );
   const decisionInFlight = useRef(false);
   const draftInFlight = useRef(false);
+  const generateInFlight = useRef(false);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const rejectReasonRef = useRef<HTMLTextAreaElement>(null);
   const editTriggerRef = useRef<HTMLButtonElement>(null);
   const rejectTriggerRef = useRef<HTMLButtonElement>(null);
   const focusRestoreRef = useRef<HTMLButtonElement | null>(null);
+  const onQueueResolvedRef = useRef(onQueueResolved);
+
+  useEffect(() => {
+    onQueueResolvedRef.current = onQueueResolved;
+  }, [onQueueResolved]);
 
   useEffect(() => {
     if (editingId) {
@@ -257,12 +292,29 @@ export function RecommendationPanel({
           setRecommendations({ status: "error", code: null });
           return;
         }
+        const filtered = parsed.filter(
+          (recommendation) => recommendation.customer_id === customerId,
+        );
         setRecommendations({
           status: "loaded",
-          data: parsed.filter(
-            (recommendation) => recommendation.customer_id === customerId,
-          ),
+          data: filtered,
         });
+        setEditingId((current) =>
+          current &&
+          filtered.some(
+            (item) => item.id === current && item.status === "pending",
+          )
+            ? current
+            : null,
+        );
+        setRejectingId((current) =>
+          current &&
+          filtered.some(
+            (item) => item.id === current && item.status === "pending",
+          )
+            ? current
+            : null,
+        );
       } catch (error) {
         if (controller.signal.aborted) {
           return;
@@ -295,11 +347,22 @@ export function RecommendationPanel({
           setRuleAction({ status: "error", code: null });
           return;
         }
+        const index = parsed.items.findIndex(
+          (item) => item.customer_id === customerId,
+        );
+        const matched = index >= 0 ? parsed.items[index] : null;
+        const nextCustomerId =
+          index >= 0
+            ? (parsed.items[index + 1]?.customer_id ?? null)
+            : (parsed.items[0]?.customer_id ?? null);
         setRuleAction({
           status: "loaded",
-          item:
-            parsed.items.find((item) => item.customer_id === customerId) ??
-            null,
+          item: matched,
+        });
+        onQueueResolvedRef.current?.({
+          item: matched,
+          rank: index >= 0 ? index + 1 : null,
+          nextCustomerId,
         });
       } catch (error) {
         if (controller.signal.aborted) {
@@ -331,6 +394,76 @@ export function RecommendationPanel({
   )
     ? selectedInvoiceId
     : (availableInvoices[0]?.id ?? "");
+
+  const isManager = user?.role === "finance_manager" || user?.role === "owner";
+
+  const latestRecommendation =
+    recommendations.status === "loaded" && recommendations.data.length > 0
+      ? recommendations.data[0]
+      : null;
+
+  const generateRecommendation = useCallback(async () => {
+    if (generateInFlight.current || !customerId) {
+      return;
+    }
+
+    const csrfToken = readCsrfToken();
+    if (!csrfToken) {
+      setGenerateFeedback({
+        type: "error",
+        key: errorKey(null, "generate", true),
+      });
+      return;
+    }
+
+    generateInFlight.current = true;
+    setGeneratingRecommendation(true);
+    setGenerateFeedback(null);
+    try {
+      const data = await requestCustomerJson(
+        `/bff/customers/${encodeURIComponent(customerId)}/recommendations/generate`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken,
+          },
+          body: JSON.stringify({ include_draft: true }),
+        },
+      );
+      const parsed = parseRecommendation(data);
+      if (!parsed || parsed.customer_id !== customerId) {
+        throw new CustomerApiError(null);
+      }
+      setRecommendations((state) => ({
+        status: "loaded",
+        data: [
+          parsed,
+          ...(state.status === "loaded"
+            ? state.data.filter((item) => item.id !== parsed.id)
+            : []),
+        ],
+      }));
+      setGenerateFeedback({
+        type: "success",
+        key: "recommendations.success.generated",
+      });
+    } catch (error) {
+      const code = customerErrorCode(error);
+      const csrfInvalid =
+        error instanceof CustomerApiError && error.code === "csrf_invalid";
+      setGenerateFeedback({
+        type: "error",
+        key: errorKey(code, "generate", csrfInvalid),
+      });
+      if (code === 401) {
+        await refreshSession({ preserveOnUnauthorized: true });
+      }
+    } finally {
+      generateInFlight.current = false;
+      setGeneratingRecommendation(false);
+    }
+  }, [customerId, refreshSession]);
 
   const runDecision = useCallback(
     async (
@@ -420,7 +553,7 @@ export function RecommendationPanel({
           key: errorKey(code, action, csrfInvalid),
         });
         if (code === 401) {
-          await refreshSession();
+          await refreshSession({ preserveOnUnauthorized: true });
         }
       } finally {
         decisionInFlight.current = false;
@@ -430,8 +563,7 @@ export function RecommendationPanel({
     [customerId, refreshSession],
   );
 
-  async function generateDraft(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function requestDraft(overrideReminderCap: boolean) {
     if (draftInFlight.current || !draftInvoiceId) {
       return;
     }
@@ -445,8 +577,15 @@ export function RecommendationPanel({
     draftInFlight.current = true;
     setDraftStatus("loading");
     setDraftError(null);
-    setGeneratedDraft(null);
+    setDraftCapConflict(false);
     try {
+      const body: Record<string, unknown> = {
+        invoice_id: draftInvoiceId,
+        tone,
+      };
+      if (overrideReminderCap) {
+        body.override_reminder_cap = true;
+      }
       const data = await requestCustomerJson(
         `/bff/customers/${encodeURIComponent(customerId)}/drafts`,
         {
@@ -455,7 +594,7 @@ export function RecommendationPanel({
             "Content-Type": "application/json",
             "X-CSRF-Token": csrfToken,
           },
-          body: JSON.stringify({ invoice_id: draftInvoiceId, tone }),
+          body: JSON.stringify(body),
         },
       );
       const parsed = parseGeneratedDraft(data);
@@ -472,14 +611,26 @@ export function RecommendationPanel({
       const code = customerErrorCode(error);
       const csrfInvalid =
         error instanceof CustomerApiError && error.code === "csrf_invalid";
+      const detail =
+        error instanceof CustomerApiError ? (error.detail ?? "") : "";
+      const looksLikeReminderCap =
+        code === 409 &&
+        (/reminder|cap/i.test(detail) ||
+          latestRecommendation?.reminder_cap_reached === true);
+      setDraftCapConflict(isManager && looksLikeReminderCap);
       setDraftError(errorKey(code, "draft", csrfInvalid));
       setDraftStatus("error");
       if (code === 401) {
-        await refreshSession();
+        await refreshSession({ preserveOnUnauthorized: true });
       }
     } finally {
       draftInFlight.current = false;
     }
+  }
+
+  function generateDraft(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void requestDraft(false);
   }
 
   function formatTimestamp(value: string): string {
@@ -546,22 +697,57 @@ export function RecommendationPanel({
     void runDecision(recommendation, "reject", { reason });
   }
 
-  const isManager = user?.role === "finance_manager" || user?.role === "owner";
+  function renderGuardrailBoolean(
+    value: boolean | null | undefined,
+    trueKey: TranslationKey,
+    falseKey: TranslationKey,
+  ): string {
+    if (value === true) {
+      return t(trueKey);
+    }
+    if (value === false) {
+      return t(falseKey);
+    }
+    return t("recommendations.state.unavailable");
+  }
 
   return (
     <aside className="customer-ai-panel" aria-labelledby="recommendations-title">
       <header className="customer-ai-heading">
         <h2 id="recommendations-title">{t("recommendations.title")}</h2>
-        <button
-          className="customer-ai-refresh"
-          type="button"
-          onClick={retryRecommendations}
-          disabled={recommendations.status === "loading"}
-        >
-          {t("recommendations.refresh")}
-        </button>
+        <div className="workspace-actions">
+          <button
+            type="button"
+            className="btn-primary workspace-btn-small"
+            onClick={() => void generateRecommendation()}
+            disabled={generatingRecommendation}
+          >
+            {generatingRecommendation
+              ? t("recommendations.generatingAction")
+              : t("recommendations.generateAction")}
+          </button>
+          <button
+            className="btn-secondary workspace-btn-small customer-ai-refresh"
+            type="button"
+            onClick={retryRecommendations}
+            disabled={recommendations.status === "loading"}
+          >
+            {t("recommendations.refresh")}
+          </button>
+        </div>
       </header>
       <p className="customer-ai-note">{t("recommendations.humanApproval")}</p>
+
+      {generateFeedback?.type === "error" && (
+        <p className="customer-error" role="alert">
+          {t(generateFeedback.key)}
+        </p>
+      )}
+      {generateFeedback?.type === "success" && (
+        <p className="customer-success" role="status" aria-live="polite">
+          {t(generateFeedback.key)}
+        </p>
+      )}
 
       {recommendations.status === "loading" && (
         <p className="customer-state" role="status" aria-live="polite">
@@ -587,12 +773,20 @@ export function RecommendationPanel({
             .map(displayReason)
             .filter((reason): reason is string => reason !== null);
           const citations = recommendation.citations.map(displayCitation);
-          const hasReadableCitation = citations.some(
-            (citation) => citation.reference || citation.passage,
+          const policyPassages = (recommendation.policy_passages ?? []).map(
+            displayCitation,
           );
-          const hasPassage = citations.some(
-            (citation) => citation.passage?.trim(),
-          );
+          const hasReadableCitation =
+            citations.some(
+              (citation) => citation.reference || citation.passage,
+            ) ||
+            policyPassages.some(
+              (passage) => passage.reference || passage.passage,
+            );
+          const hasPassage =
+            citations.some((citation) => citation.passage?.trim()) ||
+            policyPassages.some((passage) => passage.passage?.trim());
+          const memoriesUsed = recommendation.memories_used;
           const busy = busyRecommendationId === recommendation.id;
           const isPending = recommendation.status === "pending";
           const canDecide =
@@ -704,12 +898,22 @@ export function RecommendationPanel({
                 {hasReadableCitation ? (
                   <ul className="customer-ai-citations">
                     {citations.map((citation, index) => (
-                      <li key={`${index}-${citation.reference ?? ""}`}>
+                      <li key={`citation-${index}-${citation.reference ?? ""}`}>
                         {citation.reference && (
                           <span dir="auto">{citation.reference}</span>
                         )}
                         {citation.passage && (
                           <blockquote dir="auto">{citation.passage}</blockquote>
+                        )}
+                      </li>
+                    ))}
+                    {policyPassages.map((passage, index) => (
+                      <li key={`passage-${index}-${passage.reference ?? ""}`}>
+                        {passage.reference && (
+                          <span dir="auto">{passage.reference}</span>
+                        )}
+                        {passage.passage && (
+                          <blockquote dir="auto">{passage.passage}</blockquote>
                         )}
                       </li>
                     ))}
@@ -728,9 +932,23 @@ export function RecommendationPanel({
 
               <section className="customer-ai-section">
                 <h4>{t("recommendations.memoryUsed")}</h4>
-                <p className="customer-subtle">
-                  {t("recommendations.memoryUnavailable")}
-                </p>
+                {memoriesUsed === undefined ? (
+                  <p className="customer-subtle">
+                    {t("recommendations.memoryUnavailable")}
+                  </p>
+                ) : memoriesUsed.length === 0 ? (
+                  <p className="customer-subtle">
+                    {t("recommendations.memoryEmpty")}
+                  </p>
+                ) : (
+                  <ul className="customer-ai-citations">
+                    {memoriesUsed.map((memory, index) => (
+                      <li key={memory.id ?? `${index}-${memory.text ?? ""}`}>
+                        <span dir="auto">{memory.text ?? ""}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </section>
 
               {draft && (
@@ -800,6 +1018,7 @@ export function RecommendationPanel({
                 >
                   <button
                     type="button"
+                    className="btn-primary"
                     disabled={busy}
                     onClick={() => void runDecision(recommendation, "approve")}
                   >
@@ -808,6 +1027,7 @@ export function RecommendationPanel({
                   {draft && (
                     <button
                       type="button"
+                      className="btn-secondary"
                       disabled={busy}
                       onClick={(event) => {
                         editTriggerRef.current = event.currentTarget;
@@ -819,6 +1039,7 @@ export function RecommendationPanel({
                   )}
                   <button
                     type="button"
+                    className="btn-danger"
                     disabled={busy}
                     onClick={(event) => {
                       const closing = rejectingId === recommendation.id;
@@ -838,7 +1059,7 @@ export function RecommendationPanel({
                 </div>
               )}
 
-              {editingId === recommendation.id && (
+              {isPending && canDecide && editingId === recommendation.id && (
                 <form
                   className="customer-ai-form"
                   onSubmit={(event) => submitEdit(event, recommendation)}
@@ -850,6 +1071,7 @@ export function RecommendationPanel({
                     id={`recommendation-edit-${recommendation.id}`}
                     ref={editTextareaRef}
                     value={editText}
+                    maxLength={5000}
                     required
                     disabled={busy}
                     dir="rtl"
@@ -862,18 +1084,24 @@ export function RecommendationPanel({
                   <textarea
                     id={`recommendation-edit-reason-${recommendation.id}`}
                     value={editReason}
+                    maxLength={5000}
                     required
                     disabled={busy}
                     onChange={(event) => setEditReason(event.target.value)}
                   />
                   <div className="customer-ai-actions">
-                    <button type="submit" disabled={busy}>
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={busy}
+                    >
                       {busy
                         ? t("recommendations.saving")
                         : t("recommendations.saveEdit")}
                     </button>
                     <button
                       type="button"
+                      className="btn-secondary"
                       disabled={busy}
                       onClick={cancelEditing}
                     >
@@ -883,7 +1111,7 @@ export function RecommendationPanel({
                 </form>
               )}
 
-              {rejectingId === recommendation.id && (
+              {isPending && canDecide && rejectingId === recommendation.id && (
                 <form
                   className="customer-ai-form"
                   onSubmit={(event) => submitRejection(event, recommendation)}
@@ -901,13 +1129,18 @@ export function RecommendationPanel({
                     onChange={(event) => setRejectReason(event.target.value)}
                   />
                   <div className="customer-ai-actions">
-                    <button type="submit" disabled={busy}>
+                    <button
+                      type="submit"
+                      className="btn-danger"
+                      disabled={busy}
+                    >
                       {busy
                         ? t("recommendations.saving")
                         : t("recommendations.confirmReject")}
                     </button>
                     <button
                       type="button"
+                      className="btn-secondary"
                       disabled={busy}
                       onClick={cancelRejection}
                     >
@@ -925,11 +1158,23 @@ export function RecommendationPanel({
         <dl>
           <div>
             <dt>{t("recommendations.state.noPolicy")}</dt>
-            <dd>{t("recommendations.state.unavailable")}</dd>
+            <dd>
+              {renderGuardrailBoolean(
+                latestRecommendation?.no_relevant_policy_found,
+                "recommendations.state.noPolicyFound",
+                "recommendations.state.policyMatched",
+              )}
+            </dd>
           </div>
           <div>
             <dt>{t("recommendations.state.conflict")}</dt>
-            <dd>{t("recommendations.state.unavailable")}</dd>
+            <dd>
+              {renderGuardrailBoolean(
+                latestRecommendation?.conflicting_policies,
+                "recommendations.state.conflictDetected",
+                "recommendations.state.noConflict",
+              )}
+            </dd>
           </div>
           <div>
             <dt>{t("recommendations.state.disputed")}</dt>
@@ -937,17 +1182,27 @@ export function RecommendationPanel({
               {invoiceState.status === "loading"
                 ? t("recommendations.state.invoiceLoading")
                 : invoiceState.status === "error"
-                  ? t("recommendations.state.invoiceUnavailable")
+                  ? latestRecommendation?.has_disputed_invoices === true
+                    ? t("recommendations.state.disputedDetected")
+                    : t("recommendations.state.invoiceUnavailable")
                   : disputedInvoices.length > 0
                     ? disputedInvoices
                         .map((invoice) => invoice.invoice_number)
                         .join(", ")
-                    : t("recommendations.state.noDisputedInvoices")}
+                    : latestRecommendation?.has_disputed_invoices === true
+                      ? t("recommendations.state.disputedDetected")
+                      : t("recommendations.state.noDisputedInvoices")}
             </dd>
           </div>
           <div>
             <dt>{t("recommendations.state.reminderCap")}</dt>
-            <dd>{t("recommendations.state.unavailable")}</dd>
+            <dd>
+              {renderGuardrailBoolean(
+                latestRecommendation?.reminder_cap_reached,
+                "recommendations.state.capReached",
+                "recommendations.state.capNotReached",
+              )}
+            </dd>
           </div>
         </dl>
       </section>
@@ -982,9 +1237,9 @@ export function RecommendationPanel({
               disabled={draftStatus === "loading"}
               onChange={(event) => {
                 setSelectedInvoiceId(event.target.value);
-                setGeneratedDraft(null);
                 setDraftStatus("idle");
                 setDraftError(null);
+                setDraftCapConflict(false);
               }}
             >
               {availableInvoices.map((invoice) => (
@@ -1007,9 +1262,9 @@ export function RecommendationPanel({
                   event.target.value === "firm"
                 ) {
                   setTone(event.target.value);
-                  setGeneratedDraft(null);
                   setDraftStatus("idle");
                   setDraftError(null);
+                  setDraftCapConflict(false);
                 }
               }}
             >
@@ -1017,7 +1272,11 @@ export function RecommendationPanel({
               <option value="friendly">{t(toneKeys.friendly)}</option>
               <option value="firm">{t(toneKeys.firm)}</option>
             </select>
-            <button type="submit" disabled={draftStatus === "loading"}>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={draftStatus === "loading"}
+            >
               {draftStatus === "loading"
                 ? t("recommendations.generating")
                 : t("recommendations.generate")}
@@ -1029,20 +1288,41 @@ export function RecommendationPanel({
             {t(draftError)}
           </p>
         )}
-        {draftStatus === "success" && generatedDraft && (
+        {draftCapConflict && isManager && (
+          <div className="customer-ai-review" role="status">
+            <p>{t("recommendations.draft.overrideCapHint")}</p>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={draftStatus === "loading"}
+              onClick={() => void requestDraft(true)}
+            >
+              {t("recommendations.draft.retryWithOverride")}
+            </button>
+          </div>
+        )}
+        {generatedDraft && (
           <div className="customer-ai-generated" role="status">
             <h4>{t("recommendations.generatedDraft")}</h4>
             <p className="customer-ai-draft" dir="rtl" lang="ar">
               {generatedDraft.draft}
             </p>
             <p className="customer-subtle">
-              {generatedDraft.invoice_number}:{" "}
-              {formatCurrency(Number(generatedDraft.balance), locale)} ·{" "}
+              <bdi dir="ltr">{generatedDraft.invoice_number}</bdi>:{" "}
+              <bdi dir="ltr">
+                {formatExactCurrency(generatedDraft.balance, locale)}
+              </bdi>{" "}
+              ·{" "}
               {formatDate(
                 new Date(`${generatedDraft.due_date}T00:00:00.000Z`),
                 locale,
               )}
             </p>
+            {generatedDraft.reminder_cap_overridden && (
+              <p className="customer-ai-review">
+                {t("recommendations.draft.capOverridden")}
+              </p>
+            )}
             {generatedDraft.policy_citations.length > 0 ? (
               <>
                 <ul className="customer-ai-citations">

@@ -465,7 +465,15 @@ describe("customer AI recommendation panel", () => {
     const reasonField = screen.getByLabelText("Reason for rejection");
     await waitFor(() => expect(document.activeElement).toBe(reasonField));
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const confirmRejectButton = screen.getByRole("button", {
+      name: "Confirm rejection",
+    });
+    const cancelRejectButton = screen.getByRole("button", { name: "Cancel" });
+    expect(confirmRejectButton.classList.contains("btn-danger")).toBe(true);
+    expect(cancelRejectButton.classList.contains("btn-secondary")).toBe(true);
+    expect(cancelRejectButton.classList.contains("btn-danger")).toBe(false);
+
+    fireEvent.click(cancelRejectButton);
     await waitFor(() => expect(document.activeElement).toBe(rejectButton));
   });
 
@@ -576,5 +584,119 @@ describe("customer AI recommendation panel", () => {
       expect(document.documentElement.dir).toBe("rtl");
     });
     expect(screen.getByText("رسالة أصلية")).toBeTruthy();
+  });
+
+  it("generates an AI recommendation, shows live FR-33 guardrails, passages, memories, and notifies queue resolution", async () => {
+    const onQueueResolved = vi.fn();
+    const enrichedRecommendation = {
+      ...linkedRecommendation,
+      id: "88888888-8888-4888-8888-888888888888",
+      policy_passages: [
+        {
+          document: "Credit Policy",
+          section: "5.1",
+          content: "Escalate strategic accounts after 30 days.",
+        },
+      ],
+      memories_used: [
+        {
+          id: "m-1",
+          text: "Client promised transfer by Thursday.",
+        },
+      ],
+      no_relevant_policy_found: false,
+      conflicting_policies: true,
+      has_disputed_invoices: true,
+      reminder_cap_reached: true,
+    };
+
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/bff/collection/recommendations") {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === "/bff/collection/queue") {
+        return Promise.resolve(jsonResponse(queueResponse("CALL")));
+      }
+      if (
+        url === `/bff/customers/${customerId}/recommendations/generate` &&
+        init?.method === "POST"
+      ) {
+        return Promise.resolve(jsonResponse(enrichedRecommendation, 201));
+      }
+      if (
+        url === `/bff/customers/${customerId}/drafts` &&
+        init?.method === "POST"
+      ) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (!body.override_reminder_cap) {
+          return Promise.resolve(
+            jsonResponse({ detail: "Weekly reminder cap reached." }, 409),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse({
+            ...generatedDraft,
+            reminder_cap_reached: true,
+            reminder_cap_overridden: true,
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    render(
+      <LocaleProvider>
+        <RecommendationPanel
+          customerId={customerId}
+          invoiceState={invoiceState}
+          onQueueResolved={onQueueResolved}
+        />
+      </LocaleProvider>,
+    );
+
+    await waitFor(() => {
+      expect(onQueueResolved).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rank: 1,
+          nextCustomerId: null,
+        }),
+      );
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Generate AI recommendation" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "AI recommendation generated and added for review. No message was sent.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Escalate strategic accounts after 30 days."),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Client promised transfer by Thursday."),
+    ).toBeTruthy();
+    expect(screen.getByText("Matching policy found.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Conflicting policy clauses detected; manager review required.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Weekly reminder cap reached.")).toBeTruthy();
+
+    // Draft 409 triggers manager override flow
+    fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
+    const overrideButton = await screen.findByRole("button", {
+      name: "Generate draft with manager override",
+    });
+    fireEvent.click(overrideButton);
+    expect(
+      await screen.findByText(
+        "Generated using an explicit manager reminder-cap override.",
+      ),
+    ).toBeTruthy();
   });
 });

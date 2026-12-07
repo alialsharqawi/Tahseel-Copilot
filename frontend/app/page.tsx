@@ -3,9 +3,29 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
-import { useAuth } from "./components/auth-provider";
+import { AuthLoginError, useAuth } from "./components/auth-provider";
 import { LanguageSwitcher } from "./components/language-switcher";
+import type { TranslationKey } from "./i18n/dictionaries";
 import { useLocale } from "./i18n/locale-provider";
+
+function loginErrorKey(error: unknown): TranslationKey {
+  if (error instanceof AuthLoginError) {
+    if (error.status === 409) {
+      return "auth.login.error.multiTenant";
+    }
+    if (error.status === 403) {
+      return "auth.login.error.origin";
+    }
+    if (
+      error.status === 502 ||
+      error.status === 503 ||
+      error.status === null
+    ) {
+      return "auth.login.error.unavailable";
+    }
+  }
+  return "auth.login.error";
+}
 
 export default function Home() {
   const router = useRouter();
@@ -15,7 +35,7 @@ export default function Home() {
   const [password, setPassword] = useState("");
   const [tenantId, setTenantId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [loginError, setLoginError] = useState(false);
+  const [loginError, setLoginError] = useState<TranslationKey | null>(null);
 
   useEffect(() => {
     if (status === "authenticated" && user) {
@@ -25,13 +45,13 @@ export default function Home() {
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setLoginError(false);
+    setLoginError(null);
     setIsSubmitting(true);
 
     try {
       await login({ email, password, tenant_id: tenantId.trim() || undefined });
-    } catch {
-      setLoginError(true);
+    } catch (error) {
+      setLoginError(loginErrorKey(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -104,13 +124,14 @@ export default function Home() {
                 <label htmlFor="login-tenant-id">{t("auth.login.tenantId")}</label>
                 <input
                   autoComplete="off"
+                  aria-invalid={loginError === "auth.login.error.multiTenant" || undefined}
                   id="login-tenant-id"
                   name="tenant_id"
                   onChange={(event) => setTenantId(event.target.value)}
                   type="text"
                   value={tenantId}
                 />
-                {loginError && <p role="alert">{t("auth.login.error")}</p>}
+                {loginError && <p role="alert">{t(loginError)}</p>}
                 <button type="submit" disabled={isSubmitting}>
                   {t(isSubmitting ? "auth.login.submitting" : "auth.login.submit")}
                 </button>

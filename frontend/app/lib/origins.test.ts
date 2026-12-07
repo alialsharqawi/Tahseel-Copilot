@@ -1,4 +1,4 @@
-﻿// @vitest-environment node
+// @vitest-environment node
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -25,7 +25,17 @@ describe("isAllowedOrigin", () => {
     vi.stubEnv("ALLOWED_ORIGINS", "");
 
     expect(isAllowedOrigin("http://localhost:3000")).toBe(true);
+    expect(isAllowedOrigin("http://127.0.0.1:3000")).toBe(true);
+    expect(isAllowedOrigin("http://localhost")).toBe(true);
     expect(isAllowedOrigin("https://localhost")).toBe(true);
+  });
+
+  it("normalizes trailing slashes when comparing origins", () => {
+    vi.stubEnv("ALLOWED_ORIGINS", "https://app.example/, https://admin.example///");
+
+    expect(isAllowedOrigin("https://app.example")).toBe(true);
+    expect(isAllowedOrigin("https://app.example/")).toBe(true);
+    expect(isAllowedOrigin("https://admin.example")).toBe(true);
   });
 
   it("rejects a missing origin", () => {

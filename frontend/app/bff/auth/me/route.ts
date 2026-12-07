@@ -1,11 +1,14 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { randomBytes } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
 
+import { shouldUseSecureCookies } from "../../../lib/auth";
 import { fetchBackend } from "../../../lib/backend";
 
 export const runtime = "nodejs";
 
 const ACCESS_COOKIE = "tahseel_access_token";
 const CSRF_COOKIE = "tahseel_csrf_token";
+const CSRF_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 
 function errorResponse(message: string, status: number): NextResponse {
   return NextResponse.json(
@@ -17,10 +20,12 @@ function errorResponse(message: string, status: number): NextResponse {
   );
 }
 
-function clearSession(response: NextResponse): void {
+function clearSession(response: NextResponse, request: NextRequest): void {
+  const secure = shouldUseSecureCookies(request);
+
   response.cookies.set(ACCESS_COOKIE, "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure,
     sameSite: "lax",
     path: "/",
     maxAge: 0,
@@ -28,7 +33,7 @@ function clearSession(response: NextResponse): void {
 
   response.cookies.set(CSRF_COOKIE, "", {
     httpOnly: false,
-    secure: process.env.NODE_ENV === "production",
+    secure,
     sameSite: "lax",
     path: "/",
     maxAge: 0,
@@ -57,7 +62,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   if (upstream.status === 401) {
     const response = errorResponse("Session expired or invalid", 401);
-    clearSession(response);
+    clearSession(response, request);
     return response;
   }
 
@@ -84,10 +89,22 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return errorResponse("Invalid authentication service response", 502);
   }
 
-  return NextResponse.json(
+  const response = NextResponse.json(
     { user },
     {
       headers: { "Cache-Control": "no-store" },
     },
   );
+
+  const existingCsrf = request.cookies.get(CSRF_COOKIE)?.value;
+  if (!existingCsrf || !CSRF_TOKEN_PATTERN.test(existingCsrf)) {
+    response.cookies.set(CSRF_COOKIE, randomBytes(32).toString("hex"), {
+      httpOnly: false,
+      secure: shouldUseSecureCookies(request),
+      sameSite: "lax",
+      path: "/",
+    });
+  }
+
+  return response;
 }
