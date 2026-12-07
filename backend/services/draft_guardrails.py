@@ -99,6 +99,18 @@ _COMPLIANCE_RULES: tuple[tuple[str, str, re.Pattern[str], bool], ...] = (
     ("legal_threat", "حجز قضائي", _ar_phrase(r"(?:ال)?حجز\s+(?:ال)?قضائي"), True),
     ("legal_threat", "قائمة سوداء", _ar_phrase(r"(?:ال)?قائمه\s+(?:ال)?سوداء"), True),
     ("legal_threat", "شيك بدون رصيد", _ar_phrase(r"شيك\s+بدون\s+رصيد"), True),
+    (
+        "legal_threat",
+        "إجراء قانوني",
+        _ar_phrase(rf"{_AR_PREFIX}اجراء(?:ات)?\s+(?:ال)?(?:قانوني|قضائي)(?:ه)?"),
+        True,
+    ),
+    (
+        "legal_threat",
+        "مساءلة قانونية",
+        _ar_phrase(rf"{_AR_PREFIX}مساءله\s+(?:ال)?قانونيه"),
+        True,
+    ),
     # Legal threats / intimidation — English
     ("legal_threat", "legal action", _en_phrase(r"legal\s+action"), False),
     ("legal_threat", "lawsuit", _en_phrase(r"lawsuits?"), False),
