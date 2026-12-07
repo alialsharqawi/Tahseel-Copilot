@@ -232,8 +232,32 @@ class InMemorySession:
         rows = self.tables.get(entity, [])
         whereclause = getattr(statement, "whereclause", None)
         if whereclause is None:
-            return list(rows)
-        return [row for row in rows if self._eval_expr(whereclause, row)]
+            matched = list(rows)
+        else:
+            matched = [row for row in rows if self._eval_expr(whereclause, row)]
+
+        order_clauses = getattr(statement, "_order_by_clauses", ())
+        for clause in reversed(order_clauses):
+            element = getattr(clause, "element", clause)
+            key = getattr(element, "key", None)
+            if key is None:
+                continue
+            modifier = getattr(clause, "modifier", None)
+            reverse = getattr(modifier, "__name__", "") == "desc_op"
+            non_null = [row for row in matched if getattr(row, key, None) is not None]
+            nulls = [row for row in matched if getattr(row, key, None) is None]
+            non_null.sort(
+                key=lambda row, attr=key: getattr(row, attr),
+                reverse=reverse,
+            )
+            matched = non_null + nulls
+
+        limit_clause = getattr(statement, "_limit_clause", None)
+        if limit_clause is not None:
+            limit_value = getattr(limit_clause, "value", None)
+            if isinstance(limit_value, int):
+                matched = matched[:limit_value]
+        return matched
 
     def _eval_expr(self, expr: Any, row: Any) -> Any:
         if isinstance(expr, BooleanClauseList):
@@ -1774,6 +1798,8 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
         "expected": "0",
         "high": "0",
         "confidence": None,
+        "excluded_disputed_amount": "74.85",
+        "unforecasted_amount": "0",
     }
     assert body["expected_cash"]["next_30_days"] == {
         "availability": "available",
@@ -1781,11 +1807,19 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
         "expected": "0",
         "high": "0",
         "confidence": None,
+        "excluded_disputed_amount": "74.85",
+        "unforecasted_amount": "0",
     }
     assert body["kpis"]["high_risk_exposure"] == {
-        "availability": "unavailable",
-        "value": None,
-        "reason": "risk_dashboard_aggregation_not_implemented",
+        "availability": "available",
+        "value": "0",
+        "reason": None,
+    }
+    assert body["risk_distribution"] == {
+        "low": {"count": 1, "exposure": "74.85"},
+        "medium": {"count": 0, "exposure": "0"},
+        "high": {"count": 0, "exposure": "0"},
+        "critical": {"count": 0, "exposure": "0"},
     }
     assert "B-SECRET-001" not in response.text
     assert "Customer B" not in response.text
@@ -2039,7 +2073,7 @@ def test_executive_dashboard_validates_dates_and_returns_null_dso_for_zero_sales
     assert response.json()["kpis"]["total_receivables"] == "10.00"
     assert response.json()["kpis"]["dso"] == {
         "value": None,
-        "opening_ar_assumed": True,
+        "opening_ar_assumed": False,
         "null_reason": "zero_credit_sales",
     }
 
@@ -2898,16 +2932,42 @@ def test_customer_memory_promise_api_status_financial_records_and_delete(
     assert promise_audit.after["status"] == "kept"
     assert promise_audit.after["source"] == "ui"
 
-    duplicate = client.post(
+    # First promise is kept (not pending), so a new pending promise on the same
+    # invoice succeeds; a second concurrent pending promise is rejected with 409.
+    future_promise_date = (date.today() + timedelta(days=10)).isoformat()
+    second_promise = client.post(
         f"/api/v1/customers/{customer.id}/promises",
         headers=collector_headers,
         json={
             "invoice_id": str(invoice.id),
             "promised_amount": "200.00",
-            "promise_date": "2026-12-03",
+            "promise_date": future_promise_date,
+        },
+    )
+    assert second_promise.status_code == 200, second_promise.text
+    assert second_promise.json()["status"] == "pending"
+    second_promise_id = second_promise.json()["id"]
+
+    duplicate = client.post(
+        f"/api/v1/customers/{customer.id}/promises",
+        headers=collector_headers,
+        json={
+            "invoice_id": str(invoice.id),
+            "promised_amount": "300.00",
+            "promise_date": future_promise_date,
         },
     )
     assert duplicate.status_code == 409
+
+    # Remove the second pending promise so the remaining assertions below verify
+    # soft-delete on the original kept promise cleanly.
+    assert (
+        client.delete(
+            f"/api/v1/customers/{customer.id}/promises/{second_promise_id}",
+            headers=owner_headers,
+        ).status_code
+        == 204
+    )
 
     commits_before_read = fake_db.commits
     listed = client.get(

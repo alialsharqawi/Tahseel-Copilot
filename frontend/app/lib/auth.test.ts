@@ -1,8 +1,9 @@
-﻿import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   mapBackendRole,
   parseAuthenticatedUser,
+  shouldUseSecureCookies,
 } from "./auth";
 
 const validUser = {
@@ -58,4 +59,54 @@ describe("parseAuthenticatedUser", () => {
       expect(parseAuthenticatedUser(value)).toBeNull();
     },
   );
+});
+
+describe("shouldUseSecureCookies", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("uses false for plain HTTP even when NODE_ENV is production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(
+      shouldUseSecureCookies({
+        url: "http://localhost:3000/bff/auth/login",
+        headers: new Headers(),
+      }),
+    ).toBe(false);
+  });
+
+  it("uses true when x-forwarded-proto is https or request URL is https", () => {
+    expect(
+      shouldUseSecureCookies({
+        url: "http://frontend:3000/bff/auth/login",
+        headers: new Headers({ "x-forwarded-proto": "https" }),
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldUseSecureCookies({
+        url: "https://localhost/bff/auth/login",
+        headers: new Headers(),
+      }),
+    ).toBe(true);
+  });
+
+  it("respects explicit COOKIE_SECURE env override", () => {
+    vi.stubEnv("COOKIE_SECURE", "true");
+    expect(
+      shouldUseSecureCookies({
+        url: "http://localhost:3000/bff/auth/login",
+        headers: new Headers(),
+      }),
+    ).toBe(true);
+
+    vi.stubEnv("COOKIE_SECURE", "false");
+    expect(
+      shouldUseSecureCookies({
+        url: "https://localhost/bff/auth/login",
+        headers: new Headers({ "x-forwarded-proto": "https" }),
+      }),
+    ).toBe(false);
+  });
 });

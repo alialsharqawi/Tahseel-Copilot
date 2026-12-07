@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from dataclasses import dataclass
@@ -169,6 +170,8 @@ class LLMClient:
                 }
                 if tools is not None:
                     payload["tools"] = tools
+                else:
+                    payload.pop("tool_choice", None)
                 try:
                     response = await self._http_client.post(
                         f"{self.settings.base_url}/chat/completions",
@@ -180,17 +183,24 @@ class LLMClient:
                         timeout=self.settings.timeout_seconds,
                     )
                     response.raise_for_status()
-                    return self._parse_response(
-                        response.json(),
-                        requested_model=candidate,
-                        latency_ms=round((time.perf_counter() - started) * 1000),
-                    )
+                    body = response.json()
                 except httpx.HTTPStatusError as exc:
                     errors.append(exc)
                     if not self._is_retryable_status(exc.response.status_code):
                         break
-                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                except (
+                    httpx.TimeoutException,
+                    httpx.TransportError,
+                    json.JSONDecodeError,
+                    ValueError,
+                ) as exc:
                     errors.append(exc)
+                else:
+                    return self._parse_response(
+                        body,
+                        requested_model=candidate,
+                        latency_ms=round((time.perf_counter() - started) * 1000),
+                    )
                 if attempt < self.settings.retries:
                     delay = self.settings.retry_backoff_seconds * (2**attempt)
                     if delay:

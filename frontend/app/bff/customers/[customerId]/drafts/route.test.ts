@@ -93,11 +93,11 @@ describe("POST customer draft BFF route", () => {
     expect(mockFetchBackend).not.toHaveBeenCalled();
   });
 
-  it("blocks generation without CSRF validation", async () => {
+  it("blocks generation without CSRF validation before parsing JSON", async () => {
     mockHasValidCsrfToken.mockReturnValue(false);
 
     const response = await POST(
-      createRequest(JSON.stringify({ invoice_id: invoiceId, tone: "formal" })),
+      createRequest("{not-valid-json"),
       { params: Promise.resolve({ customerId }) },
     );
 
@@ -117,5 +117,39 @@ describe("POST customer draft BFF route", () => {
     );
 
     expect(response.status).toBe(409);
+  });
+
+  it("allows boolean override_reminder_cap and rejects non-boolean values", async () => {
+    const body = JSON.stringify({
+      invoice_id: invoiceId,
+      tone: "firm",
+      override_reminder_cap: true,
+    });
+    mockFetchBackend.mockResolvedValueOnce(
+      new Response(JSON.stringify({ invoice_id: invoiceId, tone: "firm" }), {
+        status: 200,
+      }),
+    );
+
+    const ok = await POST(createRequest(body), {
+      params: Promise.resolve({ customerId }),
+    });
+    expect(ok.status).toBe(200);
+    expect(mockFetchBackend).toHaveBeenCalledWith(
+      `/api/v1/customers/${customerId}/drafts`,
+      expect.objectContaining({ body }),
+    );
+
+    const bad = await POST(
+      createRequest(
+        JSON.stringify({
+          invoice_id: invoiceId,
+          tone: "firm",
+          override_reminder_cap: "yes",
+        }),
+      ),
+      { params: Promise.resolve({ customerId }) },
+    );
+    expect(bad.status).toBe(422);
   });
 });

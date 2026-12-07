@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -7,13 +8,20 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from auth.dependencies import AuthenticatedUser
 from auth.permissions import Role
-from db.models import Customer, Tenant, User
+from auth.security import create_access_token
+from db.models import AgentRun, Customer, Recommendation, Tenant, User
+from db.session import get_db
+from db.tenant_access import TenantContext, TenantScopedDataAccess
+from main import app
+from services.tasks import TaskService
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_CONFIG = BACKEND_DIR / "alembic.ini"
@@ -195,6 +203,20 @@ def test_audit_table_privileges_are_select_and_insert_only(
         False,
     )
 
+    with owner_engine.connect() as connection:
+        alembic_privileges = connection.execute(
+            text(
+                """
+                SELECT has_table_privilege(:role, 'alembic_version', 'SELECT'),
+                       has_table_privilege(:role, 'alembic_version', 'INSERT'),
+                       has_table_privilege(:role, 'alembic_version', 'UPDATE'),
+                       has_table_privilege(:role, 'alembic_version', 'DELETE')
+                """
+            ),
+            {"role": APP_ROLE},
+        ).one()
+    assert tuple(alembic_privileges) == (False, False, False, False)
+
 
 def test_app_role_can_select_and_insert_audit_rows(
     privilege_engines: tuple[Engine, Engine, str, str],
@@ -249,6 +271,49 @@ def test_app_role_cannot_mutate_or_own_audit_history(
             connection.exec_driver_sql(statement)
 
 
+def test_app_role_cannot_upsert_audit_history_with_on_conflict_do_update(
+    privilege_engines: tuple[Engine, Engine, str, str],
+    identity: tuple[UUID, UUID],
+) -> None:
+    _owner_engine, app_engine, _password, _owner_role = privilege_engines
+    tenant_id, user_id = identity
+    audit_id = uuid4()
+
+    with app_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO audit_logs (
+                    id, tenant_id, user_id, action, entity_type, entity_id, before, after
+                )
+                VALUES (
+                    :id, :tenant_id, :user_id, 'synthetic.privilege_test',
+                    'synthetic', '1', NULL, NULL
+                )
+                """
+            ),
+            {"id": audit_id, "tenant_id": tenant_id, "user_id": user_id},
+        )
+
+    with pytest.raises(DBAPIError):
+        with app_engine.begin() as connection:
+            connection.execute(
+                text(
+                    """
+                    INSERT INTO audit_logs (
+                        id, tenant_id, user_id, action, entity_type, entity_id, before, after
+                    )
+                    VALUES (
+                        :id, :tenant_id, :user_id, 'synthetic.privilege_test',
+                        'synthetic', '1', NULL, NULL
+                    )
+                    ON CONFLICT (id) DO UPDATE SET action = 'tampered'
+                    """
+                ),
+                {"id": audit_id, "tenant_id": tenant_id, "user_id": user_id},
+            )
+
+
 def test_app_role_cannot_escalate_to_the_database_owner(
     privilege_engines: tuple[Engine, Engine, str, str],
 ) -> None:
@@ -296,4 +361,165 @@ def test_app_role_can_still_write_normal_business_tables(
             connection.execute(
                 text("DELETE FROM customers WHERE id = :customer_id"),
                 {"customer_id": customer_id},
+            )
+
+
+def test_app_role_executes_task_service_for_update_and_audit_logs_api(
+    privilege_engines: tuple[Engine, Engine, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_engine, app_engine, _password, _owner_role = privilege_engines
+    monkeypatch.setenv(
+        "APP_SECRET_KEY",
+        "t050-app-role-runtime-test-secret-key-32-bytes",
+    )
+    suffix = uuid4().hex
+    with Session(owner_engine) as session:
+        tenant = Tenant(
+            name=f"T050 App Runtime {suffix}",
+            industry="distribution",
+        )
+        session.add(tenant)
+        session.flush()
+        owner = User(
+            tenant_id=tenant.id,
+            name="Runtime Owner",
+            email=f"runtime-owner-{suffix}@example.synthetic",
+            password_hash="synthetic-test-hash",
+            role=Role.OWNER.value,
+        )
+        collector = User(
+            tenant_id=tenant.id,
+            name="Runtime Collector",
+            email=f"runtime-collector-{suffix}@example.synthetic",
+            password_hash="synthetic-test-hash",
+            role=Role.COLLECTOR.value,
+        )
+        session.add_all([owner, collector])
+        session.flush()
+        customer = Customer(
+            tenant_id=tenant.id,
+            name="Runtime Customer",
+            payment_terms="Net 30",
+            tier="regular",
+            assigned_collector=collector.id,
+            status="active",
+        )
+        session.add(customer)
+        session.flush()
+        run = AgentRun(
+            tenant_id=tenant.id,
+            user_id=owner.id,
+            run_type="recommendation",
+            input={"customer_id": str(customer.id)},
+            output={"answer": "Synthetic recommendation"},
+            tools_used=[],
+            status="completed",
+        )
+        session.add(run)
+        session.flush()
+        recommendation = Recommendation(
+            tenant_id=tenant.id,
+            customer_id=customer.id,
+            agent_run_id=run.id,
+            action="CALL",
+            reasons=["synthetic reason"],
+            citations=["synthetic citation"],
+            requires_manager_review=False,
+            status="approved",
+            decided_by=owner.id,
+            decided_at=datetime.now(timezone.utc),
+            decision_reason="Synthetic approval",
+        )
+        session.add(recommendation)
+        session.commit()
+        tenant_id = tenant.id
+        owner_id = owner.id
+        owner_email = owner.email
+        recommendation_id = recommendation.id
+
+    owner_actor = AuthenticatedUser(
+        id=owner_id,
+        tenant_id=tenant_id,
+        name="Runtime Owner",
+        email=owner_email,
+        role=Role.OWNER,
+    )
+
+    try:
+        with Session(app_engine) as app_session:
+            current_role = app_session.execute(text("SELECT current_user")).scalar_one()
+            assert current_role == APP_ROLE
+            access = TenantScopedDataAccess(app_session, TenantContext(tenant_id))
+            service = TaskService(access, app_session)
+            created = service.create_task(
+                current_user=owner_actor,
+                recommendation_id=recommendation_id,
+                due_at=datetime.now(timezone.utc) + timedelta(days=3),
+                notes="Created under tahseel_app",
+            )
+            app_session.commit()
+
+            updated = service.update_task(
+                current_user=owner_actor,
+                task_id=created.id,
+                updates={"status": "done", "notes": "Completed under tahseel_app"},
+            )
+            app_session.commit()
+            assert updated.status == "done"
+
+        token, _ = create_access_token(
+            user_id=owner_id,
+            tenant_id=tenant_id,
+            role=Role.OWNER,
+        )
+
+        def override_app_db():
+            with Session(app_engine) as session:
+                yield session
+
+        app.dependency_overrides[get_db] = override_app_db
+        try:
+            with TestClient(app) as client:
+                response = client.get(
+                    "/api/v1/audit-logs?entity_type=task&limit=10",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        finally:
+            app.dependency_overrides.clear()
+
+        assert response.status_code == 200, response.text
+        rows = response.json()
+        assert [row["action"] for row in rows] == ["task.updated", "task.created"]
+        assert all(row["user_name"] == "Runtime Owner" for row in rows)
+        assert all(row["entity_id"] == str(created.id) for row in rows)
+    finally:
+        with owner_engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM audit_logs WHERE tenant_id = :tenant_id"),
+                {"tenant_id": tenant_id},
+            )
+            connection.execute(
+                text("DELETE FROM collection_tasks WHERE tenant_id = :tenant_id"),
+                {"tenant_id": tenant_id},
+            )
+            connection.execute(
+                text("DELETE FROM recommendations WHERE tenant_id = :tenant_id"),
+                {"tenant_id": tenant_id},
+            )
+            connection.execute(
+                text("DELETE FROM agent_runs WHERE tenant_id = :tenant_id"),
+                {"tenant_id": tenant_id},
+            )
+            connection.execute(
+                text("DELETE FROM customers WHERE tenant_id = :tenant_id"),
+                {"tenant_id": tenant_id},
+            )
+            connection.execute(
+                text("DELETE FROM users WHERE tenant_id = :tenant_id"),
+                {"tenant_id": tenant_id},
+            )
+            connection.execute(
+                text("DELETE FROM tenants WHERE id = :tenant_id"),
+                {"tenant_id": tenant_id},
             )

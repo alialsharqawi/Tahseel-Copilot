@@ -1,4 +1,4 @@
-﻿import type { Role } from "../navigation";
+import type { Role } from "../navigation";
 
 type BackendRole = "OWNER" | "FINANCE_MANAGER" | "COLLECTOR";
 
@@ -62,4 +62,31 @@ export function parseAuthenticatedUser(
     role,
     created_at: value.created_at,
   };
+}
+
+export function shouldUseSecureCookies(request?: {
+  url: string;
+  headers: Pick<Headers, "get">;
+}): boolean {
+  const override = process.env.COOKIE_SECURE?.trim().toLowerCase();
+  if (override === "true") {
+    return true;
+  }
+  if (override === "false") {
+    return false;
+  }
+
+  if (request) {
+    const forwardedProto = request.headers
+      .get("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim()
+      .toLowerCase();
+    if (forwardedProto) {
+      return forwardedProto === "https";
+    }
+    return request.url.startsWith("https:");
+  }
+
+  return false;
 }

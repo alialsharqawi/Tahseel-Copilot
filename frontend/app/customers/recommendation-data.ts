@@ -21,6 +21,21 @@ export type RecommendationDraft = {
   created_at: string;
 };
 
+export type PolicyPassage = {
+  document?: string;
+  section?: string | null;
+  page?: number | null;
+  content?: string;
+  passage?: string;
+};
+
+export type RecommendationMemory = {
+  id?: string;
+  text?: string;
+  note_type?: string;
+  created_at?: string;
+};
+
 export type Recommendation = {
   id: string;
   customer_id: string;
@@ -35,6 +50,12 @@ export type Recommendation = {
   decision_reason: string | null;
   created_at: string;
   drafts: RecommendationDraft[];
+  policy_passages?: PolicyPassage[];
+  memories_used?: RecommendationMemory[];
+  no_relevant_policy_found?: boolean | null;
+  conflicting_policies?: boolean | null;
+  has_disputed_invoices?: boolean | null;
+  reminder_cap_reached?: boolean | null;
 };
 
 export type PolicyCitation = {
@@ -57,6 +78,8 @@ export type GeneratedDraft = {
   policy_citations: PolicyCitation[];
   policy_review_required: boolean;
   agent_run_id: string;
+  reminder_cap_reached?: boolean;
+  reminder_cap_overridden?: boolean;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -139,7 +162,59 @@ function parseRecommendationDraft(
   };
 }
 
-function parseRecommendation(value: unknown): Recommendation | null {
+function isOptionalNullableBoolean(
+  value: unknown,
+): value is boolean | null | undefined {
+  return value === undefined || value === null || typeof value === "boolean";
+}
+
+function parsePolicyPassage(value: unknown): PolicyPassage | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const passage: PolicyPassage = {};
+  if (typeof value.document === "string") {
+    passage.document = value.document;
+  }
+  if (value.section === null || typeof value.section === "string") {
+    passage.section = value.section;
+  }
+  if (
+    value.page === null ||
+    (typeof value.page === "number" && Number.isInteger(value.page))
+  ) {
+    passage.page = value.page;
+  }
+  if (typeof value.content === "string") {
+    passage.content = value.content;
+  }
+  if (typeof value.passage === "string") {
+    passage.passage = value.passage;
+  }
+  return passage;
+}
+
+function parseRecommendationMemory(value: unknown): RecommendationMemory | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const memory: RecommendationMemory = {};
+  if (typeof value.id === "string") {
+    memory.id = value.id;
+  }
+  if (typeof value.text === "string") {
+    memory.text = value.text;
+  }
+  if (typeof value.note_type === "string") {
+    memory.note_type = value.note_type;
+  }
+  if (typeof value.created_at === "string") {
+    memory.created_at = value.created_at;
+  }
+  return memory;
+}
+
+export function parseRecommendation(value: unknown): Recommendation | null {
   if (
     !isRecord(value) ||
     !isNonEmptyString(value.id) ||
@@ -154,7 +229,15 @@ function parseRecommendation(value: unknown): Recommendation | null {
     !(value.decided_at === null || isDateTime(value.decided_at)) ||
     !isNullableString(value.decision_reason) ||
     !isDateTime(value.created_at) ||
-    !Array.isArray(value.drafts)
+    !Array.isArray(value.drafts) ||
+    (value.policy_passages !== undefined &&
+      !Array.isArray(value.policy_passages)) ||
+    (value.memories_used !== undefined &&
+      !Array.isArray(value.memories_used)) ||
+    !isOptionalNullableBoolean(value.no_relevant_policy_found) ||
+    !isOptionalNullableBoolean(value.conflicting_policies) ||
+    !isOptionalNullableBoolean(value.has_disputed_invoices) ||
+    !isOptionalNullableBoolean(value.reminder_cap_reached)
   ) {
     return null;
   }
@@ -162,6 +245,32 @@ function parseRecommendation(value: unknown): Recommendation | null {
   const drafts = value.drafts.map(parseRecommendationDraft);
   if (!drafts.every((draft): draft is RecommendationDraft => draft !== null)) {
     return null;
+  }
+
+  let policyPassages: PolicyPassage[] | undefined;
+  if (value.policy_passages !== undefined) {
+    const parsedPassages = value.policy_passages.map(parsePolicyPassage);
+    if (
+      !parsedPassages.every(
+        (passage): passage is PolicyPassage => passage !== null,
+      )
+    ) {
+      return null;
+    }
+    policyPassages = parsedPassages;
+  }
+
+  let memoriesUsed: RecommendationMemory[] | undefined;
+  if (value.memories_used !== undefined) {
+    const parsedMemories = value.memories_used.map(parseRecommendationMemory);
+    if (
+      !parsedMemories.every(
+        (memory): memory is RecommendationMemory => memory !== null,
+      )
+    ) {
+      return null;
+    }
+    memoriesUsed = parsedMemories;
   }
 
   return {
@@ -178,6 +287,20 @@ function parseRecommendation(value: unknown): Recommendation | null {
     decision_reason: value.decision_reason,
     created_at: value.created_at,
     drafts,
+    ...(policyPassages !== undefined ? { policy_passages: policyPassages } : {}),
+    ...(memoriesUsed !== undefined ? { memories_used: memoriesUsed } : {}),
+    ...(value.no_relevant_policy_found !== undefined
+      ? { no_relevant_policy_found: value.no_relevant_policy_found }
+      : {}),
+    ...(value.conflicting_policies !== undefined
+      ? { conflicting_policies: value.conflicting_policies }
+      : {}),
+    ...(value.has_disputed_invoices !== undefined
+      ? { has_disputed_invoices: value.has_disputed_invoices }
+      : {}),
+    ...(value.reminder_cap_reached !== undefined
+      ? { reminder_cap_reached: value.reminder_cap_reached }
+      : {}),
   };
 }
 
@@ -235,7 +358,11 @@ export function parseGeneratedDraft(value: unknown): GeneratedDraft | null {
     !isDate(value.report_date) ||
     !Array.isArray(value.policy_citations) ||
     typeof value.policy_review_required !== "boolean" ||
-    !isNonEmptyString(value.agent_run_id)
+    !isNonEmptyString(value.agent_run_id) ||
+    (value.reminder_cap_reached !== undefined &&
+      typeof value.reminder_cap_reached !== "boolean") ||
+    (value.reminder_cap_overridden !== undefined &&
+      typeof value.reminder_cap_overridden !== "boolean")
   ) {
     return null;
   }
@@ -263,5 +390,11 @@ export function parseGeneratedDraft(value: unknown): GeneratedDraft | null {
     policy_citations: policyCitations,
     policy_review_required: value.policy_review_required,
     agent_run_id: value.agent_run_id,
+    ...(value.reminder_cap_reached !== undefined
+      ? { reminder_cap_reached: value.reminder_cap_reached }
+      : {}),
+    ...(value.reminder_cap_overridden !== undefined
+      ? { reminder_cap_overridden: value.reminder_cap_overridden }
+      : {}),
   };
 }

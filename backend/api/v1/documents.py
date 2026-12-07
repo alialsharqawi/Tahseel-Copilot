@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -38,6 +39,60 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 logger = logging.getLogger(__name__)
 MAX_POLICY_DOCUMENT_BYTES = 5 * 1024 * 1024
 CHUNK_OVERLAP_TOKENS = 48
+
+
+@router.get(
+    "",
+    response_model=list[PolicyDocumentResponse],
+    summary="List uploaded tenant policy documents",
+    responses={
+        401: {"description": "Authentication is required."},
+        403: {
+            "description": "Only Owners and Finance Managers can view policy documents."
+        },
+    },
+)
+def list_policy_documents(
+    _caller: AuthenticatedUser = Depends(
+        require_permission(Permission.IMPORT_DATA_AND_POLICIES)
+    ),
+    access: TenantScopedDataAccess = Depends(get_tenant_access),
+    db: Session = Depends(get_db),
+) -> list[PolicyDocumentResponse]:
+    """Return all uploaded documents for the caller's tenant with chunk counts."""
+    documents = access.list(Document, order_by=Document.created_at.desc())
+    if not documents:
+        return []
+    document_ids = [doc.id for doc in documents]
+    chunk_counts: dict[object, int] = {}
+    if isinstance(db, Session):
+        rows = db.execute(
+            select(DocumentChunk.document_id, func.count(DocumentChunk.id))
+            .where(
+                DocumentChunk.tenant_id == access.tenant_id,
+                DocumentChunk.document_id.in_(document_ids),
+            )
+            .group_by(DocumentChunk.document_id)
+        ).all()
+        chunk_counts = {doc_id: int(count) for doc_id, count in rows}
+    else:
+        for chunk in access.list(
+            DocumentChunk, DocumentChunk.document_id.in_(document_ids)
+        ):
+            chunk_counts[chunk.document_id] = chunk_counts.get(chunk.document_id, 0) + 1
+
+    return [
+        PolicyDocumentResponse(
+            id=doc.id,
+            tenant_id=doc.tenant_id,
+            name=doc.name,
+            type=PolicyDocumentType(doc.type),
+            effective_date=doc.effective_date,
+            chunk_count=chunk_counts.get(doc.id, 0),
+            created_at=getattr(doc, "created_at", None),
+        )
+        for doc in documents
+    ]
 
 
 @router.post(
@@ -218,6 +273,7 @@ def upload_policy_document(
         type=PolicyDocumentType(document.type),
         effective_date=document.effective_date,
         chunk_count=len(chunks),
+        created_at=getattr(document, "created_at", None),
     )
 
 

@@ -12,6 +12,7 @@ export type Customer = {
   tier: CustomerTier;
   sales_rep: string | null;
   assigned_collector: string | null;
+  assigned_collector_name?: string | null;
   preferred_channel: CustomerPreferredChannel | null;
   contact_person: string | null;
   status: CustomerStatus;
@@ -22,6 +23,7 @@ export type RiskFactor = {
   factor: string;
   points: number;
   detail: string;
+  max_points?: number | null;
 };
 
 export type CustomerRisk = {
@@ -29,6 +31,7 @@ export type CustomerRisk = {
   level: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
   factors: RiskFactor[];
   calculated_at: string;
+  is_live?: boolean;
 };
 
 export type CustomerNote = {
@@ -36,6 +39,7 @@ export type CustomerNote = {
   note_type: "collector" | "sales_rep" | "call_outcome";
   text: string;
   author_id: string;
+  author_name?: string | null;
   source: "ui" | "import";
   created_at: string;
   deleted_at: string | null;
@@ -50,12 +54,15 @@ export type CustomerInvoice = {
   due_date: string;
   status: "open" | "paid" | "disputed";
   days_overdue: number | null;
+  dispute_reason?: string | null;
 };
 
 export type CustomerInvoiceList = {
   report_date: string;
   total_outstanding: string;
   overdue_amount: string;
+  disputed_outstanding?: string;
+  disputed_invoice_count?: number;
   invoices: CustomerInvoice[];
 };
 
@@ -76,6 +83,7 @@ export type PromiseRecord = {
   status: "pending" | "kept" | "broken";
   source: "ui" | "import" | null;
   recorded_by: string;
+  recorded_by_name?: string | null;
   created_at: string;
   resolved_at: string | null;
   deleted_at: string | null;
@@ -203,6 +211,8 @@ export function parseCustomer(value: unknown): Customer | null {
     !isCustomerTier(value.tier) ||
     !isNullableString(value.sales_rep) ||
     !isNullableString(value.assigned_collector) ||
+    (value.assigned_collector_name !== undefined &&
+      !isNullableString(value.assigned_collector_name)) ||
     !isNullableCustomerPreferredChannel(value.preferred_channel) ||
     !isNullableString(value.contact_person) ||
     !isCustomerStatus(value.status) ||
@@ -221,6 +231,9 @@ export function parseCustomer(value: unknown): Customer | null {
     tier: value.tier,
     sales_rep: value.sales_rep,
     assigned_collector: value.assigned_collector,
+    ...(value.assigned_collector_name !== undefined
+      ? { assigned_collector_name: value.assigned_collector_name }
+      : {}),
     preferred_channel: value.preferred_channel,
     contact_person: value.contact_person,
     status: value.status,
@@ -245,7 +258,8 @@ export function parseCustomerRisk(value: unknown): CustomerRisk | null {
     !isNonNegativeInteger(value.score) ||
     !isRiskLevel(value.level) ||
     !isDateTime(value.calculated_at) ||
-    !Array.isArray(value.factors)
+    !Array.isArray(value.factors) ||
+    (value.is_live !== undefined && typeof value.is_live !== "boolean")
   ) {
     return null;
   }
@@ -255,7 +269,10 @@ export function parseCustomerRisk(value: unknown): CustomerRisk | null {
       !isRecord(factor) ||
       !isNonEmptyString(factor.factor) ||
       !isNonNegativeInteger(factor.points) ||
-      !isNonEmptyString(factor.detail)
+      !isNonEmptyString(factor.detail) ||
+      (factor.max_points !== undefined &&
+        factor.max_points !== null &&
+        !isNonNegativeInteger(factor.max_points))
     ) {
       return null;
     }
@@ -264,6 +281,9 @@ export function parseCustomerRisk(value: unknown): CustomerRisk | null {
       factor: factor.factor,
       points: factor.points,
       detail: factor.detail,
+      ...(factor.max_points !== undefined
+        ? { max_points: factor.max_points }
+        : {}),
     };
   });
 
@@ -276,6 +296,7 @@ export function parseCustomerRisk(value: unknown): CustomerRisk | null {
     level: value.level,
     factors,
     calculated_at: value.calculated_at,
+    ...(value.is_live !== undefined ? { is_live: value.is_live } : {}),
   };
 }
 
@@ -286,6 +307,7 @@ export function parseCustomerNote(value: unknown): CustomerNote | null {
     !isNoteType(value.note_type) ||
     typeof value.text !== "string" ||
     !isNonEmptyString(value.author_id) ||
+    (value.author_name !== undefined && !isNullableString(value.author_name)) ||
     (value.source !== "ui" && value.source !== "import") ||
     !isDateTime(value.created_at) ||
     !(value.deleted_at === null || isDateTime(value.deleted_at))
@@ -298,6 +320,9 @@ export function parseCustomerNote(value: unknown): CustomerNote | null {
     note_type: value.note_type,
     text: value.text,
     author_id: value.author_id,
+    ...(value.author_name !== undefined
+      ? { author_name: value.author_name }
+      : {}),
     source: value.source,
     created_at: value.created_at,
     deleted_at: value.deleted_at,
@@ -313,6 +338,41 @@ export function parseCustomerNotes(value: unknown): CustomerNote[] | null {
   return notes.every((note) => note !== null) ? notes : null;
 }
 
+export function parseCustomerInvoice(value: unknown): CustomerInvoice | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.id) ||
+    !isNonEmptyString(value.invoice_number) ||
+    !isDecimal(value.amount) ||
+    !isDecimal(value.paid_amount) ||
+    !(value.balance === null || isDecimal(value.balance)) ||
+    !isIsoDate(value.due_date) ||
+    !isInvoiceStatus(value.status) ||
+    !(
+      value.days_overdue === null ||
+      isNonNegativeInteger(value.days_overdue)
+    ) ||
+    (value.dispute_reason !== undefined &&
+      !isNullableString(value.dispute_reason))
+  ) {
+    return null;
+  }
+
+  return {
+    id: value.id,
+    invoice_number: value.invoice_number,
+    amount: value.amount,
+    paid_amount: value.paid_amount,
+    balance: value.balance,
+    due_date: value.due_date,
+    status: value.status,
+    days_overdue: value.days_overdue,
+    ...(value.dispute_reason !== undefined
+      ? { dispute_reason: value.dispute_reason }
+      : {}),
+  };
+}
+
 export function parseCustomerInvoiceList(
   value: unknown,
 ): CustomerInvoiceList | null {
@@ -321,40 +381,16 @@ export function parseCustomerInvoiceList(
     !isIsoDate(value.report_date) ||
     !isDecimal(value.total_outstanding) ||
     !isDecimal(value.overdue_amount) ||
+    (value.disputed_outstanding !== undefined &&
+      !isDecimal(value.disputed_outstanding)) ||
+    (value.disputed_invoice_count !== undefined &&
+      !isNonNegativeInteger(value.disputed_invoice_count)) ||
     !Array.isArray(value.invoices)
   ) {
     return null;
   }
 
-  const invoices = value.invoices.map((invoice): CustomerInvoice | null => {
-    if (
-      !isRecord(invoice) ||
-      !isNonEmptyString(invoice.id) ||
-      !isNonEmptyString(invoice.invoice_number) ||
-      !isDecimal(invoice.amount) ||
-      !isDecimal(invoice.paid_amount) ||
-      !(invoice.balance === null || isDecimal(invoice.balance)) ||
-      !isIsoDate(invoice.due_date) ||
-      !isInvoiceStatus(invoice.status) ||
-      !(
-        invoice.days_overdue === null ||
-        isNonNegativeInteger(invoice.days_overdue)
-      )
-    ) {
-      return null;
-    }
-
-    return {
-      id: invoice.id,
-      invoice_number: invoice.invoice_number,
-      amount: invoice.amount,
-      paid_amount: invoice.paid_amount,
-      balance: invoice.balance,
-      due_date: invoice.due_date,
-      status: invoice.status,
-      days_overdue: invoice.days_overdue,
-    };
-  });
+  const invoices = value.invoices.map(parseCustomerInvoice);
 
   if (!invoices.every((invoice): invoice is CustomerInvoice => invoice !== null)) {
     return null;
@@ -364,6 +400,12 @@ export function parseCustomerInvoiceList(
     report_date: value.report_date,
     total_outstanding: value.total_outstanding,
     overdue_amount: value.overdue_amount,
+    ...(value.disputed_outstanding !== undefined
+      ? { disputed_outstanding: value.disputed_outstanding }
+      : {}),
+    ...(value.disputed_invoice_count !== undefined
+      ? { disputed_invoice_count: value.disputed_invoice_count }
+      : {}),
     invoices,
   };
 }
@@ -413,6 +455,8 @@ export function parsePromiseRecord(value: unknown): PromiseRecord | null {
       value.status !== "broken") ||
     !isPromiseSource(value.source) ||
     !isNonEmptyString(value.recorded_by) ||
+    (value.recorded_by_name !== undefined &&
+      !isNullableString(value.recorded_by_name)) ||
     !isDateTime(value.created_at) ||
     !(value.resolved_at === null || isDateTime(value.resolved_at)) ||
     !(value.deleted_at === null || isDateTime(value.deleted_at))
@@ -428,6 +472,9 @@ export function parsePromiseRecord(value: unknown): PromiseRecord | null {
     status: value.status,
     source: value.source,
     recorded_by: value.recorded_by,
+    ...(value.recorded_by_name !== undefined
+      ? { recorded_by_name: value.recorded_by_name }
+      : {}),
     created_at: value.created_at,
     resolved_at: value.resolved_at,
     deleted_at: value.deleted_at,

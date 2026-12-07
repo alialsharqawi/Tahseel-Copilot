@@ -197,12 +197,20 @@ def test_ambiguous_headers_are_described_only_with_safe_terms() -> None:
 
 def test_camel_case_and_arabic_headers_have_only_safe_payload_descriptions() -> None:
     llm = FakeLLM('{"mapping":{}}')
-    headers = ["invoiceDate", "اسم العميل", "InvoiceRef"]
+    headers = [
+        "invoiceDate",
+        "اسم العميل",
+        "InvoiceRef",
+        "اسم العميل: أحمد حسن",
+        "رمز سري 991",
+    ]
     rows = [
         {
             "invoiceDate": "2026-11-01",
             "اسم العميل": "Synthetic",
             "InvoiceRef": "INV-001",
+            "اسم العميل: أحمد حسن": "Private Name",
+            "رمز سري 991": "secret",
         }
     ]
 
@@ -215,15 +223,20 @@ def test_camel_case_and_arabic_headers_have_only_safe_payload_descriptions() -> 
         )
     )
 
-    payload = json.dumps(llm.request, ensure_ascii=True)
+    payload = json.dumps(llm.request, ensure_ascii=False)
     assert "invoiceDate" not in payload
-    assert "اسم العميل" not in payload
     assert "InvoiceRef" not in payload
+    assert "أحمد" not in payload
+    assert "حسن" not in payload
+    assert "رمز" not in payload
+    assert "سري" not in payload
     assert "2026-11-01" not in payload
     assert _user_payload(llm)["source_columns"] == [
         {"id": "column_1", "description": "invoice date"},
-        {"id": "column_2", "description": MASK_UNKNOWN_HEADER},
+        {"id": "column_2", "description": "اسم العميل"},
         {"id": "column_3", "description": "invoice ref"},
+        {"id": "column_4", "description": "اسم العميل"},
+        {"id": "column_5", "description": MASK_UNKNOWN_HEADER},
     ]
 
 

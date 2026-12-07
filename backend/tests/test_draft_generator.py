@@ -61,7 +61,14 @@ class DraftAccessStub:
         ]
         for condition in conditions:
             field_name = condition.left.key
-            expected = condition.right.value
+            if hasattr(condition.right, "value"):
+                expected = condition.right.value
+            elif condition.right.__class__.__name__ == "True_":
+                expected = True
+            elif condition.right.__class__.__name__ == "False_":
+                expected = False
+            else:
+                expected = None
             records = [
                 record for record in records if getattr(record, field_name) == expected
             ]

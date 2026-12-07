@@ -1,4 +1,4 @@
-﻿// @vitest-environment node
+// @vitest-environment node
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -96,5 +96,55 @@ describe("GET /bff/auth/me", () => {
 
     expect(response.status).toBe(503);
     expect(response.cookies.get("tahseel_access_token")).toBeUndefined();
+  });
+
+  it("re-issues a fresh CSRF cookie on 200 when tahseel_csrf_token is missing", async () => {
+    mockFetchBackend.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: "user-id",
+          tenant_id: "tenant-id",
+          name: "Test User",
+          email: "user@example.com",
+          role: "OWNER",
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const response = await GET(createRequest("valid-token"));
+
+    expect(response.status).toBe(200);
+    const csrfCookie = response.cookies.get("tahseel_csrf_token");
+    expect(csrfCookie?.value).toMatch(/^[a-f0-9]{64}$/);
+    expect(csrfCookie?.httpOnly).toBe(false);
+    expect(csrfCookie?.sameSite).toBe("lax");
+    expect(csrfCookie?.path).toBe("/");
+  });
+
+  it("keeps an existing valid CSRF cookie unchanged on 200", async () => {
+    const existingCsrf = "c".repeat(64);
+    mockFetchBackend.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: "user-id",
+          tenant_id: "tenant-id",
+          name: "Test User",
+          email: "user@example.com",
+          role: "OWNER",
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const request = new NextRequest("http://localhost:3000/bff/auth/me", {
+      headers: {
+        cookie: `tahseel_access_token=valid-token; tahseel_csrf_token=${existingCsrf}`,
+      },
+    });
+    const response = await GET(request);
+
+    expect(response.status).toBe(200);
+    expect(response.cookies.get("tahseel_csrf_token")).toBeUndefined();
   });
 });

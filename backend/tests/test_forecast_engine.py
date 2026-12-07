@@ -1220,10 +1220,17 @@ def test_after_window_promise_contributes_zero() -> None:
         window_days=7,
     )
 
+    from decimal import localcontext
+
+    expected_tranche = wilson_interval(3, 5)
+    with localcontext() as ctx:
+        ctx.prec = 50
+        expected_low = Decimal("40.00") * expected_tranche.low
+        expected_high = Decimal("40.00") * expected_tranche.high
     assert result.availability == "available"
-    assert result.expected == Decimal("54.00")
-    assert result.low == Decimal("30.363768122235711831605276229163762422807574494897")
-    assert result.high == Decimal("64.292264008467212179152539895232408106096756856221")
+    assert result.expected == Decimal("24.00")
+    assert result.low == expected_low
+    assert result.high == expected_high
 
 
 def test_mixed_invoice_and_promise_components_have_exact_range() -> None:
@@ -1339,9 +1346,9 @@ def test_promise_after_window_contributes_zero() -> None:
     )
 
     assert result.availability == "available"
-    assert result.expected == Decimal("100.00")
-    assert result.low == Decimal("64.884295080797168449362674011568869812906135134522")
-    assert result.high == Decimal("100")
+    assert result.expected == Decimal("0")
+    assert result.low == Decimal("0")
+    assert result.high == Decimal("0")
     assert result.confidence == "low"
 
 
@@ -1408,7 +1415,7 @@ def test_probability_weighted_totals_retain_more_than_28_significant_digits() ->
             invoice_date=as_of - timedelta(days=300),
             due_date=as_of - timedelta(days=250 - index),
             amount=Decimal("100.00"),
-            status="disputed" if index == 0 else "open",
+            status="open",
         )
         for index in range(30)
     ]
@@ -1418,11 +1425,12 @@ def test_probability_weighted_totals_retain_more_than_28_significant_digits() ->
             customer_id="customer-1",
             amount=Decimal("100.00"),
             payment_date=(
-                historic.due_date + (as_of - target.due_date) + timedelta(days=5)
+                historic.due_date
+                + (as_of - target.due_date)
+                + timedelta(days=8 if index == 0 else 5)
             ),
         )
         for index, historic in enumerate(historical)
-        if index > 0
     ]
 
     result = calculate_forecast(

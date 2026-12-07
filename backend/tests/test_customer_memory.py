@@ -200,7 +200,7 @@ def test_payment_changes_and_late_payments_recalculate_status() -> None:
         payments=[original_payment],
         grace_days=2,
         reference_date=reference_date,
-    ) == ("broken", None)
+    ) == ("broken", datetime(2026, 12, 2, tzinfo=timezone.utc))
 
     changed_amount = _payment(date(2026, 12, 1), "100.00")
     assert derive_promise_status(
@@ -218,7 +218,7 @@ def test_payment_changes_and_late_payments_recalculate_status() -> None:
         payments=[changed_date],
         grace_days=2,
         reference_date=reference_date,
-    ) == ("broken", None)
+    ) == ("broken", datetime(2026, 12, 2, tzinfo=timezone.utc))
 
     late_payment_added = _payment(date(2026, 12, 3), "100.00")
     assert derive_promise_status(
@@ -227,7 +227,7 @@ def test_payment_changes_and_late_payments_recalculate_status() -> None:
         payments=[original_payment, late_payment_added],
         grace_days=2,
         reference_date=reference_date,
-    ) == ("broken", None)
+    ) == ("broken", datetime(2026, 12, 2, tzinfo=timezone.utc))
 
 
 def test_custom_grace_period_is_inclusive() -> None:
@@ -278,7 +278,7 @@ def test_promise_list_derives_status_without_mutating_persisted_record(
 
     views = CustomerMemoryService(FakeAccess(), object()).list_promises(  # type: ignore[arg-type]
         customer_id,
-        reference_date=date(2026, 12, 3),
+        reference_date=date(2026, 12, 5),
     )
     assert len(views) == 1
     assert views[0].status == "kept"
@@ -300,13 +300,19 @@ def test_promise_broken_after_grace_deadline() -> None:
         reference_date=date(2026, 12, 3),
     )
     assert status == "broken"
-    assert resolved_at is None
+    assert resolved_at == datetime(2026, 12, 2, tzinfo=timezone.utc)
 
 
 def test_multiple_promise_scenario_is_rejected_without_payment_allocation() -> None:
     customer_id = uuid4()
     invoice_id = uuid4()
-    existing = SimpleNamespace(id=uuid4())
+    existing = SimpleNamespace(
+        id=uuid4(),
+        promised_amount=Decimal("100.00"),
+        promise_date=date(2026, 12, 1),
+        status="pending",
+        created_at=datetime(2026, 11, 28, tzinfo=timezone.utc),
+    )
     invoice = SimpleNamespace(
         id=invoice_id,
         customer_id=customer_id,
@@ -314,6 +320,8 @@ def test_multiple_promise_scenario_is_rejected_without_payment_allocation() -> N
     )
 
     class FakeAccess:
+        tenant_id = uuid4()
+
         def get(self, model: type[object], record_id: UUID) -> object | None:
             if getattr(model, "__name__", "") == "Invoice":
                 return invoice
@@ -327,7 +335,7 @@ def test_multiple_promise_scenario_is_rejected_without_payment_allocation() -> N
     service = CustomerMemoryService(FakeAccess(), object())  # type: ignore[arg-type]
     with pytest.raises(
         CustomerMemoryAmbiguityError,
-        match="Multiple promises",
+        match="active pending promise",
     ):
         service.create_promise(
             customer_id=customer_id,

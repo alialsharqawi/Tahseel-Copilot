@@ -1,10 +1,10 @@
 # Tahseel AI — User Guide
 
-**Status (3 December 2026):** This guide describes the current prototype, not every planned feature. The bilingual executive dashboard, date filters, tested receivables calculations, and 7/30-day cash forecast are implemented. Individual risk scores are available on customer profiles, but the dashboard's high-risk exposure aggregate is unavailable. T-015 priority calculations and the queue API are implemented; the Collection Queue screen is still pending.
+**Status (7 December 2026):** This guide describes the current prototype on `feat/platform-overhaul`, not every planned roadmap feature. The bilingual executive dashboard (with date filters, tested receivables calculations, live High-Risk Exposure, Risk Distribution, Aging chart, independent 7-day/30-day Expected Cash ranges, and the Receivables Health Report), Collection Queue, Customer Directory and Profile (including unified Customer Copilot with multi-turn conversations, AI recommendations with human approval/edit/reject, and Arabic message drafts), Disputed Invoices, CSV/Excel Import, Policies & Rules, Settings (including Owner-only user management), and the Audit Log UI shell are implemented. Prototype boundaries remain: all demo data is synthetic, every consequential action requires human approval enforced at the API, nothing is sent automatically to external channels, and the Audit Log screen displays an honest pending-backend state until the T-050 audit-log read endpoint is wired.
 
-This guide explains the dashboard figures, how to interpret unavailable values, and which related features are not yet available in the interface. Financial figures come from tested backend code; the AI does not calculate them.
+This guide explains the dashboard figures, how to interpret unavailable values, and which prototype limits still apply. Financial figures come from tested backend code; the AI does not calculate them.
 
-For authoritative rules, see [Decision Log D43–D46](./docs/governance/Tahseel_AI_Decision_Log.md), [D57–D58](./docs/governance/Tahseel_AI_Decision_Log.md), and the [PRD](./docs/technical/Tahseel_AI_PRD.md). Forecast amounts are estimates, never guaranteed cash.
+For authoritative rules, see [Decision Log D43–D46](./docs/governance/Tahseel_AI_Decision_Log.md), [D57–D64](./docs/governance/Tahseel_AI_Decision_Log.md), and the [PRD](./docs/technical/Tahseel_AI_PRD.md). Forecast amounts are estimates, never guaranteed cash.
 
 ## 1. Who can use the dashboard
 
@@ -12,7 +12,7 @@ The executive dashboard is intended for the **Owner** and **Finance Manager**. T
 
 The interface supports Arabic (RTL) and English. Use the language control in the header to switch languages. Dates and amounts are formatted for display; the dashboard uses EGP and Western digits.
 
-The shared, role-aware app shell is implemented. The Collection Queue calculations and tenant-scoped API exist, but the Collector-facing queue screen is not yet available. The “Disputed invoices” sidebar destination is also unspecified and is not a working screen.
+The shared, role-aware app shell is implemented per D47. Owners and Finance Managers see an eight-item sidebar (Dashboard, Collection Queue, Customers, Disputed invoices, Import, Policies and rules, Settings, and Audit log); Collectors see a three-item sidebar (Collection Queue, Customers, and Disputed invoices) and land on the Collection Queue after sign-in. The Audit log screen is present in the UI and displays an honest pending-backend notice until the T-050 audit-log read endpoint is connected.
 
 Sign in through the implemented bilingual login screen using your account credentials. The AuthProvider checks the session, and login and logout use the existing BFF authentication routes. The access token is held in an HttpOnly cookie, not browser storage; CSRF protection applies to the relevant authentication requests. If session verification fails, use **Retry**. If your session expires, sign in again. Backend authorization remains authoritative.
 
@@ -39,10 +39,10 @@ Payments are the source of truth for the balance. Excess payment on one invoice 
 | **Total receivables** (إجمالي المستحقات) | Sum of positive outstanding invoice balances across customers. Unpaid disputed invoices are included. |
 | **Overdue receivables** (المستحقات المتأخرة) | Sum of positive balances for invoices whose due date is before the report date. Disputed balances are included and separately identified. |
 | **Overdue ratio** (نسبة المتأخرات) | `Overdue receivables / Total receivables`. It is displayed as a percentage. If total receivables are zero, the ratio is unavailable rather than zero. |
-| **High-risk exposure** | The dashboard currently displays this aggregate as unavailable. Do not infer it from individual customer scores. |
+| **High-risk exposure** (التعرض عالي المخاطر) | Sum of positive outstanding receivables across customers currently classified as **High** or **Critical** risk as of the report date, shown alongside the portfolio Risk Distribution breakdown. |
 | **Average days beyond terms (ADBT)** (متوسط أيام التأخير عن الأجل) | Average days between an invoice's due date and its final full-settlement date, for invoices fully settled from the period start through the report date. Early payment can make this value negative. Partially paid invoices are not counted. If no invoices qualify, the value is unavailable. |
-| **Days sales outstanding (DSO)** (متوسط فترة التحصيل) | Displayed as a secondary value beside ADBT: `Average receivables / Credit sales × Days in period`. Average receivables is `(Opening AR + Closing AR) / 2`; credit sales are invoice amounts dated within the effective reporting period. If opening AR cannot be derived, the calculation assumes zero and displays a note. If credit sales are zero, DSO is unavailable—not zero. |
-| **Expected cash — next 7 / 30 days** (النقد المتوقع) | Expected collections for each horizon, shown with an indicative low-to-high range and confidence when the forecast has sufficient history. This is an estimate, not guaranteed cash. Disputed balances are excluded from the forecast. |
+| **Days sales outstanding (DSO)** (متوسط فترة التحصيل) | Displayed as a secondary value beside ADBT: `Average receivables / Credit sales × Days in period`. Average receivables is `(Opening AR + Closing AR) / 2`, where Opening AR is derived as of `period_start - 1` and credit sales are invoice amounts dated within the effective reporting period. If opening AR cannot be derived, the calculation assumes zero and displays a note. If credit sales are zero, DSO is unavailable—not zero. |
+| **Expected cash — next 7 / 30 days** (النقد المتوقع) | Expected collections for each horizon, evaluated independently and shown with an indicative low-to-high range bar and confidence badge when the forecast has sufficient history. This is an estimate, not guaranteed cash. Disputed balances are excluded from the forecast. |
 | **Receivables aging** (تقادم المستحقات) | Outstanding balances grouped by days past due as of the report date: Current, 1–30, 31–60, 61–90, and over 90 days. An invoice due on the report date is Current. Disputed amounts are shown as a subset within each bucket, not added to its total. |
 | **Top overdue accounts** (أعلى الحسابات تأخرًا) | Up to five customers ordered by overdue amount, largest first. Disputed overdue amounts are included in the total and shown separately. This is **not** a risk or priority ranking. |
 | **Disputed amounts in tables** | Disputed subtotals appear within aging buckets and top-account rows. They are already included in the corresponding totals; do not add them again. |
@@ -54,8 +54,7 @@ Amounts use EGP and Western digits. Large values may be compacted (for example, 
 - **Loading:** The app first checks your session; while it loads dashboard data, it shows a loading message. Wait for the request to finish before interpreting the report.
 - **Session verification failed:** Use **Retry** to check the session again. If you are signed out or your session has expired, sign in again through the login screen.
 - **A metric is unavailable:** The service or evidence needed for that metric is not available. Do not treat the missing value as zero.
-- **High-risk exposure unavailable:** The dashboard-wide aggregation is not implemented. Individual risk scores are available on customer profiles, but they do not imply a portfolio total.
-- **Forecast unavailable evidence:** The forecast is implemented, but it may be unavailable when the tenant has insufficient mature history. It does not become zero; do not estimate the missing value.
+- **Forecast unavailable evidence:** The 7-day and 30-day forecast windows are evaluated independently; either horizon may be unavailable when the tenant has insufficient mature history. It does not become zero; do not estimate the missing value.
 - **No receivables found:** The report returned no invoices for its data scope. This is different from a report with invoices whose balances happen to be zero.
 - **Access denied:** Only Owners and Finance Managers may view the tenant-wide executive dashboard. Collectors cannot access it. The backend enforces this permission; ask an Owner to check your assigned role rather than using another tenant's account.
 - **Dashboard could not be loaded:** The page shows an error and a **Retry** action for failed requests. Check the displayed message, correct invalid report dates if prompted, and retry. If it continues, report the error to the project administrator rather than estimating the missing figures.
@@ -64,7 +63,7 @@ Amounts use EGP and Western digits. Large values may be compacted (for example, 
 
 ### Risk score
 
-Individual customer risk scoring is implemented and shown on customer profiles. It is an explainable rules-based estimate from 0 to 100, not a trained machine-learning prediction. The executive dashboard's high-risk exposure aggregate remains unavailable.
+Individual customer risk scoring is implemented and shown on customer profiles (computing a live score on demand if no stored snapshot exists yet), and the executive dashboard aggregates High-Risk Exposure (`HIGH` + `CRITICAL`) and Risk Distribution across the portfolio. It is an explainable rules-based estimate from 0 to 100, not a trained machine-learning prediction.
 
 These are default weights; tenant settings may change them. The factor points are calculated as follows:
 
@@ -79,7 +78,7 @@ Each factor is capped at its weight and rounded to an integer; the score is the 
 
 ### Collection priority and suggested action
 
-Priority is different from risk. T-015 implements the queue calculation and read-only tenant-scoped API, but the Collection Queue screen is not yet available. The queue calculation combines risk, overdue exposure, and urgency:
+Priority is different from risk. Both the T-015 priority API and the bilingual Collection Queue screen (`/queue`) are implemented, ranking overdue non-disputed accounts and linking directly to each customer profile and the Disputed Invoices view (`/disputed-invoices`). The queue calculation combines risk, overdue exposure, and urgency:
 
 ```text
 Priority = normalize(Risk × Overdue Exposure × Urgency)
@@ -89,7 +88,7 @@ Overdue exposure is the sum of overdue, non-disputed balances. Urgency uses the 
 
 ### Cash forecast
 
-The dashboard uses the implemented D46 forecast engine to show 7-day and 30-day expected cash, an indicative low-to-high range, and confidence when supported by history. It is an estimate, never guaranteed cash. Synthetic backtest results are pipeline evidence, not real-world predictive accuracy. The offline synthetic backtest currently excludes promise data because reliable historical promise-recording timestamps are unavailable; this no-promise baseline does not validate the full D46 forecast.
+The dashboard uses the implemented D46/D61 forecast engine to show independent 7-day and 30-day expected cash windows, an indicative low-to-high range bar, and confidence when supported by history (using exact age-aligned settlement history first, with a tenant `Over 90` cohort fallback capped at `low` confidence when exact alignment exceeds 365 days). It is an estimate, never guaranteed cash. Synthetic backtest results are pipeline evidence, not real-world predictive accuracy. The offline synthetic backtest currently excludes promise data because reliable historical promise-recording timestamps are unavailable; this no-promise baseline does not validate the full D46 forecast.
 
 ## 6. Important limitations and safe use
 
@@ -103,7 +102,8 @@ The dashboard uses the implemented D46 forecast engine to show 7-day and 30-day 
 ## 7. Where the rules come from
 
 - Receivables, aging, ADBT, and DSO rules: [Decision Log D43–D45](./docs/governance/Tahseel_AI_Decision_Log.md) and [PRD receivables specification](./docs/technical/Tahseel_AI_PRD.md).
-- Risk and priority rules: [PRD sections 11–12](./docs/technical/Tahseel_AI_PRD.md) and [Decision Log D34, D48–D49, D57–D58](./docs/governance/Tahseel_AI_Decision_Log.md).
-- Forecast method and implementation status: [Decision Log D46](./docs/governance/Tahseel_AI_Decision_Log.md) and [Project Status](./PROJECT_STATUS.md).
+- Risk and priority rules: [PRD sections 11–12](./docs/technical/Tahseel_AI_PRD.md) and [Decision Log D34, D48–D49, D57–D58, D62](./docs/governance/Tahseel_AI_Decision_Log.md).
+- Forecast method and implementation status: [Decision Log D46, D61](./docs/governance/Tahseel_AI_Decision_Log.md) and [Project Status](./PROJECT_STATUS.md).
+- Copilot, RAG, approval gate, and guardrails: [Decision Log D51, D53, D59, D63–D64](./docs/governance/Tahseel_AI_Decision_Log.md).
 
 Update this guide when a user-facing feature ships or a calculation decision is approved or amended.

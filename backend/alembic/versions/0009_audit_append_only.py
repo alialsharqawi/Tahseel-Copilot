@@ -1,7 +1,7 @@
 """Add the append-only audit role and one active task per recommendation.
 
-Revision ID: 0008_audit_append_only
-Revises: 0007_promise_source_provenance
+Revision ID: 0009_audit_append_only
+Revises: 0008_promise_pending_unique
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import os
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0008_audit_append_only"
-down_revision = "0007_promise_source_provenance"
+revision = "0009_audit_append_only"
+down_revision = "0008_promise_pending_unique"
 branch_labels = None
 depends_on = None
 

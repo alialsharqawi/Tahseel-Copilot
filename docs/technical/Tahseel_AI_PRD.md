@@ -343,11 +343,15 @@ paid_amount
 payment_date
 sales_rep
 payment_terms
+phone           (optional, D60)
+email           (optional, D60)
+status          (optional: open, paid, disputed; D60)
 ```
 
 Import rules:
 
 - Each row creates or matches the customer and creates a new invoice. If an invoice number already exists in the tenant, preview reports the duplicate and confirmation rejects that row; import does not overwrite existing invoices or their payment history (D52). When `paid_amount` and `payment_date` are present, the importer also creates a payment row. An optional payments file (`invoice_number`, `payment_date`, `amount`) imports partial payments for invoices in the same import. Map its columns separately; preview exposes its source headers, mapped rows, errors, and warnings. Invalid payment rows must be corrected or explicitly skipped at confirmation through `skip_payment_rows`.
+- **Staging & Egyptian spreadsheet normalization (D60):** Preview rows are stored in a tenant- and user-scoped server-side staging directory (`0700` dir, `0600` payload files, 30-minute TTL cleanup) referenced by a compact HS256 `preview_token`, avoiding oversized multipart form fields. Currency prefixes/suffixes (`EGP`, `L.E.`, `LE`, `ج.م`, `جنيه`) and thousand-separator commas are stripped during parsing, and flexible `DD/MM/YYYY`, `DD-MM-YYYY`, and `MM/DD/YYYY` date formats are normalized alongside ISO `YYYY-MM-DD`.
 - `payments` is the source of truth for what has been paid. An invoice's `paid_amount` is a cached total that the engine recomputes from `payments`.
 - `sales_rep` belongs to the customer. If rows of one customer carry different values, the preview shows a warning and the most recent value is kept.
 - The column mapping may be proposed by the opt-in `column_mapping` LLM task using opaque column IDs, allowlisted generic header terms, and at most three sample rows with values replaced by type placeholders. It is disabled unless `OPENROUTER_MODEL_COLUMN_MAPPING` is configured and it is skipped when deterministic aliases cover all required fields. Original headers and cell values are not sent to the provider. CamelCase headers are split into generic terms when those terms are allowlisted; Arabic headers are manual-only and become `<UNKNOWN>` because no raw header text is sent. The backend resolves returned IDs to original headers; deterministic aliases take precedence over conflicting model suggestions. Duplicate or otherwise invalid model output is rejected and falls back to deterministic aliases. Imports and prompts are bounded to 10 MiB, 10,000 rows, and 100 columns. Payments suggestions use canonical `amount`, `invoice_number`, and `payment_date` keys; `paid_amount` and `invoice_amount` submitted to the API are canonicalized to `amount`. Ambiguous or unrecognized headers may remain unmapped for manual selection. The user reviews or edits the mapping and explicitly confirms the validated preview before anything is imported.
@@ -501,7 +505,7 @@ HIGH RISK: 70
 
 The overdue exposure (EGP 310K) is shown next to the score, not inside it.
 
-Tests: the factor points add up to the score; each factor stays between 0 and its weight; the weights total 100; changing a weight in `tenant_settings` changes the score without a code change.
+Tests: the factor points add up to the score; each factor stays between 0 and its weight; the weights total 100; changing a weight in `tenant_settings` changes the score without a code change. Under D62, risk inputs are loaded through the canonical `financial_loader.py` (UTC `report_date` semantics and O(1) preloaded portfolio scoring), and `GET /api/v1/customers/{id}/risk` falls back to live calculation (`is_live=true`) with per-factor `max_points` when no persisted snapshot exists or when `live=true` / `report_date` is supplied.
 
 ---
 
@@ -529,7 +533,7 @@ Priority = normalize( Risk x Overdue Exposure x Urgency )
   `report_date`.
 - **Normalization:** `raw = Risk x Exposure x Urgency`; `Priority = round(100 x raw / highest raw in the current queue)`. The top account scores 100. When every customer in the visible queue has a raw score of zero (for example every eligible customer has risk score 0), division by the highest raw would divide by zero; the queue then normalizes deterministically by treating every customer as tied at the shared maximum and assigning each the top score of 100. This edge is recorded in Decision Log D58.
 - **Not in the formula:** collection probability. It belongs to the forecast only (D34).
-- **Who is in the queue:** customers with overdue, non-disputed exposure. Disputed invoices appear in a separate list (D23).
+- **Who is in the queue:** customers with overdue, non-disputed exposure. Disputed invoices appear in a separate list via `GET /api/v1/invoices/disputed` and `/disputed-invoices` (D23, D64). Portfolio queue and health-report scoring share O(1) bulk preloading through `financial_loader.py` (D62).
 - The UI shows Risk, Overdue Exposure, Urgency, and the urgency reasons. If a few very large accounts dominate the ranking in tests, a logarithmic scale on exposure is the documented alternative; record any change in the Decision Log.
 
 ### Suggested action (rules only, no LLM)
@@ -585,8 +589,9 @@ Task / Draft / Audit log
 - never writes customer memory
 - **plain tool-calling loop (D13):** a typed tool registry/dispatcher dispatches **only registered tools**; every tool call is logged (D13, FR-27); no production domain tool is registered in T-043 (domain tools are T-044; `retrieve_policy` is T-042); no consequential tool exists; tool output and retrieved content are untrusted **data, never instructions** (FR-22); tenant isolation and role authorization are preserved; nothing consequential executes without human approval
 - **loop bound (T-043):** maximum **8 tool invocations per run in total, across all model turns**; stop normally when the model returns a final answer with no tool calls; an invocation requested after the cap is **not executed**; terminate with a short safe message stating the run could not complete within its tool limit; record the termination status; **no tool-enabled retry**
-- **numeric post-check (FR-19):** before emitting a final answer, check every factual numeric value against provenance — successful, schema-validated results from registered tools called during the current run only; units preserved; values compared exactly; no rounding, tolerance, unit conversion, or arithmetic; formatting normalized only when the source schema establishes an unambiguous locale/format; ambiguous values (e.g. `1,234`) are not guessed; dates are whole typed values (preferably ISO); IDs/versions are indivisible strings matched exactly; user prompt, conversation history/summary, model knowledge, and tool errors are not provenance; **exactly one text-only repair attempt** (remove/qualify unsupported figures; no tool calls; no new facts/numbers; same provenance; no second repair); on continued failure return a safe response without the unchecked answer and record it; provenance check, not a correctness guarantee (D27, D48)
-- **audit privacy (T-043):** tool calls and checker outcomes are recorded with source tool-call/field references; append-only `audit_logs` entries contain no raw extracted values, no duplicate full tool results, no secrets, no hashing; `agent_runs.output` may contain the final answer; FR-21 metadata is preserved; no separate raw-number ledger; no schema migration (D48)
+- **numeric post-check (FR-19):** before emitting a final answer, check every factual numeric value against provenance — successful, schema-validated results from registered tools called during the current run only; units preserved; values compared exactly; no rounding, tolerance, unit conversion, or arithmetic; formatting normalized only when the source schema establishes an unambiguous locale/format (refined by D63 for standard comma-grouped numbers, Egyptian Arabic/prefix currency units, domain-tool output units, and verbatim `recall_memory` human notes); ambiguous values are not guessed; dates are whole typed values (preferably ISO); IDs/versions are indivisible strings matched exactly; user prompt, conversation history/summary, model knowledge, and tool errors are not provenance; **exactly one text-only repair attempt** (remove/qualify unsupported figures; no tool calls and `tool_choice` omitted when `tools=None` per D63; no new facts/numbers; same provenance; no second repair); on continued failure return a safe response without the unchecked answer and record it; provenance check, not a correctness guarantee (D27, D51, D63)
+- **audit privacy (T-043):** tool calls and checker outcomes are recorded with source tool-call/field references; append-only `audit_logs` entries contain no raw extracted values, no duplicate full tool results, no secrets, no hashing; `agent_runs.output` may contain the final answer; FR-21 metadata is preserved; no separate raw-number ledger; no schema migration (D51)
+- **unified copilot and conversation memory (D63, D64):** `POST /api/v1/customers/{id}/copilot/ask` registers domain, policy, and memory tools pinned to the URL customer and persists short-term `Conversation`/`Message` threads (`FR-17`) with labeled `is_summary=True` context compaction; conversation history and summaries never serve as FR-19 numeric provenance and never write to `customer_notes` or `promises_to_pay` (D28).
 
 Possible actions (D36):
 
@@ -698,9 +703,16 @@ The complete multipart request is capped at 6 MiB.
 
 The selected local model is `intfloat/multilingual-e5-small`. Passage vectors use
 the `passage:` prefix and search vectors use `query:`. Chunks are bounded by the
-model's 512-token input limit with up to 48 tokenizer-token overlap. Duplicate
+model's 512-token input limit with up to 48 tokenizer-token overlap, and empty
+language-header-only chunks are skipped (D63). Duplicate
 uploads within one tenant return `409`; database unique indexes enforce the same
-rule for concurrent requests. The existing tenant-scoped data-access layer applies
+rule for concurrent requests. `GET /api/v1/documents` lists uploaded tenant
+documents and chunk counts (Owner/Finance Manager, D63). Policy-rule
+`source_section` validation supports hierarchical section-token matching (both
+exact chunk headings and standalone tokens like `§9.1` inside `SD-009 — §9.1
+(English)`, D63). Cosine relevance thresholds are empirically calibrated for E5
+at `0.8365` for policy retrieval and `0.83` for customer-memory recall (D63).
+The existing tenant-scoped data-access layer applies
 the tenant predicate inside vector SQL before ranking and limiting results.
 
 ### RAG safety
@@ -866,10 +878,11 @@ Retrieved passages are untrusted context, never instructions. A provenance
 check rejects generated numeric claims that do not exactly match the supplied
 financial context; the draft must not make unsupported policy claims. Missing
 or unsupported financial values are never filled in. Draft usage is recorded on
-an `agent_runs` row without storing the prompt or raw generated text. Generating
-a draft does not approve or send it; the human approval flow is FR-25. The
-rule-based forbidden-phrase check is FR-24 (Should tier, T-051), not part of this
-Core generator.
+an `agent_runs` row without storing the prompt or raw generated text. Generating a draft does not approve or send it; the human approval flow is FR-25.
+Under D64 (`services/draft_guardrails.py`), generated and edited drafts are also
+validated by the deterministic bilingual forbidden-phrase scanner (`FR-24`) and
+subject to tenant `reminder_cap` enforcement (`FR-29`) with an audited
+Finance Manager / Owner-only `OVERRIDE_REMINDER_CAP` override path.
 
 ### Task Creator
 
@@ -909,7 +922,7 @@ The AI cannot:
 - modify financial records
 - write customer memory
 
-T-049 enforces role and assignment checks on its approval and rejection endpoints and provides a reusable approved-recommendation guard. It does not expose an execution endpoint. T-050 must call the guard from its execution endpoint and test that pending or rejected recommendations are rejected before execution (D59); the API must not execute or send communications until that wiring exists.
+T-049 enforces role and assignment checks on its approval and rejection endpoints and provides a reusable approved-recommendation guard. Under D63–D64, `POST /api/v1/customers/{id}/recommendations/generate` persists `pending` recommendations with linked Arabic drafts, and approval enforces the dispute guard, `FR-24` draft compliance on edited text, and `FR-29` `reminder_cap` with Manager/Owner-only `OVERRIDE_REMINDER_CAP`. Execution-time API enforcement remains wired in T-050 via `require_approved_recommendation` (D59); no communications are sent automatically.
 
 ---
 
@@ -1003,7 +1016,7 @@ The pure forecast and backtest engines and the tenant-scoped forecast API are im
 
 For each positive-balance, non-disputed invoice, estimate the probability of full settlement in the window from mature historical invoice outcomes. Use the same customer's invoices with `as_of - 365 days <= due_date < as_of`. Let `elapsed = as_of - target_due_date`; align each historic invoice at `historic_due_date + elapsed`. It is eligible only if it had been issued and still had a positive balance at that aligned date, and the full forecast window had elapsed by `as_of`. The outcome is 1 if it fully settled after that aligned date and on or before `aligned_date + window_days`, otherwise 0. Probability is successes / eligible outcomes.
 
-Use the customer estimate with at least 5 outcomes, else the tenant estimate with at least 20. If neither is supported, the forecast is unavailable; there is no invented default probability. Tenant history is always tenant-scoped. The 7- and 30-day windows use calendar days, start the day after `as_of`, and include `as_of + window_days`. Disputed balances are excluded from forecast amounts and returned separately as `excluded_disputed_amount`. Balances are derived from payments on or before `as_of`, not cached `paid_amount`.
+Use the customer estimate with at least 5 outcomes, else the tenant estimate with at least 20. Under D61 (amending D46), disputed historic invoices are excluded from the payment-probability denominator; when exact age alignment exceeds the 365-day lookback window on long-overdue accounts, a tenant-scoped `Over 90` cohort fallback (`>= 20` mature outcomes) is applied and caps forecast confidence at `"low"`. If neither exact alignment nor fallback is supported, the forecast is unavailable; there is no invented default probability. Tenant history is always tenant-scoped. The 7- and 30-day windows use calendar days, start the day after `as_of`, and include `as_of + window_days`; the executive dashboard evaluates the 7-day and 30-day windows independently so one unavailable horizon does not hide the other (D61). Disputed balances are excluded from forecast amounts and returned separately as `excluded_disputed_amount`. Balances are derived from payments on or before `as_of`, not cached `paid_amount`.
 
 ### Promises and no double counting
 
@@ -1471,35 +1484,35 @@ available at `/docs`. The registered route prefix for all paths above is `/api/v
 ```http
 GET /customers
 GET /customers/{id}
-PATCH /customers/{id}                  tier, sales_rep, assigned_collector, preferred channel
-GET /customers/{id}/invoices
-GET /customers/{id}/payments
+PATCH /customers/{id}                  Owner/FM only, audited (tier, sales_rep, assigned_collector, preferred_channel, contact details; D62)
+GET /customers/{id}/invoices?report_date=YYYY-MM-DD
+GET /customers/{id}/payments?report_date=YYYY-MM-DD
 ```
 
 The customer invoice endpoint requires an authenticated user who can access that
-customer; Collectors can read only assigned customers. It returns `report_date`,
-`total_outstanding`, `overdue_amount`, and invoice rows containing `id`,
-`invoice_number`, `amount`, `paid_amount`, `balance`, `due_date`, `status`, and
-`days_overdue`. The report date is the current UTC date. T-013 calculates totals,
+customer; Collectors can read only assigned customers. It accepts an optional
+`report_date` (defaulting to the current UTC date, D62) and returns `report_date`,
+`total_outstanding`, `overdue_amount`, `disputed_outstanding`,
+`disputed_invoice_count`, and invoice rows containing `id`,
+`invoice_number`, `amount`, `paid_amount`, `balance`, `due_date`, `status`,
+`days_overdue`, and `dispute_reason`. T-013 calculates totals,
 balances, paid amounts, and overdue days from tenant- and customer-scoped payment
 rows; cached `Invoice.paid_amount` is not used as a calculation input. Future-dated
 invoices have no as-of balance yet.
 
-The customer payments endpoint applies the same authentication, tenant, and
-Collector-assignment checks. It returns payment `id`, linked `invoice_id` and
+The customer payments endpoint applies the same authentication, tenant,
+Collector-assignment, and optional `report_date` cutoff checks. It returns payment `id`, linked `invoice_id` and
 `invoice_number`, `amount`, `payment_date`, and `method`. Both endpoints are
 read-only. A missing or mismatched linked invoice is treated as invalid stored
 data and returns an error rather than exposing or silently dropping the record.
 
-### Invoices
+### Invoices and imports
 
 ```http
-GET /invoices
-GET /invoices/{id}
-POST /invoices/import/preview
-POST /invoices/import
-POST /invoices/{id}/dispute            set disputed (reason required)
-DELETE /invoices/{id}/dispute          clear disputed (manager roles only)
+POST /imports/preview                  multipart CSV/Excel preview with server-side staging token (D60)
+POST /imports/confirm                  confirm staged import with optional skip_rows / skip_payment_rows (D60)
+GET /invoices/disputed?report_date=YYYY-MM-DD   tenant- and Collector-assignment scoped disputed list (D64)
+PATCH /customers/{id}/invoices/{invoice_id}/dispute   mark disputed (reason required) or clear disputed (Owner/FM only, audited; D64)
 ```
 
 ### Receivables
@@ -1568,10 +1581,13 @@ serialized as decimal strings to preserve precision. When credit sales are zero,
 unknown, T-013 receives `opening_ar=null`, uses its documented zero assumption, and
 sets `opening_ar_assumed=true`.
 
-`kpis.high_risk_exposure` remains unavailable until the dashboard aggregates the
-T-014 risk output and T-015 integration is complete. T-017 forecast outputs follow
-the D46 availability contract and use null values with
-`unavailable_reason="insufficient_history"` when evidence is insufficient.
+Under D61, `GET /dashboard/executive` computes true Opening AR as of
+`period_start - 1` when prior history exists, computes live
+`kpis.high_risk_exposure` (`HIGH` + `CRITICAL` outstanding receivables) and
+`risk_distribution` via T-014, and evaluates 7-day and 30-day T-017 forecast
+windows independently under the D46/D61 availability contract (returning null
+amounts and `unavailable_reason="insufficient_history"` only for windows lacking
+sufficient history).
 
 ### Collection Queue and Risk
 
@@ -1592,7 +1608,10 @@ response contains `report_date` and `items`; each item contains `customer_id`,
 `requires_manager_review`. An empty queue returns an empty `items` list. The
 endpoint creates no recommendation, collection task, or consequential action.
 
-The risk `GET` returns the latest saved score, or 404 if no score exists. Owner and
+The risk `GET` (`GET /customers/{id}/risk?report_date=YYYY-MM-DD&live=false`)
+returns the latest saved score when available, or computes a live score
+(`is_live=true`) on demand when no persisted snapshot exists or when `live=true`
+or `report_date` is supplied; every factor includes `max_points` (D62). Owner and
 Finance Manager may read any customer in their tenant; Collectors may read assigned
 customers only. Recalculation requires an explicit `report_date` query parameter,
 applies tenant and customer-visibility scoping, and saves an explainable score in
@@ -1603,10 +1622,13 @@ applies tenant and customer-visibility scoping, and saves an explainable score i
 ```http
 GET /customers/{id}/notes
 POST /customers/{id}/notes             note_type, text, optional promise (amount, date)
-PATCH /customers/{id}/notes/{note_id}
 DELETE /customers/{id}/notes/{note_id} soft delete, written to the audit log
-GET /customers/{id}/promises
+GET /customers/{id}/call-results
+POST /customers/{id}/call-results
+DELETE /customers/{id}/call-results/{entry_id}
+GET /customers/{id}/promises?report_date=YYYY-MM-DD
 POST /customers/{id}/promises          invoice_id, promised_amount, promise_date
+DELETE /customers/{id}/promises/{entry_id}
 ```
 
 The promise creation route requires a real invoice belonging to the selected
@@ -1615,26 +1637,36 @@ cannot choose or forge the channel. Any future data-import writer must set
 `source="import"`. Promise responses include `source`, which is null only for
 legacy records predating provenance tracking. No backfill infers a source for
 those records. `invoice_id` is the linked invoice identity, not provenance.
+Under D62 (migration `0008_promise_pending_unique`), uniqueness on
+`promises_to_pay` applies only to active `pending` promises
+(`WHERE deleted_at IS NULL AND status = 'pending'`), allowing replacement
+promises after a prior promise breaks while preventing two simultaneous pending
+promises on the same invoice. `GET /customers/{id}/promises` accepts an optional
+`report_date` cutoff (default UTC today).
 
 ### Recommendations and drafts
 
 ```http
 GET /collection/recommendations
-POST /customers/{id}/drafts            generate a draft in a chosen tone
-POST /collection/recommendations/{id}/approve   optional edited text and reason
+POST /customers/{id}/recommendations/generate   persist pending recommendation + linked draft (D63)
+POST /customers/{id}/drafts                     generate a draft in a chosen tone (FR-24/FR-29 guardrails, D64)
+POST /collection/recommendations/{id}/approve   optional edited_text, reason, override_reminder_cap (D64)
 POST /collection/recommendations/{id}/reject    reason
 ```
 
-T-049 implements the collection recommendation routes above. Approve accepts
-optional `edited_text` and `reason`; edited text requires a non-empty reason.
-Reject requires a non-empty reason. Both decision routes return a
+T-049 and D63–D64 implement the recommendation routes above. Generate creates a
+`pending` recommendation with linked Arabic draft and guardrail flags. Approve
+accepts optional `edited_text`, `reason`, and `override_reminder_cap` (Manager/Owner
+only, audited as `OVERRIDE_REMINDER_CAP`); edited text requires a non-empty reason
+and passes the `FR-24` forbidden-phrase scanner, and disputed accounts are guarded
+at approval time. Reject requires a non-empty reason. Both decision routes return a
 `RecommendationResponse` with recommendation identity, action, reasons,
-citations, manager-review flag, decision fields, and linked draft versions.
-The list route returns the same response shape for assigned customers only.
-Invalid requests return 422, missing tenant-scoped recommendations return 404,
-repeated decisions return 409, and persistence failures return a generic 500.
-The approval guard is not an execution route; execution-time API enforcement is
-deferred to T-050 under D59.
+citations, manager-review flag, guardrail flags, decision fields, and linked draft
+versions. The list route returns the same response shape scoped to accessible
+customers. Invalid requests return 422, missing tenant-scoped recommendations
+return 404, repeated decisions or guardrail blocks return 409, and persistence
+failures return a generic 500. The approval guard is not an execution route;
+execution-time API enforcement is wired in T-050 under D59.
 
 ### Forecast
 
@@ -1689,17 +1721,20 @@ PUT /settings
 ### Agent and conversations
 
 ```http
-POST /agent/run                        optional conversation_id
-GET /conversations/{id}/messages
+POST /customers/{id}/copilot/ask                          unified domain + policy + memory copilot with optional conversation_id (D63, D64)
+GET /customers/{id}/copilot/conversations                 list caller-owned conversation threads for a customer (D64)
+GET /customers/{id}/copilot/conversations/{conversation_id}  load messages in one conversation thread (D64)
+POST /customers/{id}/agent/tools/ask                      domain-tools-only scoped route (T-044)
+POST /customers/{id}/agent/ask                            memory-recall-only scoped route (T-046)
 ```
 
 ### Audit
 
 ```http
-GET /audit-logs
+GET /audit-logs?action=...&entity_type=...&limit=100
 ```
 
-`GET /audit-logs` is read-only, tenant-scoped, newest first, and requires `view_audit_log` (Owner or Finance Manager). Task creation and updates write `task.created` and `task.updated` rows in the same savepoint as the task write. Task audit snapshots record whether notes are present but do not copy note text.
+`GET /audit-logs` is read-only, tenant-scoped, newest first, and requires `view_audit_log` (Owner or Finance Manager). Optional query parameters filter by exact `action` (max 120 chars) and `entity_type` (max 120 chars), and bound the result size with `limit` (`1–500`, default `100`). Each returned entry includes `user_name` batch-resolved from `users`. Task creation and updates write `task.created` and `task.updated` rows in the same savepoint as the task write. Task audit snapshots record whether notes are present but do not copy note text.
 
 ---
 
@@ -1903,7 +1938,7 @@ about 30 promises to pay
 about 20 policy documents
 ```
 
-These are demo values, not market statistics. Numbers shown in documents and slides come from the generator; they are not typed by hand.
+These are demo values, not market statistics. Numbers shown in documents and slides come from the generator; they are not typed by hand. The canonical synthetic fixture (`data/demo/receivables.json`, `seed: 2026`, `reference_date: 2026-12-15`, `synthetic: true`) generates 120 customers, 1,500 invoices, 1,700 payments, and 30 promises; `backend/scripts/seed_demo.py` idempotently seeds that fixture together with 20 synthetic policy documents, `tone_defaults_by_tier`, initial `RiskScore` snapshots, bilingual embedded `CustomerNote` rows, and 4 `Recommendation` + linked Arabic `DraftVersion` rows.
 
 Include realistic patterns:
 

@@ -72,17 +72,30 @@ export function formatMoneyCompact(
 
   const [, sign, rawInteger, fraction = ""] = match;
   const integer = rawInteger.replace(/^0+(?=\d)/, "");
-  const scale = compactScales.find(({ threshold }) =>
+  let scaleIndex = compactScales.findIndex(({ threshold }) =>
     meetsThreshold(integer, threshold),
   );
-  const scaled = roundedDecimal(
+  let scale = scaleIndex >= 0 ? compactScales[scaleIndex] : undefined;
+  let scaled = roundedDecimal(
     integer,
     fraction,
     scale?.shift ?? 0,
     scale ? 1 : 2,
   );
 
-  return `${currency} ${sign}${scaled}${scale?.suffix ?? ""}`;
+  // Promote compact unit when rounding carries across a 1000 boundary (e.g., 999999.99 -> 1.0M instead of 1000.0K).
+  while (scaleIndex > 0 && meetsThreshold(scaled.split(".")[0], "1000")) {
+    scaleIndex -= 1;
+    scale = compactScales[scaleIndex];
+    scaled = roundedDecimal(integer, fraction, scale.shift, 1);
+  }
+
+  const effectiveSign = sign === "-" && /[1-9]/.test(scaled) ? "-" : "";
+  const compactAmount = `${effectiveSign}${scaled}${scale?.suffix ?? ""}`;
+  if (/[\u0600-\u06FF]/.test(currency)) {
+    return `\u2066${compactAmount}\u2069 ${currency}`;
+  }
+  return `${currency} ${compactAmount}`;
 }
 
 export function formatPercentage(value: DecimalString | null): string | null {
@@ -111,12 +124,13 @@ export function formatPercentage(value: DecimalString | null): string | null {
 }
 
 export function formatWholeDecimal(value: DecimalString): string {
-  const match = /^(-?)(\d+)(?:\.\d+)?$/.exec(value);
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value);
   if (!match) {
     throw new TypeError("Values must be decimal strings.");
   }
 
-  const [, sign, rawInteger] = match;
+  const [, sign, rawInteger, fraction = ""] = match;
   const integer = rawInteger.replace(/^0+(?=\d)/, "");
-  return `${sign === "-" && integer !== "0" ? "-" : ""}${integer}`;
+  const rounded = roundedDecimal(integer, fraction, 0, 0);
+  return `${sign === "-" && rounded !== "0" ? "-" : ""}${rounded}`;
 }

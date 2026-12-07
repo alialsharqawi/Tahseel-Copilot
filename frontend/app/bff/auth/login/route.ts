@@ -1,6 +1,7 @@
-﻿import { randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
+import { shouldUseSecureCookies } from "../../../lib/auth";
 import { fetchBackend } from "../../../lib/backend";
 import { isAllowedOrigin } from "../../../lib/origins";
 
@@ -101,7 +102,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const csrfToken = randomBytes(32).toString("hex");
-  const secure = process.env.NODE_ENV === "production";
+  const secure = shouldUseSecureCookies(request);
 
   const response = NextResponse.json(
     {

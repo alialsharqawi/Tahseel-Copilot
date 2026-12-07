@@ -13,7 +13,7 @@ from auth.dependencies import (
     get_tenant_access,
 )
 from auth.permissions import Role
-from db.models import AgentRun, AuditLog, CollectionTask, Recommendation
+from db.models import AgentRun, AuditLog, CollectionTask, Recommendation, User
 from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
@@ -184,6 +184,28 @@ def test_create_task_uses_high_priority_for_manager_review(
     assert body["priority"] == "HIGH"
 
 
+def test_create_task_supports_collector_override_and_finance_manager_creator(
+    task_api: tuple[TestClient, InMemorySession, dict[str, object]],
+) -> None:
+    client, fake_db, data = task_api
+    recommendation = _seed_recommendation(fake_db, data)
+
+    body = _create_task(
+        client,
+        fake_db,
+        data,
+        recommendation,
+        actor="manager_a",
+        assigned_to=str(data["collector_a2"].id),
+    )
+
+    assert body["assigned_to"] == str(data["collector_a2"].id)
+    assert body["created_by"] == str(data["manager_a"].id)
+
+    audits = fake_db.tables[AuditLog]
+    assert audits[-1].user_id == data["manager_a"].id
+
+
 def test_create_task_allows_edited_recommendation(
     task_api: tuple[TestClient, InMemorySession, dict[str, object]],
 ) -> None:
@@ -295,6 +317,20 @@ def test_create_task_validates_assignee_and_server_derived_fields(
     )
     assert unknown_user.status_code == 422
 
+    collector_b = User(
+        tenant_id=data["tenant_b"].id,
+        name="Collector B1",
+        email="collector.b1@example.synthetic",
+        password_hash="synthetic-test-hash",
+        role=Role.COLLECTOR.value,
+    )
+    fake_db.add(collector_b)
+    cross_tenant_collector = client.post(
+        "/api/v1/tasks",
+        json=_create_payload(recommendation, assigned_to=str(collector_b.id)),
+    )
+    assert cross_tenant_collector.status_code == 422
+
     forged_customer = client.post(
         "/api/v1/tasks",
         json=_create_payload(recommendation, customer_id=str(data["cust_a2"].id)),
@@ -405,11 +441,31 @@ def test_collector_can_update_only_own_task_status_and_notes(
     assert other_task.status_code == 403
 
     _use_actor(fake_db, data, "collector_a1")
-    priority_change = client.patch(
-        f"/api/v1/tasks/{created['id']}",
-        json={"priority": "HIGH"},
+    for forbidden_payload in (
+        {"priority": "HIGH"},
+        {"assigned_to": str(data["collector_a2"].id)},
+        {"due_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()},
+    ):
+        forbidden_change = client.patch(
+            f"/api/v1/tasks/{created['id']}",
+            json=forbidden_payload,
+        )
+        assert forbidden_change.status_code == 403
+
+    assert (
+        client.patch(
+            f"/api/v1/tasks/{created['id']}",
+            json={},
+        ).status_code
+        == 422
     )
-    assert priority_change.status_code == 403
+    assert (
+        client.patch(
+            f"/api/v1/tasks/{created['id']}",
+            json={"status": None},
+        ).status_code
+        == 422
+    )
 
     own_update = client.patch(
         f"/api/v1/tasks/{created['id']}",
@@ -471,9 +527,93 @@ def test_audit_log_api_is_manager_only_and_tenant_scoped(
     assert manager_logs.status_code == 200, manager_logs.text
     assert [event["entity_id"] for event in manager_logs.json()] == [created["id"]]
     assert manager_logs.json()[0]["action"] == "task.created"
+    assert manager_logs.json()[0]["user_name"] == "Owner A"
 
     _use_actor(fake_db, data, "owner_b")
     assert client.get("/api/v1/audit-logs").json() == []
+
+
+def test_audit_log_api_filters_limits_and_resolves_user_names(
+    task_api: tuple[TestClient, InMemorySession, dict[str, object]],
+) -> None:
+    client, fake_db, data = task_api
+    recommendation = _seed_recommendation(fake_db, data)
+    created = _create_task(client, fake_db, data, recommendation, actor="owner_a")
+
+    _use_actor(fake_db, data, "manager_a")
+    updated = client.patch(
+        f"/api/v1/tasks/{created['id']}",
+        json={"status": "done"},
+    )
+    assert updated.status_code == 200, updated.text
+
+    extra_audit = AuditLog(
+        tenant_id=data["tenant_a"].id,
+        user_id=data["manager_a"].id,
+        action="recommendation.approved",
+        entity_type="recommendation",
+        entity_id=str(recommendation.id),
+        before=None,
+        after={"status": "approved"},
+    )
+    fake_db.add(extra_audit)
+
+    # Set distinct created_at timestamps so ordering and limit=1 are deterministic.
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    tenant_a_audits = [
+        entry
+        for entry in fake_db.tables[AuditLog]
+        if entry.tenant_id == data["tenant_a"].id
+    ]
+    for offset, entry in enumerate(tenant_a_audits):
+        entry.created_at = t0 + timedelta(minutes=offset)
+
+    filtered_action = client.get("/api/v1/audit-logs?action=%20task.updated%20")
+    assert filtered_action.status_code == 200, filtered_action.text
+    assert len(filtered_action.json()) == 1
+    assert filtered_action.json()[0]["action"] == "task.updated"
+    assert filtered_action.json()[0]["user_name"] == "Manager A"
+
+    filtered_entity = client.get("/api/v1/audit-logs?entity_type=recommendation")
+    assert filtered_entity.status_code == 200, filtered_entity.text
+    assert [row["action"] for row in filtered_entity.json()] == [
+        "recommendation.approved"
+    ]
+    assert filtered_entity.json()[0]["user_name"] == "Manager A"
+
+    combined = client.get("/api/v1/audit-logs?action=task.created&entity_type=task")
+    assert combined.status_code == 200, combined.text
+    assert len(combined.json()) == 1
+    assert combined.json()[0]["user_name"] == "Owner A"
+
+    limited = client.get("/api/v1/audit-logs?limit=1")
+    assert limited.status_code == 200, limited.text
+    assert [row["action"] for row in limited.json()] == ["recommendation.approved"]
+
+    assert client.get("/api/v1/audit-logs?limit=0").status_code == 422
+    assert client.get("/api/v1/audit-logs?limit=501").status_code == 422
+
+
+def test_task_api_rolls_back_session_on_error_responses(
+    task_api: tuple[TestClient, InMemorySession, dict[str, object]],
+) -> None:
+    client, fake_db, data = task_api
+    recommendation = _seed_recommendation(fake_db, data)
+    created = _create_task(client, fake_db, data, recommendation)
+
+    rollbacks_before = fake_db.rollbacks
+    _use_actor(fake_db, data, "owner_a")
+    duplicate = client.post("/api/v1/tasks", json=_create_payload(recommendation))
+    assert duplicate.status_code == 409
+    assert fake_db.rollbacks == rollbacks_before + 1
+
+    _use_actor(fake_db, data, "collector_a1")
+    forbidden_patch = client.patch(
+        f"/api/v1/tasks/{created['id']}",
+        json={"assigned_to": str(data["collector_a2"].id)},
+    )
+    assert forbidden_patch.status_code == 403
+    assert fake_db.rollbacks == rollbacks_before + 2
 
 
 def test_audit_failure_rolls_back_task_creation() -> None:

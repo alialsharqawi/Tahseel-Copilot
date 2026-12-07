@@ -9,12 +9,13 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from auth.dependencies import AuthenticatedUser
+from auth.dependencies import AuthenticatedUser, get_current_user, get_tenant_access
 from auth.permissions import Role
 from db.models import (
     AgentRun,
@@ -25,7 +26,9 @@ from db.models import (
     Tenant,
     User,
 )
+from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
+from main import app
 from services.recommendations import RecommendationUnavailableError
 from services.tasks import TaskForbiddenError, TaskService, TaskUnavailableError
 
@@ -482,3 +485,103 @@ def test_tenant_isolation_and_collector_ownership(
 
         assert updated.status == "done"
         assert updated.notes == "Completed by owner collector"
+
+
+def test_audit_logs_api_postgres_ordering_filtering_limit_and_user_names(
+    postgres_engine: Engine,
+    task_context: SimpleNamespace,
+) -> None:
+    base_time = datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc)
+    with Session(postgres_engine) as session:
+        session.add_all(
+            [
+                AuditLog(
+                    tenant_id=task_context.tenant_a_id,
+                    user_id=task_context.owner_a_id,
+                    action="task.created",
+                    entity_type="task",
+                    entity_id="pg-1",
+                    before=None,
+                    after={"status": "pending"},
+                    created_at=base_time,
+                ),
+                AuditLog(
+                    tenant_id=task_context.tenant_a_id,
+                    user_id=task_context.manager_a_id,
+                    action="task.updated",
+                    entity_type="task",
+                    entity_id="pg-1",
+                    before={"status": "pending"},
+                    after={"status": "done"},
+                    created_at=base_time + timedelta(minutes=1),
+                ),
+                AuditLog(
+                    tenant_id=task_context.tenant_a_id,
+                    user_id=task_context.manager_a_id,
+                    action="recommendation.approved",
+                    entity_type="recommendation",
+                    entity_id="pg-rec-1",
+                    before=None,
+                    after={"status": "approved"},
+                    created_at=base_time + timedelta(minutes=2),
+                ),
+                AuditLog(
+                    tenant_id=task_context.tenant_b_id,
+                    user_id=task_context.owner_b_id,
+                    action="task.created",
+                    entity_type="task",
+                    entity_id="pg-b-secret",
+                    before=None,
+                    after={"status": "pending"},
+                    created_at=base_time + timedelta(minutes=3),
+                ),
+            ]
+        )
+        session.commit()
+
+    with Session(postgres_engine) as session:
+        access_a = TenantScopedDataAccess(
+            session,
+            TenantContext(task_context.tenant_a_id),
+        )
+        manager = _actor(task_context, "manager_a", Role.FINANCE_MANAGER)
+        app.dependency_overrides[get_current_user] = lambda: manager
+        app.dependency_overrides[get_tenant_access] = lambda: access_a
+        app.dependency_overrides[get_db] = lambda: session
+        try:
+            with TestClient(app) as client:
+                all_logs = client.get("/api/v1/audit-logs")
+                assert all_logs.status_code == 200, all_logs.text
+                rows = all_logs.json()
+                assert [row["action"] for row in rows] == [
+                    "recommendation.approved",
+                    "task.updated",
+                    "task.created",
+                ]
+                assert [row["user_name"] for row in rows] == [
+                    "T050 Manager",
+                    "T050 Manager",
+                    "T050 Owner",
+                ]
+                assert "pg-b-secret" not in all_logs.text
+
+                limited = client.get("/api/v1/audit-logs?limit=2")
+                assert limited.status_code == 200, limited.text
+                assert [row["action"] for row in limited.json()] == [
+                    "recommendation.approved",
+                    "task.updated",
+                ]
+
+                by_action = client.get("/api/v1/audit-logs?action=task.updated")
+                assert by_action.status_code == 200, by_action.text
+                assert len(by_action.json()) == 1
+                assert by_action.json()[0]["entity_id"] == "pg-1"
+
+                by_entity = client.get("/api/v1/audit-logs?entity_type=task&limit=1")
+                assert by_entity.status_code == 200, by_entity.text
+                assert [row["action"] for row in by_entity.json()] == ["task.updated"]
+
+                assert client.get("/api/v1/audit-logs?limit=0").status_code == 422
+                assert client.get("/api/v1/audit-logs?limit=501").status_code == 422
+        finally:
+            app.dependency_overrides.clear()

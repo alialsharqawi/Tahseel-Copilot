@@ -65,14 +65,16 @@ sixty seventy eighty ninety hundred thousand million billion trillion first
 second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth
 thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth
 twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth
-hundredth thousandth millionth half quarter couple couples dozen dozens score
-scores صفر واحد واحدة واحده احد أحد اثنان اثنتان اثنين اثنتين اثنا اثنتا اتنين
+hundredth thousandth millionth half quarter couple couples dozen dozens
+صفر واحد واحدة واحده اثنان اثنتان اثنين اثنتين اثنا اثنتا اتنين
 اتنتين ثلاث ثلاثة ثلاثه تلات تلاتة أربعة اربعة أربعه اربعه أربع اربع خمسة
 خمسه خمس ستة سته ست سبعة سبعه سبع ثمانية تمانيه ثمانيه ثمان تسعة تسعه تسع
 عشرة عشره عشر عشرون عشرين ثلاثون ثلاثين أربعون اربعون أربعين اربعين خمسون
 خمسين ستون ستين سبعون سبعين ثمانون ثمانين تسعون تسعين مئة مائة مئات ألف آلاف
-مليون ملايين مليار مليارات نصف نص ربع دزينة
+مليون ملايين مليار مليارات نصف ربع دزينة
 """
+# Non-monetary Arabic courtesy idioms where "ألف" is a polite greeting, not a quantity.
+_ARABIC_COURTESY_IDIOM_RE = re.compile(r"(?<!\w)ألف\s+(?:شكر|مبروك|سلامة|تحية)(?!\w)")
 _NUMBER_WORD_RE = re.compile(
     r"(?<!\w)(?:"
     + "|".join(
@@ -90,6 +92,8 @@ _NON_ISO_DATE_RE = re.compile(
 # no unit conversion is ever performed). Lower-cased canonical form.
 _UNIT_WORDS = (
     "egp",
+    "l.e.",
+    "l.e",
     "le",
     "usd",
     "eur",
@@ -116,13 +120,20 @@ _UNIT_WORDS = (
     "litre",
     "litres",
     "ml",
+    "ج.م.",
     "ج.م",
-    "جنيه",
+    "جنيهات",
+    "جنيهاً",
     "جنيها",
+    "جنيه",
+    "جنية",
     "day",
     "days",
+    "يومًا",
+    "يوما",
     "يوم",
     "أيام",
+    "ايام",
     "week",
     "weeks",
     "month",
@@ -134,17 +145,62 @@ _UNIT_WORDS = (
     "ساعة",
     "ساعات",
 )
-_UNIT_WORDS_ASCII = tuple(u for u in _UNIT_WORDS if u.isascii())
-_UNIT_WORDS_ARABIC = tuple(u for u in _UNIT_WORDS if not u.isascii())
+_PREFIX_CURRENCY_ASCII = ("egp", "l.e.", "l.e", "le", "usd", "eur", "sar", "aed", "gbp")
+_PREFIX_CURRENCY_ARABIC = ("ج.م.", "ج.م")
+_UNIT_WORDS_ASCII = tuple(
+    sorted((u for u in _UNIT_WORDS if u.isascii()), key=len, reverse=True)
+)
+_UNIT_WORDS_ARABIC = tuple(
+    sorted((u for u in _UNIT_WORDS if not u.isascii()), key=len, reverse=True)
+)
 _UNIT_RE = re.compile(
-    r"\s*(" + "|".join(re.escape(u) for u in _UNIT_WORDS_ASCII) + r")\b",
+    r"\s*(" + "|".join(re.escape(u) for u in _UNIT_WORDS_ASCII) + r")(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
 _UNIT_RE_ARABIC = (
-    re.compile(r"\s*(" + "|".join(re.escape(u) for u in _UNIT_WORDS_ARABIC) + r")")
+    re.compile(
+        r"\s*(" + "|".join(re.escape(u) for u in _UNIT_WORDS_ARABIC) + r")(?![\w])"
+    )
     if _UNIT_WORDS_ARABIC
     else None
 )
+_PREFIX_UNIT_RE = re.compile(
+    r"(?<![A-Za-z0-9_])("
+    + "|".join(
+        re.escape(u) for u in sorted(_PREFIX_CURRENCY_ASCII, key=len, reverse=True)
+    )
+    + r")\s*$",
+    re.IGNORECASE,
+)
+_PREFIX_UNIT_RE_ARABIC = re.compile(
+    r"(?<!\w)("
+    + "|".join(
+        re.escape(u) for u in sorted(_PREFIX_CURRENCY_ARABIC, key=len, reverse=True)
+    )
+    + r")\s*$"
+)
+_UNIT_CANONICAL_ALIASES: dict[str, str] = {
+    "egp": "egp",
+    "le": "egp",
+    "l.e": "egp",
+    "l.e.": "egp",
+    "ج.م": "egp",
+    "ج.م.": "egp",
+    "جنيه": "egp",
+    "جنية": "egp",
+    "جنيها": "egp",
+    "جنيهاً": "egp",
+    "جنيهات": "egp",
+    "day": "days",
+    "days": "days",
+    "يوم": "days",
+    "يوما": "days",
+    "يومًا": "days",
+    "أيام": "days",
+    "ايام": "days",
+}
+# Standard Western comma-thousands grouping (e.g., 1,234 / 1,234.56 / 50,000 / 1,250,000.00).
+_STANDARD_COMMA_GROUPED_RE = re.compile(r"^\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
 # Markdown list-numbering syntax at line start; the only ignored syntax.
 _MD_LIST_RE = re.compile(r"(?m)^\s*\d+[.)]\s+")
 
@@ -269,17 +325,19 @@ def _classify_numeric_token(raw: str) -> tuple[str | None, str | None, str]:
     has_comma = "," in body
     has_dot = "." in body
 
-    # Plain canonical forms only. Any grouping/decimal ambiguity is not guessed.
+    # Plain canonical forms and unambiguous standard comma-thousands grouping
+    # (e.g., 1,234 / 1,234.56 / 50,000 / 1,250,000.00).
     if not has_comma and not has_dot:
         value = _canonical_decimal(sign + body)
         if value is None:
             return None, "not_a_number", token
         return _canonical_decimal_str(value), None, token
-    if has_comma and has_dot:
-        # e.g. 1,234.56 / 1.234,56: ambiguous grouping+decimal mix; do not guess.
-        return None, "ambiguous_format", token
     if has_comma:
-        # `1,234` etc.: ambiguous (grouping vs decimal); do not guess.
+        if _STANDARD_COMMA_GROUPED_RE.fullmatch(body):
+            value = _canonical_decimal(sign + body.replace(",", ""))
+            if value is not None:
+                return _canonical_decimal_str(value), None, token
+        # e.g. 1.234,56 / 12,34 / 1,23: ambiguous grouping/decimal; do not guess.
         return None, "ambiguous_format", token
     # single-dot forms like 1.234: canonical JSON decimal, no grouping guessing
     value = _canonical_decimal(sign + body)
@@ -361,6 +419,9 @@ def extract_numbers(text: str) -> list[tuple[str, str, str | None, str | None]]:
         extracted.append((match.group(0), KIND_DATE, None, None))
     working = _NON_ISO_DATE_RE.sub(_shield, working)
 
+    # Shield non-monetary Arabic courtesy idioms (e.g. "ألف شكر") before number-word scan.
+    working = _ARABIC_COURTESY_IDIOM_RE.sub(_shield, working)
+
     # Number words cannot be matched safely without a locale-aware parser.
     # Keep them visible to the post-check so they fail closed instead of
     # escaping provenance verification.
@@ -377,6 +438,7 @@ def extract_numbers(text: str) -> list[tuple[str, str, str | None, str | None]]:
         if not raw_token or raw_token in {"+", "-"}:
             continue
         rest = working[match.end() :]
+        before = working[: match.start()]
         kind = KIND_NUMBER
         unit: str | None = None
         if _PERCENT_RE.match(rest):
@@ -388,6 +450,12 @@ def extract_numbers(text: str) -> list[tuple[str, str, str | None, str | None]]:
             )
             if unit_match:
                 unit = _canonical_unit(unit_match.group(1))
+            else:
+                prefix_match = _PREFIX_UNIT_RE.search(
+                    before
+                ) or _PREFIX_UNIT_RE_ARABIC.search(before)
+                if prefix_match:
+                    unit = _canonical_unit(prefix_match.group(1))
         normalized, _reason, _canon = _classify_numeric_token(raw_token)
         raw = raw_token + ("%" if kind == KIND_PERCENTAGE else "")
         extracted.append((raw, kind, unit, normalized))
@@ -395,7 +463,8 @@ def extract_numbers(text: str) -> list[tuple[str, str, str | None, str | None]]:
 
 
 def _canonical_unit(unit: str) -> str:
-    return unit.strip().lower()
+    lowered = unit.strip().lower()
+    return _UNIT_CANONICAL_ALIASES.get(lowered, lowered)
 
 
 # strict full ISO date-time (supported structure); ranges validated by datetime
@@ -500,11 +569,14 @@ def provenance_from_result(
                     "_id",
                     "_ids",
                     "_number",
+                    "_numbers",
                     "_no",
                     "_code",
                     "_sku",
                     "_ref",
                     "_reference",
+                    "_key",
+                    "_keys",
                 )
             )
         )
