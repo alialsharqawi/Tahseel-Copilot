@@ -198,6 +198,23 @@ export const dictionaries = {
     "auth.login.tenantId": "Tenant ID (if needed)",
     "auth.login.submit": "Sign in",
     "auth.login.submitting": "Signing in...",
+    "auth.login.formTitle": "Account sign in",
+    "auth.login.emailPlaceholder": "name@company.com",
+    "auth.login.passwordPlaceholder": "Enter your password",
+    "auth.login.tenantPlaceholder": "Optional workspace ID",
+    "auth.login.tenantHint":
+      "Leave blank unless your email belongs to more than one organization.",
+    "auth.login.showPassword": "Show",
+    "auth.login.hidePassword": "Hide",
+    "auth.login.showPasswordLabel": "Show password",
+    "auth.login.hidePasswordLabel": "Hide password",
+    "auth.login.highlight1":
+      "Deterministic EGP aging, risk, and cash-flow calculations",
+    "auth.login.highlight2":
+      "Policy-grounded outreach drafts with human approval",
+    "auth.login.highlight3": "Full bilingual Arabic and English workspace",
+    "auth.login.roleNotice":
+      "Role-based access for Owner, Finance Manager, and Collector.",
     "auth.logout": "Sign out",
     "auth.logout.submitting": "Signing out...",
     "auth.session.loading": "Checking your session...",
@@ -1287,6 +1304,23 @@ export const dictionaries = {
     "auth.login.tenantId": "معرّف المؤسسة (عند الحاجة)",
     "auth.login.submit": "تسجيل الدخول",
     "auth.login.submitting": "جارٍ تسجيل الدخول...",
+    "auth.login.formTitle": "بيانات الدخول",
+    "auth.login.emailPlaceholder": "name@company.com",
+    "auth.login.passwordPlaceholder": "أدخل كلمة المرور",
+    "auth.login.tenantPlaceholder": "معرّف المؤسسة (اختياري)",
+    "auth.login.tenantHint":
+      "اتركه فارغاً ما لم يكن بريدك مسجلاً في أكثر من مؤسسة.",
+    "auth.login.showPassword": "إظهار",
+    "auth.login.hidePassword": "إخفاء",
+    "auth.login.showPasswordLabel": "إظهار كلمة المرور",
+    "auth.login.hidePasswordLabel": "إخفاء كلمة المرور",
+    "auth.login.highlight1":
+      "حسابات دقيقة لأعمار الديون والمخاطر والتدفق النقدي بالجنيه المصري",
+    "auth.login.highlight2":
+      "مسودات تواصل مستندة لسياسات الشركة بموافقة بشرية قبل التنفيذ",
+    "auth.login.highlight3": "بيئة عمل متكاملة باللغتين العربية والإنجليزية",
+    "auth.login.roleNotice":
+      "صلاحيات مخصصة للمالك والمدير المالي والمحصّل.",
     "auth.logout": "تسجيل الخروج",
     "auth.logout.submitting": "جارٍ تسجيل الخروج...",
     "auth.session.loading": "جارٍ التحقق من جلستك...",
