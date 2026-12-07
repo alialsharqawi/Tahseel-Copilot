@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -37,6 +38,7 @@ from services.embeddings import (
     MultilingualEmbeddingService,
     get_embedding_service,
 )
+from services.financial_loader import resolve_user_names
 from services.memory_retrieval import recall_memory
 from services.agent_orchestrator import run_agent
 from services.llm_client import LLMClient, LLMConfigurationError
@@ -87,7 +89,9 @@ def create_note(
             status_code=500,
             detail="The customer memory entry could not be created.",
         ) from exc
-    return CustomerNoteResponse.model_validate(record)
+    return CustomerNoteResponse.model_validate(record).model_copy(
+        update={"author_name": current_user.name}
+    )
 
 
 @router.get("/{customer_id}/notes", response_model=list[CustomerNoteResponse])
@@ -99,7 +103,13 @@ def list_notes(
 ) -> list[CustomerNoteResponse]:
     get_accessible_customer(access, current_user, customer_id)
     records = _memory_service(access, db).list_notes(customer_id)
-    return [CustomerNoteResponse.model_validate(record) for record in records]
+    author_names = resolve_user_names(access, (record.author_id for record in records))
+    return [
+        CustomerNoteResponse.model_validate(record).model_copy(
+            update={"author_name": author_names.get(record.author_id)}
+        )
+        for record in records
+    ]
 
 
 @router.post(
@@ -138,7 +148,9 @@ def create_call_result(
             status_code=500,
             detail="The call result could not be created.",
         ) from exc
-    return CustomerNoteResponse.model_validate(record)
+    return CustomerNoteResponse.model_validate(record).model_copy(
+        update={"author_name": current_user.name}
+    )
 
 
 @router.post(
@@ -175,7 +187,7 @@ async def ask_agent_about_customer_memory(
     db: Session = Depends(get_db),
     embeddings: MultilingualEmbeddingService = Depends(get_embedding_service),
 ) -> CustomerAgentAnswerResponse:
-    get_accessible_customer(access, current_user, customer_id)
+    customer = get_accessible_customer(access, current_user, customer_id)
     registry = ToolRegistry()
     register_memory_tool(registry, embeddings, allowed_customer_id=customer_id)
     try:
@@ -187,6 +199,8 @@ async def ask_agent_about_customer_memory(
                 user=current_user,
                 question=payload.query,
                 language=payload.language,
+                customer_id=customer_id,
+                customer_name=getattr(customer, "name", None),
                 required_tool_name="recall_memory",
                 required_tool_customer_id=customer_id,
             )
@@ -233,7 +247,13 @@ def list_call_results(
         CustomerNote.customer_id == customer_id,
         CustomerNote.note_type == "call_outcome",
     )
-    return [CustomerNoteResponse.model_validate(record) for record in records]
+    author_names = resolve_user_names(access, (record.author_id for record in records))
+    return [
+        CustomerNoteResponse.model_validate(record).model_copy(
+            update={"author_name": author_names.get(record.author_id)}
+        )
+        for record in records
+    ]
 
 
 @router.post("/{customer_id}/promises", response_model=PromiseResponse)
@@ -283,26 +303,37 @@ def create_promise(
             status_code=500,
             detail="The payment promise could not be created.",
         ) from exc
-    return PromiseResponse.model_validate(record)
+    return PromiseResponse.model_validate(record).model_copy(
+        update={"recorded_by_name": current_user.name}
+    )
 
 
 @router.get("/{customer_id}/promises", response_model=list[PromiseResponse])
 def list_promises(
     customer_id: UUID,
+    report_date: date | None = None,
     current_user: AuthenticatedUser = Depends(get_current_user),
     access: TenantScopedDataAccess = Depends(get_tenant_access),
     db: Session = Depends(get_db),
 ) -> list[PromiseResponse]:
     get_accessible_customer(access, current_user, customer_id)
     try:
-        records = _memory_service(access, db).list_promises(customer_id)
+        records = _memory_service(access, db).list_promises(
+            customer_id,
+            reference_date=report_date,
+        )
     except CustomerMemoryAmbiguityError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    recorder_names = resolve_user_names(
+        access,
+        (view.promise.recorded_by for view in records),
+    )
     return [
         PromiseResponse.model_validate(view.promise).model_copy(
             update={
                 "status": view.status,
                 "resolved_at": view.resolved_at,
+                "recorded_by_name": recorder_names.get(view.promise.recorded_by),
             }
         )
         for view in records

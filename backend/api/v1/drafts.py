@@ -20,6 +20,7 @@ from services.draft_generator import (
     DraftContentError,
     DraftFinancialDataError,
     DraftInvoiceNotFoundError,
+    DraftPermissionError,
     DraftUnavailableError,
     generate_customer_draft,
 )
@@ -57,6 +58,7 @@ async def generate_draft(
                 customer=customer,
                 invoice_id=payload.invoice_id,
                 requested_tone=payload.tone,
+                override_reminder_cap=payload.override_reminder_cap,
             )
         db.commit()
     except DraftContentError as exc:
@@ -98,6 +100,9 @@ async def generate_draft(
     except DraftUnavailableError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except DraftPermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DraftFinancialDataError as exc:
         db.rollback()
         raise HTTPException(
@@ -132,6 +137,8 @@ async def generate_draft(
         ],
         policy_review_required=result.policy_review_required,
         agent_run_id=result.agent_run_id,
+        reminder_cap_reached=result.reminder_cap_reached,
+        reminder_cap_overridden=result.reminder_cap_overridden,
     )
 
 
