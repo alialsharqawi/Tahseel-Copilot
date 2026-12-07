@@ -45,8 +45,13 @@ def _factor_max_points(settings: TenantSettingsSchema) -> dict[str, int]:
 
 def _response(
     record: RiskScore,
-    max_points_by_factor: dict[str, int],
+    max_points_by_factor: dict[str, int] | None = None,
 ) -> RiskScoreResponse:
+    resolved_max_points = (
+        _factor_max_points(TenantSettingsSchema())
+        if max_points_by_factor is None
+        else max_points_by_factor
+    )
     return RiskScoreResponse(
         id=record.id,
         tenant_id=record.tenant_id,
@@ -56,7 +61,7 @@ def _response(
         factors=[
             RiskFactorResponse(
                 factor=name,
-                max_points=max_points_by_factor.get(name),
+                max_points=resolved_max_points.get(name),
                 **factor,
             )
             for name, factor in record.factors.items()

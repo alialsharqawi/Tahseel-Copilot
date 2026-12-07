@@ -20,7 +20,7 @@ from api.v1.risk import _response as risk_score_response
 from auth.permissions import Role
 from auth.security import verify_password
 from configuration.schemas import PolicyRuleUpdate, TenantSettingsSchema
-from configuration.service import TenantConfigurationService
+from configuration.service import TenantConfigurationService, _section_matches
 from db.models import (
     AgentRun,
     AuditLog,
@@ -693,6 +693,7 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
         validated_risk = risk_score_response(row)
         assert 0 <= validated_risk.score <= 100
         assert len(validated_risk.factors) == 4
+        assert all(factor.max_points is not None for factor in validated_risk.factors)
 
     notes = list(
         postgres_session.scalars(
@@ -782,13 +783,14 @@ def test_seed_demo_data_creates_tenant_linked_records_and_repeats_safely(
     assert all(rule.confirmed_by != owner_user_id for rule in rules)
     assert all(rule.active for rule in rules)
     assert all(
-        postgres_session.scalars(
-            select(DocumentChunk).where(
-                DocumentChunk.document_id == rule.source_document_id,
-                DocumentChunk.section == rule.source_section,
-            )
-        ).first()
-        is not None
+        any(
+            _section_matches(chunk.section, rule.source_section)
+            for chunk in postgres_session.scalars(
+                select(DocumentChunk).where(
+                    DocumentChunk.document_id == rule.source_document_id,
+                )
+            ).all()
+        )
         for rule in rules
     )
 

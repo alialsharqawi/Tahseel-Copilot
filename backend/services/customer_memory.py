@@ -190,19 +190,24 @@ class CustomerMemoryService:
             invoice_date=invoice.invoice_date,
         )
 
-        record = self.access.insert(
-            PromiseToPay,
-            {
-                "customer_id": customer_id,
-                "invoice_id": invoice_id,
-                "promised_amount": promised_amount,
-                "promise_date": promise_date,
-                "status": status,
-                "source": "ui",
-                "recorded_by": actor_id,
-                "resolved_at": resolved_at,
-            },
-        )
+        record_values: dict[str, object] = {
+            "customer_id": customer_id,
+            "invoice_id": invoice_id,
+            "promised_amount": promised_amount,
+            "promise_date": promise_date,
+            "status": status,
+            "source": "ui",
+            "recorded_by": actor_id,
+            "resolved_at": resolved_at,
+        }
+        if reference_date is not None:
+            record_values["created_at"] = datetime.combine(
+                reference_date,
+                datetime.min.time(),
+                tzinfo=timezone.utc,
+            )
+
+        record = self.access.insert(PromiseToPay, record_values)
         self._audit(
             actor_id,
             "customer_memory.promise.create",

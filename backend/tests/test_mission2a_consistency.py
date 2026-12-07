@@ -158,13 +158,14 @@ class CountingAccessStub:
         return True
 
     def insert(self, model: type[object], values: dict[str, object]) -> object:
-        record = SimpleNamespace(
-            id=uuid4(),
-            tenant_id=self.tenant_id,
-            created_at=datetime.now(timezone.utc),
-            deleted_at=None,
+        payload: dict[str, object] = {
+            "id": uuid4(),
+            "tenant_id": self.tenant_id,
+            "created_at": datetime.now(timezone.utc),
+            "deleted_at": None,
             **values,
-        )
+        }
+        record = SimpleNamespace(**payload)
         self.records.setdefault(model, []).append(record)
         return record
 
