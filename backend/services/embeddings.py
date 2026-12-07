@@ -8,7 +8,7 @@ from typing import Protocol
 
 from sentence_transformers import SentenceTransformer
 
-from core.config import get_embedding_model_name
+from core.config import get_embedding_model_name, get_embedding_model_revision
 
 EMBEDDING_DIMENSION = 384
 EMBEDDING_BATCH_SIZE = 32
@@ -38,7 +38,11 @@ class _Encoder(Protocol):
 @lru_cache(maxsize=1)
 def _load_model() -> SentenceTransformer:
     try:
-        model = SentenceTransformer(get_embedding_model_name(), device="cpu")
+        revision = get_embedding_model_revision()
+        model_options = {"device": "cpu"}
+        if revision is not None:
+            model_options["revision"] = revision
+        model = SentenceTransformer(get_embedding_model_name(), **model_options)
     except (OSError, RuntimeError, ValueError) as exc:
         raise EmbeddingError("Unable to load the configured embedding model.") from exc
     get_dimension = getattr(model, "get_embedding_dimension", None)

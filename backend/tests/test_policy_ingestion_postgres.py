@@ -21,7 +21,7 @@ from auth.permissions import Role
 from db.models import Document, DocumentChunk, Tenant, User
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from services.embeddings import EMBEDDING_DIMENSION
-from services.policy_retrieval import search_policy_chunks
+from services.policy_retrieval import retrieve_policy, search_policy_chunks
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_CONFIG = BACKEND_DIR / "alembic.ini"
@@ -193,3 +193,10 @@ def test_policy_upload_persists_vectors_and_scopes_search_by_tenant(
     assert {chunk.id for chunk in results_b} == {other_chunk.id}
     assert all(chunk.tenant_id == tenant_a.id for chunk in results_a)
     assert all(chunk.tenant_id == tenant_b.id for chunk in results_b)
+
+    retrieved_a = retrieve_policy("payment policy", access_a, embeddings)
+    retrieved_b = retrieve_policy("payment policy", access_b, embeddings)
+    cited_documents_a = {passage.citation.document for passage in retrieved_a.passages}
+    cited_documents_b = {passage.citation.document for passage in retrieved_b.passages}
+    assert cited_documents_a == {document.name}
+    assert cited_documents_b == {other_document.name}

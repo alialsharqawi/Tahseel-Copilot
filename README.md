@@ -16,7 +16,48 @@ Tahseel reads the receivables data, scores each customer's risk and explains the
 
 ## Status
 
-The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. On `main`, the core foundation and vertical-slice services are merged through PRs #111–#134, covering authentication/RBAC, tenant settings, receivables/risk/priority/forecast/health-report engines, CSV/Excel import with opt-in LLM-assisted column mapping, policy ingestion/retrieval, customer memory and cited recall, agent orchestration with production read-only tools, Arabic draft generation, recommendation approval, and the bilingual app shell, dashboard, import, queue, and customer profile/recommendation UI. The `feat/platform-overhaul` branch integrates the remaining platform capabilities (Decisions D60–D64): server-side import preview staging, forecast Over-90 fallback and live dashboard High-Risk Exposure/charts, unified financial loading and reschedulable promises, calibrated E5 retrieval, unified Customer Copilot with multi-turn conversations, recommendation generation, T-051 dispute/reminder-cap/forbidden-phrase guardrails, and the Disputed Invoices, Policies, Settings, and Audit UI screens. Remaining work includes open PRs (#135, #136, #130), T-050 execution-path and audit-log read wiring, evaluation runs, and final defense deliverables. All demo data is synthetic; no real customers or live sending exist. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
+As of **7 December 2026**, the core platform and security/evaluation foundation are merged on `main` through PRs `#111–#137`, `#135`, and `#136`, with PR `#130` (`T-070` evaluation harness) reconciled and closing `#51`. **Only 4 defense-week tasks remain open** (`#57` / `T-071` live ablation, `#59` / `T-073` 12-step demo rehearsal, `#8` / `T-092` presentation slides PDF, and `#60` / `T-093` recorded demo video) ahead of the final defense on **Tuesday, 15 December 2026** (Decision Log, D40). All demo data is synthetic; no real customers or live external sending exist (D27). For detailed verification counts and task tracking, see [`PROJECT_STATUS.md`](./PROJECT_STATUS.md).
+
+## What Is Built (Implemented Platform)
+
+- **Bilingual EN/AR (RTL) Mobile-Responsive Web App (9 top-level routes + customer sub-routes):**
+  - Modernized **Sign In** (`/`) with show/hide password toggle, HttpOnly-cookie BFF session auth, CSRF protection, and role-based landing routes.
+  - **Executive Dashboard** (`/dashboard`, Owner & Finance Manager) with report-date/period filters, SVG Aging & Expected Cash (`7d`/`30d`) charts, live High-Risk Exposure (`HIGH` + `CRITICAL`), Risk Distribution, ADBT/DSO, Top Overdue Accounts, and Receivables Health Report (`GET /api/v1/receivables/health-report`).
+  - **Collection Queue** (`/queue`) ranking overdue non-disputed accounts with urgency multipliers, localized reasons, and suggested actions.
+  - **Customers Directory & Profile** (`/customers`, `/customers/[customerId]`, `/customers/recall`) with unified multi-turn **Customer Copilot** chat, **AI Recommendation & Arabic Draft** generation/approve/edit/reject panel, live explainable risk scoring (`is_live=True` fallback), collector notes/promises/call outcomes, invoice dispute toggling, audited customer profile editing, and cited semantic note recall.
+  - **Disputed Invoices** (`/disputed-invoices`), **4-Step CSV/Excel Import** (`/import`, optional separate payments file, Egyptian normalization, server-side staging, opt-in LLM-assisted column mapping), **Policies & Rules** (`/policies`, upload & list policy docs + manager-confirmed rules), **Settings & Owner User Management** (`/settings`), and **Live Audit Log** (`/audit`, backed by `GET /api/v1/audit-logs` with `action`/`entity_type`/`limit` filters and resolved actor names).
+- **Deterministic Engines, Execution Gate & Guardrails:**
+  - Exact `Decimal` receivables, aging, ADBT/DSO, explainable risk (`0–100`), priority queue, and cash forecast (`Over 90` cohort fallback with `"low"` confidence cap; `financial_loader.py` shared single source of truth).
+  - Reschedulable payment promises (`0008_promise_pending_unique`), `POST /api/v1/tasks` approval-gated task creation (`require_approved_recommendation`, `GET`/`PATCH /api/v1/tasks`), and database-enforced append-only `audit_logs` via the least-privilege `tahseel_app` role (`0009_audit_append_only`).
+  - **FR-24** deterministic EN/AR prohibited-phrase compliance scanner, approval-time dispute guard, and **FR-29** `reminder_cap` enforcement with audited Manager/Owner-only `OVERRIDE_REMINDER_CAP`.
+- **AI, Bilingual RAG & Safety Boundaries:**
+  - Calibrated `intfloat/multilingual-e5-small` embeddings (`0.8365` policy / `0.83` memory thresholds), 20 synthetic bilingual policy documents (`data/policies/`), `GET/POST /api/v1/documents`, hierarchical `source_section` rule matching, and `retrieve_policy_with_conflict_check`.
+  - **8 read-only Copilot tools** (`6` domain calculation/history tools + `retrieve_policy` + `recall_memory`), **FR-19** numeric provenance post-check with single text-only repair, **FR-17** multi-turn `Conversation`/`Message` compaction excluded from FR-19 provenance and customer memory, **70+ `T-072` safety tests**, and the **T-070** offline evaluation harness (`evals/run_evaluations.py`).
+
+## Testing, Migrations & Evaluation
+
+- **Backend lint & tests** (with disposable `TEST_DATABASE_URL` pointing to `tahseel_test` and `TAHSEEL_APP_DB_PASSWORD` set for `0009_audit_append_only`):
+  ```bash
+  ruff check backend evals && ruff format --check backend evals
+  cd backend && python -m pytest
+  ```
+- **Frontend lint, types, tests & build** (Node.js `24.15+`):
+  ```bash
+  cd frontend && npm run lint && npm test && npx tsc --noEmit && npm run build
+  ```
+- **T-070 Evaluation harness** (offline cached E5-small `614241f622f53c4eeff9890bdc4f31cfecc418b3`; set `TEST_DATABASE_URL` and `TAHSEEL_APP_DB_PASSWORD` to include PostgreSQL `pgvector` safety checks):
+  ```bash
+  HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 EMBEDDING_MODEL_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3 python evals/run_evaluations.py
+  ```
+- **Repository tooling & corpus tests:**
+  ```bash
+  python -m pytest tools/test_team_tools.py tools/test_policy_corpus.py -q
+  ```
+- **Database migrations & demo seeding** (Alembic & CLI seeders use owner `DATABASE_URL`; app runtime uses least-privilege `APP_DATABASE_URL`):
+  ```bash
+  docker compose exec backend alembic upgrade head
+  docker compose exec backend python -m scripts.seed_demo
+  ```
 
 ---
 
@@ -50,7 +91,7 @@ Tahseel-Copilot/
 ├── frontend/                                    Next.js bilingual interface and tests
 ├── data/                                        Synthetic policy documents and future seed datasets
 ├── database/init/                               PostgreSQL initialization scripts
-├── evals/                                       RAG and evaluation assets
+├── evals/                                       Agent, policy RAG, memory recall, safety, and ablation evaluation harness
 ├── deploy/                                      Docker Compose deployment documentation
 ├── compose.yaml                                 local backend, frontend, and PostgreSQL/pgvector stack
 ├── .github/                                     task form, pull request template, label script, SECURITY.md

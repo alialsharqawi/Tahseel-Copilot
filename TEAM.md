@@ -43,10 +43,13 @@ The roles in the software (Owner, Finance Manager, Collector) are product roles 
 
 ## Contribution log
 
-Repository contribution evidence is based on merged pull requests and issue closures; live PR and issue counts are tracked on GitHub and `docs/team/team-now.html`. As of 7 December 2026, `origin/main` has merged through PR #134 (covering the full P1 foundation and core vertical-slice services/UI), `feat/platform-overhaul` is ready for PR, and three team PRs (`#135`, `#136`, `#130`) are open for reconciliation.
+Repository contribution evidence is based on merged pull requests and issue closures; live PR and issue counts are tracked on GitHub and `docs/team/team-now.html`. As of 7 December 2026, `main` includes merged PRs `#111–#137`, `#135`, and `#136`, PR `#130` (`T-070`) is reconciled closing `#51`, and only four defense-week issues remain open (`#57` / `T-071`, `#59` / `T-073`, `#8` / `T-092`, `#60` / `T-093`).
 
 | Date | Member | Contribution |
 |---|---|---|
+| 7 December 2026 | Mariam Abd Elhady | T-050 approval-gated collection tasks (`POST`/`GET`/`PATCH /api/v1/tasks`), `GET /api/v1/audit-logs` with filters & resolved actor names, and `0009_audit_append_only` (`tahseel_app` runtime role, D65–D66); merged as PR #136 |
+| 7 December 2026 | Mariam Abd Elhady | T-072 safety test suite (70 PostgreSQL/API tests for FR-22 EN/AR injection, `pgvector` cross-tenant isolation, approval boundary, and FR-24 compliance) plus Arabic legal-threat guardrail fix; merged as PR #135 |
+| 7 December 2026 | Ali Al-Sharqawi | Platform overhaul integration across Missions 1–7 and live visual polish pass (D60–D64): import staging & Egyptian normalization, Over-90 forecast fallback, unified financial loader & reschedulable promises (`0008`), calibrated E5 retrieval (`0.8365`/`0.83`), unified Customer Copilot & FR-17 conversations, recommendation generation, T-051 guardrails (FR-24/FR-29/disputes), and all 9 bilingual UI pages; merged as PR #137 |
 | 5 December 2026 | Mariam Abd Elhady | T-065 AI recommendation panel: customer-scoped recommendation states, existing-contract decision and draft actions, bilingual unavailable/evidence states, authenticated CSRF-protected BFF routes, and focused UI/BFF tests; merged as PR #133 |
 | 5 December 2026 | Fatma Eissa | T-044 tenant-scoped read-only agent tools for receivables, risk, priority, history, KPIs, and forecast; review fixes and focused authorization/cutoff/output-bound tests; merged as PR #132 |
 | 5 December 2026 | Fatma Eissa | T-032 receivables health report: D43 aging, disputed subtotals, T-014 risk distribution, T-015 top-20 ranking, T-017 expected cash, tenant/RBAC coverage, and focused API tests; merged as PR #131 |
@@ -83,6 +86,5 @@ Repository contribution evidence is based on merged pull requests and issue clos
 
 | Date | Member | Contribution |
 |---|---|---|
-| 7 December 2026 | Ali Al-Sharqawi | `feat/platform-overhaul`: Missions 1–7 integration (D60–D64), T-051 guardrails, T-066 policies/settings UI, T-099 Owner user management, FR-17 multi-turn conversations, unified Customer Copilot, recommendation generation, visual SaaS overhaul, and live Docker/Brave verification — ready for PR |
-| Open PRs #136, #135 | Mariam Abd Elhady | PR #136 (`T-050` tasks & append-only audit log) and PR #135 (`T-072` safety tests) — open, queued for reconciliation after `feat/platform-overhaul` |
-| Open PR #130 | Alaa Samy | PR #130 (`T-070` evaluation harness) — open, queued for reconciliation after PR #136 |
+| 7 December 2026 | Alaa Samy | PR #130 (`T-070` evaluation harness): reconciled with `main` (PRs `#137`, `#135`, `#136`), closing `#51` — 25/25 agent replays, 11/11 policy RAG + honest 9/10 `NP-001..NP-010` refusal, 3/3 memory recall, 7/7 safety cases, and `T-071` ablation placeholder (D67); ready for merge |
+| 7 December 2026 | Defense-week backlog (4 open issues) | `#57` (`T-071` live LLM-only vs tool-grounded ablation), `#59` (`T-073` 12-step demo rehearsal), `#8` (`T-092` presentation slides PDF with measured eval numbers), and `#60` (`T-093` recorded demo video) ahead of 15 December 2026 defense |

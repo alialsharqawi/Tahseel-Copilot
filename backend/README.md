@@ -566,11 +566,20 @@ test upgrades and downgrades its schema. The T-050 privilege tests also require
 so prefer an isolated PostgreSQL cluster when the runtime role must not be reused.
 CI provides an isolated database and password.
 
+Run the T-070 offline evaluation harness from the repository root (`TEST_DATABASE_URL`
+and `TAHSEEL_APP_DB_PASSWORD` enable PostgreSQL safety checks):
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+EMBEDDING_MODEL_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3 \
+python evals/run_evaluations.py
+```
+
 ## Lint
 
 Run Ruff checks from the repository root:
 
 ```bash
-ruff check backend
-ruff format --check backend
+ruff check backend evals
+ruff format --check backend evals
 ```

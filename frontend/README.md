@@ -29,8 +29,9 @@ sidebar (`/dashboard`, `/queue`, `/customers`, `/disputed-invoices`, `/import`,
 `/policies`, `/settings`, `/audit`) and Collectors see a 3-item sidebar (`/queue`,
 `/customers`, `/disputed-invoices`). Tasks is intentionally not a sidebar item (D47),
 and Owner-only user management lives inside `/settings` (T-099). All eight sidebar
-routes are implemented (`/audit` displays an honest backend-pending state until the
-T-050 audit-log read endpoint is wired). Customer data remains assigned-only for
+routes are implemented, including the live `/audit` screen connected to
+`GET /api/v1/audit-logs?action=...&entity_type=...&limit=...` with resolved
+actor names (`user_name`) and filter controls. Customer data remains assigned-only for
 Collectors. These are navigation conventions, not authorization: the backend enforces
 record scoping and every protected operation.
 

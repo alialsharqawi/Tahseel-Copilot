@@ -1,5 +1,18 @@
 # Agent evaluation (T-043 semantics)
 
-`cases.json` holds synthetic agent orchestrator cases (FR-19, FR-21, FR-22, FR-27, D13, D48, T-043). The evaluation harness that executes them is T-070. No measured results are recorded here (D27); expectations are contracts, not claims of accuracy. All data is synthetic.
+`cases.json` preserves all 25 synthetic T-043 cases (FR-19, FR-21, FR-22, FR-27,
+D13, D48, D63). The unified runner executes mapped backend regression tests and
+replays all **25/25** case payloads through the real `run_agent` orchestrator.
+Cases `AGENT-01`–`AGENT-15` and `AGENT-17`–`AGENT-25` use deterministic fake LLM
+responses and schema-validated read-only tools (`AGENT-07` tests ambiguous
+European-style `1.234,56` restated canonically as `1234.56`), while `AGENT-16`
+directly registers `origin/main`'s real `register_policy_tool` / `retrieve_policy`
+and `register_domain_tools` to verify that cited policy numbers require citations
+and cannot substitute for a missing calculation tool. Every field in the case's
+`expect` object is compared with an observation from the run; an expectation
+without an observer fails closed.
 
-Key semantics covered: normal completion; registered-tool dispatch; unknown-tool rejection; maximum 8 tool invocations per run in total with no invocation after the cap and no tool-enabled retry; audit logging for every call in a batch including all over-cap rejections; numeric provenance post-check with exact value and unit-presence matching, common unit labels and explicit mismatch rejection, no rounding/tolerance/unit conversion/arithmetic, formatting normalization only on schema-established unambiguous locale/format, spelled-out number and range detection, ambiguous `1,234` handling, whole typed dates that cannot be split into numeric components, indivisible exact IDs/versions including numeric identifier fields; finite JSON-only tool inputs and outputs; provenance limited to successful schema-validated current-run registered-tool results; non-provenance sources; retrieved-policy-number citation rule; exactly one text-only repair that cannot add numeric claims, then fail-closed safe response; audit privacy; FR-21 metadata; FR-22 injection resistance.
+The replays and mapped regressions are synthetic contract evidence, not live-model
+accuracy or production-answer measurements. No provider calls are made. Audit
+inspection is in memory only; raw fixture values are not written to evaluation
+results.
