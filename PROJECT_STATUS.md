@@ -1,7 +1,37 @@
 # Project Status
 
-**Last updated:** 5 December 2026
-**Phase:** P1 setup and data foundation is substantially complete; P2 is substantially complete — PRs #119 (T-030 import), #118 (T-043 agent orchestration), #121 (T-046 note recall), #120 (T-064 customer profile), #123 (T-015 priority queue), #127 (T-031 assisted column mapping), and #128 (T-049 recommendation approval) are merged to `origin/main`. T-063 Collection Queue is under review in PR #129 after a local rebase onto the latest `origin/main`; the rebased branch has not been pushed or merged. T-044 production agent tools are implemented on `feat/T-044-agent-tools` and awaiting review. T-065 AI Recommendation Panel is in progress on `feat/T-065-ai-recommendation-panel`. The Core vertical slice still needs conversation memory, the T-050 execution path, and collection tasks. **Final defense: Tuesday, 15 December 2026.**
+**Last updated:** 7 December 2026
+**Phase:** P1 setup and data foundation is complete; P2 core vertical slice and platform integration are implemented on `feat/platform-overhaul` (building on `origin/main` through PRs #111–#134, including T-030/T-031 import, T-013/T-014/T-015/T-017/T-032 financial engines, T-043/T-044/T-046/T-048/T-049 agent/RAG/memory/draft/approval services, and T-061/T-063/T-064/T-065/T-100 UI). Missions 1–7 plus the Live Visual Polish pass on `feat/platform-overhaul` close backend consistency, calibrated E5 retrieval, unified Customer Copilot, recommendation generation, T-051 guardrails, FR-17 multi-turn conversations, all D47 frontend screens, and live Docker Compose + Brave EN/AR RTL verification. Open PRs #135, #136, and #130 are queued next (in that order), followed by evaluation/ablation runs and final presentation deliverables. **Final defense: Tuesday, 15 December 2026.**
+
+## Platform Overhaul & Integration (`feat/platform-overhaul` — 7 December 2026)
+
+- **Scope completed across Missions 1–7 + Live Visual Polish Pass (Decisions D60–D64):**
+  - **Mission 1 (Import & Forecast Hardening, D60–D61):** Replaced multi-MB preview JWT row embedding with compact HS256 JWTs referencing tenant/user-scoped server-side staging (`0700`/`0600`, TTL cleanup); added Egyptian spreadsheet normalization (currency prefixes/suffixes/commas, flexible `DD/MM/YYYY` / `DD-MM-YYYY` / `MM/DD/YYYY` dates, optional `phone`/`email`/`status`); added Over-90 tenant cohort fallback (`>= 20` outcomes, `"low"` confidence cap), excluded disputed historic invoices from probability denominators, aligned PRD §18 promise allocation, evaluated Dashboard 7d/30d windows independently, and wired true Opening AR (`period_start - 1`) plus live High-Risk Exposure (`HIGH` + `CRITICAL`) and Risk Distribution.
+  - **Mission 2 (Unified Financial Loader & Promises, D62):** Consolidated canonical `financial_loader.py` (consistent UTC `report_date`, O(1) preloaded queue/health-report risk scoring, post-promise payment derivation with broken-promise `resolved_at`), added migration `0008_promise_pending_unique.py` (`WHERE deleted_at IS NULL AND status = 'pending'`) for reschedulable promises, added live fallback on `GET /api/v1/customers/{id}/risk` (`is_live=True`, `max_points`), added `PATCH /api/v1/customers/{id}`, and batch-resolved user display names.
+  - **Mission 3 (Unified Copilot, E5 RAG & Recommendations, D63):** Calibrated `intfloat/multilingual-e5-small` cosine relevance thresholds (`0.8365` policy / `0.83` memory), eliminated empty language-header policy chunks, added `GET /api/v1/documents`, added hierarchical `source_section` matching in `configuration/service.py` (`§9.1` matches `SD-009 — §9.1 (English)`), refined FR-19 `number_check` (comma-grouped numbers, Egyptian Arabic/prefix currency units, domain-tool units, verbatim `recall_memory` notes, repair turn without `tool_choice="none"` when `tools=None`), added unified `POST /api/v1/customers/{id}/copilot/ask`, and added `POST /api/v1/customers/{id}/recommendations/generate` persisting `Recommendation` + linked `DraftVersion`.
+  - **Mission 4 (T-051 Guardrails & FR-17 Multi-Turn Conversations, D64):** Added `PATCH /api/v1/customers/{id}/invoices/{invoice_id}/dispute` and `GET /api/v1/invoices/disputed`, `reminder_cap` enforcement with Manager/Owner-only audited `OVERRIDE_REMINDER_CAP`, approval-time dispute guard, deterministic bilingual forbidden-phrase scanner (`FR-24`), and multi-turn `Conversation`/`Message` threads on `/copilot/ask` with labeled `is_summary=True` context excluded from FR-19 provenance and customer-memory writes.
+  - **Missions 5–7 (Frontend Platform Completion, Visual SaaS Overhaul & Live Verification):** Completed all D47 sidebar routes (`/dashboard`, `/queue`, `/customers`, `/disputed-invoices`, `/import`, `/policies`, `/settings`, `/audit`) with zero 404 sidebar links, Executive Dashboard charts (Aging bar chart, Expected Cash 7d/30d range bar, Risk Distribution, Receivables Health Report), unified Customer Copilot multi-turn chat UI, recommendation generation & override controls, Owner-only user management inside `/settings` (T-099), shared BFF proxy/client utilities, and expanded idempotent `seed_demo.py` (`tone_defaults_by_tier`, `RiskScore`, bilingual `CustomerNote`, `Recommendation` + linked `DraftVersion`). `/audit` renders an honest `pending_backend` state until T-050 exposes the audit-log read endpoint.
+  - **Live Visual Polish Pass (7 December 2026):** Applied and verified six UI fixes from live EN & AR RTL browser inspection plus one backend seed/rule fix: (1) HTML Aging chart headers for crisp AR RTL rendering, (2) BiDi-isolated Arabic compact currency formatting, (3) non-clipping Invoices, Aging, and Policies tables, (4) paginated 6-column `/disputed-invoices` layout, (5) brand-styled links across views, (6) non-stretched form inputs, and (7) hierarchical `source_section` matching in `backend/configuration/service.py`.
+- **Verified checks (synthetic data only; no live production accuracy claimed per D27):**
+  - **Backend lint & format:** `ruff check` and `ruff format --check` passed — **0 errors across 121 files**.
+  - **Backend tests:** `pytest backend/tests -q`: **727 passed, 29 skipped, 0 failed** (includes hierarchical `source_section` test added after live Docker seed check; skipped cases are PostgreSQL integration tests requiring `TEST_DATABASE_URL`).
+  - **Repository tools:** `python -m pytest tools/test_team_tools.py tools/test_policy_corpus.py -q`: **12 passed, 0 failed**.
+  - **Frontend:** `npm run lint` (`eslint`) passed (**0 errors**); `npx tsc --noEmit` passed (**0 errors**); `vitest`: **50 test files, 382 passed, 0 failed**; `npm run build` (Next.js 16.4.6 Turbopack): **29/29 routes** compiled cleanly with **zero 404 sidebar links**.
+  - **Live Docker Compose + Brave Browser Verification (Owner `Synthetic Demo Owner`):** **0 HTTP 4xx/5xx errors** and **0 JS console errors** across **258+ authenticated requests** spanning all **9 pages** in both **EN (LTR)** and **AR (RTL)**, with all 6 live visual polish fixes and hierarchical `source_section` matching verified end to end.
+  - **Empirical synthetic E5 RAG check:** **10/10 hit@3** on in-policy queries and **9/10 no-policy refusal** on out-of-policy queries against the synthetic bilingual corpus (small curated synthetic corpus evaluation, not live production accuracy).
+  - **Synthetic demo fixture (`data/demo/receivables.json`):** 120 customers, 1,500 invoices, 1,700 payments, 30 promises (`seed: 2026`, `reference_date: 2026-12-15`, `synthetic: true`).
+
+### Agent & Contributor Handoff Snapshot (7 December 2026)
+
+- **Current branch state:** `feat/platform-overhaul` (branched from `origin/main` at `38a24b3` / PR `#133`, ready for PR). Includes Alembic migrations through `0008_promise_pending_unique`, Decisions `D60–D64`, and all verified checks above. Do not push or merge without human review (D37/D38).
+- **Open PR reconciliation order (strict sequence after `feat/platform-overhaul` merges):**
+  1. **PR `#135` (`T-072` safety tests — Mariam Abd Elhady):** Rebase onto updated `main`, confirm injection/cross-tenant/approval tests pass against unified `/copilot/ask` and D64 guardrails, and merge first.
+  2. **PR `#136` (`T-050` tasks & append-only audit log — Mariam Abd Elhady):** Rebase onto `main`; renumber any new Alembic migration to `0009_*` (after `0008_promise_pending_unique`) and any new Decision Log entries to `D65–D67` (after `D64`); wire `require_approved_recommendation` into the execution path (D59) and verify `/audit` switches from `pending_backend` to live audit rows.
+  3. **PR `#130` (`T-070` evaluation harness — Alaa Samy):** Rebase after PR `#136` so the evaluation harness exercises the complete backend, guardrails, tasks, and audit stack.
+- **Status of the 12 remaining open backlog tasks / GitHub issues** (check GitHub / `docs/team/team-now.html` for live issue numbers):
+  - **Implemented on `feat/platform-overhaul` (5 tasks — close on PR merge):** `T-047` (FR-17 multi-turn conversations), `T-051` (guardrails: disputes, reminder cap, FR-24 compliance), `T-052` (strategic-account `TALK_TO_SALES_REP` in T-015 + recommendation generation), `T-066` (Policies & Settings screens), `T-099` (Owner-only user management inside Settings).
+  - **Open PRs queued for reconciliation (3 tasks):** `T-072` (PR `#135`), `T-050` (PR `#136`), `T-070` (PR `#130`).
+  - **Remaining execution & final-defense deliverables (4 tasks):** `T-071` (LLM-only vs tool-grounded ablation — depends on `T-070`), `T-073` (12-step demo rehearsal & bug list — run after PR `#136`), `T-092` (presentation slides PDF with measured eval numbers), `T-093` (recorded demo video — depends on `T-073`).
 
 ## T-044 Agent Tools — implementation in progress (5 December 2026)
 
@@ -177,7 +207,7 @@
 - CI pipeline for T-004: backend and frontend lint/test jobs on pull requests to `main`, with required status checks configured
 - Repository skeleton for T-002: `backend/`, `frontend/`, `data/`, `evals/`, and `deploy/` directories; `.env.example`; `.pre-commit-config.yaml`; and expanded `.gitignore` protections
 - Idea, scope, tiers, and non-goals (`docs/foundation/Tahseel_AI_Final_Concept.md`)
-- 50 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D50; D46 is approved)
+- 64 recorded decisions/clarifications with reasons (`docs/governance/Tahseel_AI_Decision_Log.md`, D1 to D64; D46 is approved and amended by D61)
 - Detailed specification: scoring formulas, a 19-table data model, API, and acceptance criteria (`docs/technical/Tahseel_AI_PRD.md`, version 1.3)
 - User guide: explains current dashboard figures and distinguishes implemented features from planned or unavailable ones (`USER_GUIDE.md`)
 - D43/D44 fix the MVP aging and DSO formulas and defer tenant-level reporting customization; T-013 remains independent of the settings service
@@ -200,11 +230,10 @@
 
 ## Next
 
-1. Close the remaining P1 dependency and integration gaps after T-021 passes review and PostgreSQL verification, before treating P1 as fully complete
-2. Continue P2 in dependency order: T-015 priority (merged via PR #123, 2 December 2026), then T-044 production agent tools. T-030 import, T-043 agent orchestration, T-046 note recall, T-064 customer profile, and T-015 priority queue are already merged; T-048 draft generation is implemented on its feature branch and ready for review. Then complete conversation memory, the approval gate, collection tasks, queue screen, and remaining dashboard integration.
-3. Use `docs/team/team-now.html` for the live next-task and blocker view; work through issues and pull requests with a reviewer
-4. Build the Core vertical slice before expanding polish: receivables and risk, queue and dashboard, policy RAG and memory, drafts, human approval, tasks, and audit
-5. Add slides, demo video, and evaluation results from actual demo runs (updating the live Canva presentation link submitted on the LMS)
+1. Review and merge `feat/platform-overhaul` (Missions 1–7 + Live Visual Polish Pass, Decisions D60–D64, closing T-047, T-051, T-052, T-066, T-099)
+2. Reconcile and merge open team PRs in strict order: PR `#135` (T-072 safety tests) -> PR `#136` (T-050 tasks & append-only audit log, renumbered to migration `0009_*` and Decisions `D65–D67`) -> PR `#130` (T-070 evaluation harness)
+3. Run the evaluation harness (T-070) and LLM-only vs tool-grounded ablation (T-071) and record measured results in `docs/presentation/Tahseel_AI_Final_Pitch.md`
+4. Complete the 12-step demo rehearsal (T-073), presentation slides PDF (T-092), and demo video (T-093) ahead of the Tuesday, 15 December 2026 defense; use `docs/team/team-now.html` for the live GitHub issue view
 
 ## 1 December 2026 repository-state refresh
 
@@ -368,21 +397,20 @@
 
 | Item | Detail |
 |---|---|
-| T-062 dependent dashboard metrics | Forecast integration is implemented. High-risk exposure remains unavailable until T-014/T-015 integration is completed (T-015 merged via PR #123, 2 December 2026) |
+| T-050 tasks & audit-log read endpoint | Open PR `#136` (queued after `feat/platform-overhaul` and PR `#135`). Wires `require_approved_recommendation` into task execution (D59) and activates live rows on `/audit` (currently `pending_backend`) |
 | T-080 public deployment | Compose/Caddy HTTPS routing and backup/restore documentation are prepared; public certificate and URL verification still require a configured domain, DNS, and VPS |
 | Project Documentation Guidelines | We do not have a copy. We work from an assumed structure (`LMS_Requirements.md`, section 3). Ask the instructor for it if possible |
-| OpenRouter models | Choose after testing tool calling, structured output, and Arabic quality (D12) |
-| Embedding model | Choose after an Arabic and mixed-language retrieval test (D16) |
-| Strong independent reviewer | T-051 has no strong independent reviewer in the current skills matrix. Pair it or add a qualified reviewer before approval if it is built; otherwise cut it in the agreed order. |
+| OpenRouter models | Configurable per task via `.env` (`OPENROUTER_MODEL*`); final defense model choice pending T-070/T-071 evaluation runs (D12) |
+| Strong independent reviewer | T-051 is implemented on `feat/platform-overhaul` (D64) and requires independent review during PR review |
 | T-092 milestone mismatch | GitHub places the presentation slides in P1, while the phase plan lists slides under P4. Confirm the intended phase before treating the issue due date as final. |
 | Business claims marked "To verify" | The VAT threshold, the Odoo job posting, and the cheque sources |
-| Pitch placeholders | Replace the bracketed items in `Final_Pitch` with real demo and evaluation numbers |
+| Pitch placeholders | Replace the bracketed items in `Final_Pitch` with real demo and evaluation numbers from T-070/T-071 |
 | Size labels in the backlog | S, M, and L are relative complexity, not time. Adjust them only if a task turns out to be mislabeled |
 
 ## Known gaps in the material
 
-- **The core vertical slice is incomplete.** Foundation, authentication, database, synthetic data, configuration, policy ingestion and retrieval, receivables, risk, forecast, the customer-memory API, note recall, agent orchestration, import, and the customer profile exist on `main`. Priority (T-015, merged via PR #123 on 2 December 2026) is on `main`; production agent tools (T-044), conversation memory, approval, tasks, and the queue screen remain to be built or integrated. Draft generation (T-048) is implemented on its feature branch and is not yet on `main`. Expected Cash is implemented; high-risk exposure remains unavailable pending T-014 integration.
-- No evaluation results, slides, or demo video yet
+- **Remaining pre-defense engineering items:** `feat/platform-overhaul` completes the full Core + Should platform slice (including high-risk exposure, live dashboard charts, unified Customer Copilot, multi-turn conversations, T-051 guardrails, and all D47 UI screens) and awaits PR merge; T-072 safety tests (PR `#135`), T-050 tasks and append-only audit-log reads (PR `#136`), and T-070 evaluation harness (PR `#130`) are open PRs queued for reconciliation.
+- No full evaluation/ablation results (T-070/T-071), final slides (T-092), or demo video (T-093) yet
 - The core business hypothesis (that a meaningful share of lateness comes from late follow-up, A8) is untested
 - Whether global collection tools offer policy citations or factor-level explanations is not verified
 - The documentation structure for the LMS is an assumption

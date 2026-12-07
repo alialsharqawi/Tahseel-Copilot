@@ -16,7 +16,7 @@ Tahseel reads the receivables data, scores each customer's risk and explains the
 
 ## Status
 
-The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. The `main` history includes PRs #111 (T-045 customer memory), #112 (T-014 risk scoring), #113 (T-017 cash forecasting), #114 (e2e tenant login), #115 (T-100 app shell wireframes), #116 (T-100 UI follow-up), #117 (T-021 demo seed), #118 (T-043 agent orchestration), #119 (T-030 import), #120 (T-064 customer profile), #121 (T-046 note recall), #122 (Docker/runbook docs), and #123 (T-015 priority engine and queue API), along with authentication, tenant settings, receivables, and policy ingestion/retrieval. The Core vertical slice remains incomplete: production agent tools (T-044), conversation memory, drafts, approval, tasks, and the Collection Queue screen remain. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
+The documentation baseline, architecture, database design, bilingual wireframes, and team framework are complete. On `main`, the core foundation and vertical-slice services are merged through PRs #111–#134, covering authentication/RBAC, tenant settings, receivables/risk/priority/forecast/health-report engines, CSV/Excel import with opt-in LLM-assisted column mapping, policy ingestion/retrieval, customer memory and cited recall, agent orchestration with production read-only tools, Arabic draft generation, recommendation approval, and the bilingual app shell, dashboard, import, queue, and customer profile/recommendation UI. The `feat/platform-overhaul` branch integrates the remaining platform capabilities (Decisions D60–D64): server-side import preview staging, forecast Over-90 fallback and live dashboard High-Risk Exposure/charts, unified financial loading and reschedulable promises, calibrated E5 retrieval, unified Customer Copilot with multi-turn conversations, recommendation generation, T-051 dispute/reminder-cap/forbidden-phrase guardrails, and the Disputed Invoices, Policies, Settings, and Audit UI screens. Remaining work includes open PRs (#135, #136, #130), T-050 execution-path and audit-log read wiring, evaluation runs, and final defense deliverables. All demo data is synthetic; no real customers or live sending exist. The final defense is **Tuesday, 15 December 2026** (Decision Log, D40). For current work and verified status, see `PROJECT_STATUS.md`.
 
 ---
 
@@ -194,9 +194,15 @@ public DNS name.
 frontend BFF. The local defaults allow `http://localhost:3000` and `https://localhost`;
 Compose also adds `https://${DOMAIN}` for the configured proxy hostname.
 
-The other variables in `.env.example` are for future application configuration and
-are not required to start the current Docker Compose stack. This includes OpenRouter
-and embedding settings.
+OpenRouter (`OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_MODEL`,
+`OPENROUTER_FALLBACK_MODEL`, and optional per-task overrides
+`OPENROUTER_MODEL_AGENT`, `OPENROUTER_MODEL_DRAFT`, and
+`OPENROUTER_MODEL_COLUMN_MAPPING`) and `EMBEDDING_MODEL` (default
+`intfloat/multilingual-e5-small`) are active runtime variables forwarded to the
+backend in `compose.yaml`. They power the AI Copilot, Arabic draft generation,
+recommendation generation, policy RAG, customer-note recall, and opt-in assisted
+column mapping. They are not required to boot the stack or use deterministic
+receivables, risk, queue, forecast, and import workflows without live LLM calls.
 
 Generate a local signing key without putting it in shell history:
 
@@ -276,9 +282,8 @@ Then open:
 - PostgreSQL: `127.0.0.1:5433` by default (container port 5432)
 
 The frontend and backend health URLs should return `{"status":"ok"}`. The public
-backend health check is https://localhost/api/health. These endpoints verify only the
-current starter application, not unfinished collection, policy, memory, or agent
-features.
+backend health check is https://localhost/api/health. These endpoints verify service
+liveness only, not end-to-end collection, policy, memory, or agent workflows.
 
 If a port is already in use, set `POSTGRES_PORT` in `.env` to another available host port.
 

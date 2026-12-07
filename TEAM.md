@@ -43,12 +43,19 @@ The roles in the software (Owner, Finance Manager, Collector) are product roles 
 
 ## Contribution log
 
-Repository contribution evidence is based on merged pull requests and issue closures. As of 28 November 2026, the repository has 39 merged pull requests and 22 closed task issues across 54 task issues (32 open and 22 closed).
+Repository contribution evidence is based on merged pull requests and issue closures; live PR and issue counts are tracked on GitHub and `docs/team/team-now.html`. As of 7 December 2026, `origin/main` has merged through PR #134 (covering the full P1 foundation and core vertical-slice services/UI), `feat/platform-overhaul` is ready for PR, and three team PRs (`#135`, `#136`, `#130`) are open for reconciliation.
 
 | Date | Member | Contribution |
 |---|---|---|
-| 4 December 2026 | Fatma Eissa | T-031 privacy-safe LLM-assisted import column mapping, opt-in provider configuration, deterministic fast path, canonical payments mapping, and focused privacy/API/PostgreSQL tests |
+| 5 December 2026 | Mariam Abd Elhady | T-065 AI recommendation panel: customer-scoped recommendation states, existing-contract decision and draft actions, bilingual unavailable/evidence states, authenticated CSRF-protected BFF routes, and focused UI/BFF tests; merged as PR #133 |
+| 5 December 2026 | Fatma Eissa | T-044 tenant-scoped read-only agent tools for receivables, risk, priority, history, KPIs, and forecast; review fixes and focused authorization/cutoff/output-bound tests; merged as PR #132 |
+| 5 December 2026 | Fatma Eissa | T-032 receivables health report: D43 aging, disputed subtotals, T-014 risk distribution, T-015 top-20 ranking, T-017 expected cash, tenant/RBAC coverage, and focused API tests; merged as PR #131 |
+| 5 December 2026 | Ali Al-Sharqawi | Role landing routes, logout, profile/dashboard refinements, UI audits, and test updates; merged as PR #134 |
+| 4 December 2026 | Mariam Abd Elhady | T-063 Collection Queue screen: urgency factors and translated reasons, strict queue parsing, server-enforced Collector scope, deferred disputed-list link per D47, and bilingual responsive screenshots/tests; merged as PR #129 |
+| 4 December 2026 | Fatma Eissa | T-031 privacy-safe LLM-assisted import column mapping, opt-in provider configuration, deterministic fast path, canonical payments mapping, and focused privacy/API/PostgreSQL tests; merged as PR #127 |
 | 4 December 2026 | Mariam Abd Elhady | T-049 recommendation approval gate: scoped listing, manager review, approval/edit/rejection audit, and PostgreSQL transaction/concurrency tests; merged as PR #128 |
+| 3 December 2026 | Fatma Eissa | T-048 Arabic tier-aware collection draft generator: formal/friendly/firm tones, tenant tone configuration, trusted financial provenance, and focused API tests; merged as PR #126 |
+| 3 December 2026 | Mariam Abd Elhady | T-061 import screen: optional separate payments-file mapping and validation, skipped payment-row forwarding, bilingual EGP/date formatting, and focused UI/BFF/backend contract tests; merged as PR #125 |
 | 2 December 2026 | Mariam Abd Elhady | T-015 collection priority queue: priority normalization, urgency reasons, ordered suggested actions, and focused engine/API tests; merged as PR #123 |
 | 2 December 2026 | Mariam Abd Elhady | T-064 customer directory/profile, bilingual enum labels, and focused accessibility/responsive tests; merged as PR #120 |
 | 21 November 2026 | Mariam | Added the Mariam skills matrix entry |
@@ -76,9 +83,6 @@ Repository contribution evidence is based on merged pull requests and issue clos
 
 | Date | Member | Contribution |
 |---|---|---|
-| 5 December 2026 | Fatma Eissa | T-044 tenant-scoped read-only agent tools for receivables, risk, priority, history, KPIs, and forecast; review fixes and focused authorization/cutoff/output-bound tests |
-| 4 December 2026 | Fatma Eissa | T-032 receivables health report: D43 aging, disputed subtotals, T-014 risk distribution, T-015 top-20 ranking, T-017 expected cash, tenant/RBAC coverage, and focused API tests |
-| 3 December 2026 | Fatma Eissa | T-048 Arabic tier-aware collection draft generator: formal/friendly/firm tones, tenant tone configuration, trusted financial provenance, and focused API tests |
-| 3 December 2026 | Mariam Abd Elhady | T-061 import screen: optional separate payments-file mapping and validation, skipped payment-row forwarding, bilingual EGP/date formatting, and focused UI/BFF/backend contract tests |
-| 4 December 2026 | Mariam Abd Elhady | T-063 Collection Queue screen: urgency factors and translated reasons, strict queue parsing, server-enforced Collector scope, deferred disputed-list link per D47, and bilingual responsive screenshots/tests |
-| 4 December 2026 | Mariam Abd Elhady | T-065 AI recommendation panel: customer-scoped recommendation states, existing-contract decision and draft actions, bilingual unavailable/evidence states, authenticated CSRF-protected BFF routes, and focused UI/BFF tests |
+| 7 December 2026 | Ali Al-Sharqawi | `feat/platform-overhaul`: Missions 1–7 integration (D60–D64), T-051 guardrails, T-066 policies/settings UI, T-099 Owner user management, FR-17 multi-turn conversations, unified Customer Copilot, recommendation generation, visual SaaS overhaul, and live Docker/Brave verification — ready for PR |
+| Open PRs #136, #135 | Mariam Abd Elhady | PR #136 (`T-050` tasks & append-only audit log) and PR #135 (`T-072` safety tests) — open, queued for reconciliation after `feat/platform-overhaul` |
+| Open PR #130 | Alaa Samy | PR #130 (`T-070` evaluation harness) — open, queued for reconciliation after PR #136 |
