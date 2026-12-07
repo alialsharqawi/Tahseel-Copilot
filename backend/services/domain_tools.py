@@ -27,6 +27,7 @@ from db.models import (
     TenantSettings,
 )
 from services.customer_memory import derive_promise_status
+from services.financial_loader import derive_promise_status_as_of
 from services.priority import calculate_collection_queue
 from services.risk import calculate_customer_risk
 from services.tool_registry import Tool, ToolContext, ToolRegistry
@@ -217,6 +218,7 @@ def _load_portfolio_inputs(
     ]
 
     payment_inputs: list[PaymentInput] = []
+    payments_by_invoice: dict[UUID, list[Payment]] = {}
     for payment in _bounded_records(access, Payment):
         if payment.payment_date > report_date:
             continue
@@ -236,6 +238,7 @@ def _load_portfolio_inputs(
             continue
         if invoice is None or payment.customer_id != invoice.customer_id:
             raise ValueError("Payment does not match a valid tenant invoice.")
+        payments_by_invoice.setdefault(invoice.id, []).append(payment)
         payment_inputs.append(
             PaymentInput(
                 customer_id=str(payment.customer_id),
@@ -244,6 +247,14 @@ def _load_portfolio_inputs(
                 amount=payment.amount,
             )
         )
+
+    grace_days = 2
+    if hasattr(access, "get") and hasattr(access, "tenant_id"):
+        tenant_settings = access.get(TenantSettings, access.tenant_id)
+        if tenant_settings is not None:
+            grace_days = TenantSettingsSchema.model_validate(
+                tenant_settings.settings
+            ).promise_grace_days
 
     promise_inputs: list[PromiseInput] = []
     for promise in _bounded_records(access, PromiseToPay):
@@ -256,18 +267,23 @@ def _load_portfolio_inputs(
             continue
         if invoice is None or promise.customer_id != invoice.customer_id:
             raise ValueError("Promise does not match a valid tenant invoice.")
+        derived_status, resolved_date = derive_promise_status_as_of(
+            promised_amount=promise.promised_amount,
+            promise_date=promise.promise_date,
+            payments=payments_by_invoice.get(invoice.id, ()),
+            grace_days=grace_days,
+            reference_date=report_date,
+            promise_created_date=promise.created_at.date(),
+            invoice_date=invoice.invoice_date,
+        )
         promise_inputs.append(
             PromiseInput(
                 customer_id=str(promise.customer_id),
                 invoice_number=invoice.invoice_number,
                 promised_amount=promise.promised_amount,
                 promise_date=promise.promise_date,
-                status=promise.status,
-                resolved_at=(
-                    promise.resolved_at.date()
-                    if promise.resolved_at is not None
-                    else None
-                ),
+                status=derived_status,
+                resolved_at=resolved_date,
             )
         )
     return invoice_inputs, payment_inputs, promise_inputs
@@ -290,11 +306,11 @@ RECEIVABLES_OUTPUT_SCHEMA: dict[str, Any] = {
     "properties": {
         "customer_id": {"type": "string", "format": "uuid"},
         "report_date": {"type": "string", "format": "date"},
-        "total_outstanding": {"type": "string"},
-        "overdue_amount": {"type": "string"},
+        "total_outstanding": {"type": "string", "unit": "EGP"},
+        "overdue_amount": {"type": "string", "unit": "EGP"},
         "overdue_ratio": {"type": ["string", "null"]},
-        "disputed_outstanding": {"type": "string"},
-        "adbt": {"type": ["string", "null"]},
+        "disputed_outstanding": {"type": "string", "unit": "EGP"},
+        "adbt": {"type": ["string", "null"], "unit": "days"},
         "aging": {
             "type": "object",
             "required": ["bucket_definitions", "buckets"],
@@ -305,8 +321,8 @@ RECEIVABLES_OUTPUT_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "required": ["lower_day", "upper_day"],
                         "properties": {
-                            "lower_day": {"type": "integer"},
-                            "upper_day": {"type": ["integer", "null"]},
+                            "lower_day": {"type": "integer", "unit": "days"},
+                            "upper_day": {"type": ["integer", "null"], "unit": "days"},
                         },
                         "additionalProperties": False,
                     },
@@ -324,10 +340,10 @@ RECEIVABLES_OUTPUT_SCHEMA: dict[str, Any] = {
                         ],
                         "properties": {
                             "key": {"type": "string"},
-                            "lower_day": {"type": ["integer", "null"]},
-                            "upper_day": {"type": ["integer", "null"]},
-                            "total": {"type": "string"},
-                            "disputed": {"type": "string"},
+                            "lower_day": {"type": ["integer", "null"], "unit": "days"},
+                            "upper_day": {"type": ["integer", "null"], "unit": "days"},
+                            "total": {"type": "string", "unit": "EGP"},
+                            "disputed": {"type": "string", "unit": "EGP"},
                         },
                         "additionalProperties": False,
                     },
@@ -350,11 +366,11 @@ RECEIVABLES_OUTPUT_SCHEMA: dict[str, Any] = {
                 ],
                 "properties": {
                     "customer_id": {"type": "string", "format": "uuid"},
-                    "invoice_number": {"type": "string"},
-                    "balance": {"type": "string"},
-                    "credit_balance": {"type": "string"},
+                    "invoice_number": {"type": "string", "format": "identifier"},
+                    "balance": {"type": "string", "unit": "EGP"},
+                    "credit_balance": {"type": "string", "unit": "EGP"},
                     "disputed": {"type": "boolean"},
-                    "days_overdue": {"type": ["integer", "null"]},
+                    "days_overdue": {"type": ["integer", "null"], "unit": "days"},
                     "final_settlement_date": {
                         "type": ["string", "null"],
                         "format": "date",
@@ -600,8 +616,8 @@ def register_domain_tools(
                             "tier": {"type": "string"},
                             "risk_score": {"type": "integer"},
                             "risk_level": {"type": "string"},
-                            "overdue_exposure": {"type": "string"},
-                            "max_days_overdue": {"type": "integer"},
+                            "overdue_exposure": {"type": "string", "unit": "EGP"},
+                            "max_days_overdue": {"type": "integer", "unit": "days"},
                             "urgency_multiplier": {"type": "string"},
                             "urgency_reasons": {
                                 "type": "array",
@@ -669,7 +685,7 @@ def register_domain_tools(
         notes = notes[:MAX_TOOL_OUTPUT_ROWS]
         promises = promises[:MAX_TOOL_OUTPUT_ROWS]
 
-        grace_days = 0
+        grace_days = 2
         tenant_settings = context.access.get(TenantSettings, context.access.tenant_id)
         if tenant_settings is not None:
             settings = TenantSettingsSchema.model_validate(tenant_settings.settings)
@@ -730,6 +746,9 @@ def register_domain_tools(
                 }
             )
 
+        eligible_payments = [
+            payment for payment in payments if payment.invoice_id in invoice_by_id
+        ]
         return {
             "customer_id": str(customer_id),
             "report_date": report_date.isoformat(),
@@ -789,8 +808,7 @@ def register_domain_tools(
                     "payment_date": payment.payment_date.isoformat(),
                     "method": payment.method,
                 }
-                for payment in payments[:MAX_TOOL_OUTPUT_ROWS]
-                if payment.invoice_id in invoice_by_id
+                for payment in eligible_payments[:MAX_TOOL_OUTPUT_ROWS]
             ],
             "promises": promise_rows,
             "broken_promises": [
@@ -809,14 +827,7 @@ def register_domain_tools(
             ],
             "truncated": {
                 "invoices": len(invoices) > MAX_TOOL_OUTPUT_ROWS,
-                "payments": len(
-                    [
-                        payment
-                        for payment in payments
-                        if payment.invoice_id in invoice_by_id
-                    ]
-                )
-                > MAX_TOOL_OUTPUT_ROWS,
+                "payments": len(eligible_payments) > MAX_TOOL_OUTPUT_ROWS,
                 "promises": promises_truncated,
                 "notes": notes_truncated,
                 "overdue_history": len(
@@ -875,13 +886,19 @@ def register_domain_tools(
                             ],
                             "properties": {
                                 "id": {"type": "string", "format": "uuid"},
-                                "invoice_number": {"type": "string"},
+                                "invoice_number": {
+                                    "type": "string",
+                                    "format": "identifier",
+                                },
                                 "invoice_date": {"type": "string", "format": "date"},
                                 "due_date": {"type": "string", "format": "date"},
-                                "amount": {"type": "string"},
+                                "amount": {"type": "string", "unit": "EGP"},
                                 "status": {"type": "string"},
-                                "balance": {"type": "string"},
-                                "days_overdue": {"type": ["integer", "null"]},
+                                "balance": {"type": "string", "unit": "EGP"},
+                                "days_overdue": {
+                                    "type": ["integer", "null"],
+                                    "unit": "days",
+                                },
                             },
                             "additionalProperties": False,
                         },
@@ -898,10 +915,13 @@ def register_domain_tools(
                                 "report_date",
                             ],
                             "properties": {
-                                "invoice_number": {"type": "string"},
+                                "invoice_number": {
+                                    "type": "string",
+                                    "format": "identifier",
+                                },
                                 "due_date": {"type": "string", "format": "date"},
-                                "days_overdue": {"type": "integer"},
-                                "balance": {"type": "string"},
+                                "days_overdue": {"type": "integer", "unit": "days"},
+                                "balance": {"type": "string", "unit": "EGP"},
                                 "report_date": {"type": "string", "format": "date"},
                             },
                             "additionalProperties": False,
@@ -921,7 +941,7 @@ def register_domain_tools(
                             "properties": {
                                 "id": {"type": "string", "format": "uuid"},
                                 "invoice_id": {"type": "string", "format": "uuid"},
-                                "amount": {"type": "string"},
+                                "amount": {"type": "string", "unit": "EGP"},
                                 "payment_date": {"type": "string", "format": "date"},
                                 "method": {"type": "string"},
                             },
@@ -946,8 +966,11 @@ def register_domain_tools(
                             "properties": {
                                 "id": {"type": "string", "format": "uuid"},
                                 "invoice_id": {"type": "string", "format": "uuid"},
-                                "invoice_number": {"type": "string"},
-                                "promised_amount": {"type": "string"},
+                                "invoice_number": {
+                                    "type": "string",
+                                    "format": "identifier",
+                                },
+                                "promised_amount": {"type": "string", "unit": "EGP"},
                                 "promise_date": {"type": "string", "format": "date"},
                                 "status": {"type": "string"},
                                 "source": {"type": ["string", "null"]},
@@ -978,8 +1001,11 @@ def register_domain_tools(
                             "properties": {
                                 "id": {"type": "string", "format": "uuid"},
                                 "invoice_id": {"type": "string", "format": "uuid"},
-                                "invoice_number": {"type": "string"},
-                                "promised_amount": {"type": "string"},
+                                "invoice_number": {
+                                    "type": "string",
+                                    "format": "identifier",
+                                },
+                                "promised_amount": {"type": "string", "unit": "EGP"},
                                 "promise_date": {"type": "string", "format": "date"},
                                 "status": {"type": "string", "enum": ["broken"]},
                                 "source": {"type": ["string", "null"]},
@@ -1025,7 +1051,7 @@ def register_domain_tools(
                             "has_disputed_invoices": {"type": "boolean"},
                             "invoice_numbers": {
                                 "type": "array",
-                                "items": {"type": "string"},
+                                "items": {"type": "string", "format": "identifier"},
                             },
                         },
                         "additionalProperties": False,
@@ -1153,12 +1179,12 @@ def register_domain_tools(
                     "report_date": {"type": "string", "format": "date"},
                     "period_start": {"type": "string", "format": "date"},
                     "period_end": {"type": "string", "format": "date"},
-                    "window_days": {"type": "integer"},
-                    "total_receivables": {"type": "string"},
-                    "overdue_receivables": {"type": "string"},
+                    "window_days": {"type": "integer", "unit": "days"},
+                    "total_receivables": {"type": "string", "unit": "EGP"},
+                    "overdue_receivables": {"type": "string", "unit": "EGP"},
                     "overdue_ratio": {"type": ["string", "null"]},
-                    "disputed_outstanding": {"type": "string"},
-                    "adbt": {"type": ["string", "null"]},
+                    "disputed_outstanding": {"type": "string", "unit": "EGP"},
+                    "adbt": {"type": ["string", "null"], "unit": "days"},
                     "dso": {
                         "type": "object",
                         "required": [
@@ -1170,16 +1196,68 @@ def register_domain_tools(
                             "days_in_period",
                         ],
                         "properties": {
-                            "value": {"type": ["string", "null"]},
+                            "value": {"type": ["string", "null"], "unit": "days"},
                             "opening_ar_assumed": {"type": "boolean"},
                             "null_reason": {"type": ["string", "null"]},
-                            "credit_sales": {"type": "string"},
-                            "average_ar": {"type": "string"},
-                            "days_in_period": {"type": "integer"},
+                            "credit_sales": {"type": "string", "unit": "EGP"},
+                            "average_ar": {"type": "string", "unit": "EGP"},
+                            "days_in_period": {"type": "integer", "unit": "days"},
                         },
                         "additionalProperties": False,
                     },
-                    "aging": {"type": "object"},
+                    "aging": {
+                        "type": "object",
+                        "required": ["report_date", "bucket_definitions", "buckets"],
+                        "properties": {
+                            "report_date": {"type": "string", "format": "date"},
+                            "bucket_definitions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": ["lower_day", "upper_day"],
+                                    "properties": {
+                                        "lower_day": {
+                                            "type": "integer",
+                                            "unit": "days",
+                                        },
+                                        "upper_day": {
+                                            "type": ["integer", "null"],
+                                            "unit": "days",
+                                        },
+                                    },
+                                    "additionalProperties": False,
+                                },
+                            },
+                            "buckets": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "key",
+                                        "lower_day",
+                                        "upper_day",
+                                        "total",
+                                        "disputed",
+                                    ],
+                                    "properties": {
+                                        "key": {"type": "string"},
+                                        "lower_day": {
+                                            "type": ["integer", "null"],
+                                            "unit": "days",
+                                        },
+                                        "upper_day": {
+                                            "type": ["integer", "null"],
+                                            "unit": "days",
+                                        },
+                                        "total": {"type": "string", "unit": "EGP"},
+                                        "disputed": {"type": "string", "unit": "EGP"},
+                                    },
+                                    "additionalProperties": False,
+                                },
+                            },
+                        },
+                        "additionalProperties": False,
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -1253,22 +1331,22 @@ def register_domain_tools(
                 ],
                 "properties": {
                     "as_of": {"type": "string", "format": "date"},
-                    "window_days": {"type": "integer"},
+                    "window_days": {"type": "integer", "unit": "days"},
                     "window_start": {"type": "string", "format": "date"},
                     "window_end": {"type": "string", "format": "date"},
                     "availability": {"type": "string"},
-                    "low": {"type": ["string", "null"]},
-                    "expected": {"type": ["string", "null"]},
-                    "high": {"type": ["string", "null"]},
+                    "low": {"type": ["string", "null"], "unit": "EGP"},
+                    "expected": {"type": ["string", "null"], "unit": "EGP"},
+                    "high": {"type": ["string", "null"], "unit": "EGP"},
                     "confidence": {"type": ["string", "null"]},
-                    "excluded_disputed_amount": {"type": "string"},
-                    "unforecasted_amount": {"type": "string"},
+                    "excluded_disputed_amount": {"type": "string", "unit": "EGP"},
+                    "unforecasted_amount": {"type": "string", "unit": "EGP"},
                     "unavailable_reason": {"type": ["string", "null"]},
                     "forecasted_invoice_keys": {
                         "type": "array",
                         "items": {
                             "type": "array",
-                            "items": {"type": "string"},
+                            "items": {"type": "string", "format": "identifier"},
                             "minItems": 2,
                             "maxItems": 2,
                         },

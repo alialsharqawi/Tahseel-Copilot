@@ -275,8 +275,22 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return sorted(self._tools)
 
-    def openai_specs(self) -> list[dict[str, Any]]:
-        return [self._tools[name].openai_spec() for name in self.names()]
+    def openai_specs(
+        self,
+        *,
+        user: AuthenticatedUser | None = None,
+    ) -> list[dict[str, Any]]:
+        specs: list[dict[str, Any]] = []
+        for name in self.names():
+            tool = self._tools[name]
+            if (
+                user is not None
+                and tool.permission is not None
+                and not has_permission(user.role, tool.permission)
+            ):
+                continue
+            specs.append(tool.openai_spec())
+        return specs
 
     async def dispatch(
         self,

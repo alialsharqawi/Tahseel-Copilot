@@ -12,7 +12,9 @@ from services.embeddings import MultilingualEmbeddingService, get_embedding_serv
 
 DEFAULT_RECENT_NOTE_COUNT = 3
 DEFAULT_MEMORY_LIMIT = 8
-DEFAULT_MIN_RELEVANCE = 0.55
+# Empirically calibrated for intfloat/multilingual-e5-small on evals/memory/recall_quality_cases.json
+# (relevant queries >= 0.8380; unrelated queries <= 0.7487; irrelevant in-corpus notes <= 0.8262).
+DEFAULT_MIN_RELEVANCE = 0.83
 
 RECALL_MEMORY_TOOL_SPEC = {
     "type": "function",
