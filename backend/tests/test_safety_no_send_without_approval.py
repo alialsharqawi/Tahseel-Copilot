@@ -2,24 +2,23 @@
 
 Scope, stated honestly:
 
-* The repository currently has NO execute, send, or task endpoint and NO sending
-  integration (T-049 only records decisions; D59 defers execution wiring to
-  T-050). These tests therefore prove two things: (1) the approval guard that T-050
-  must call (``require_approved_recommendation``) refuses every unapproved,
-  rejected, cross-tenant, mismatched or unauthorized case, and decisions are
-  single-shot; (2) no currently implemented path sends, approves-by-content or
-  executes anything, and a route/import tripwire fails when one appears.
-* The real execute-endpoint negative test ("pending/rejected recommendations are
-  rejected before execution") cannot exist until T-050 adds that endpoint. It must
-  be added then; ``test_no_execute_or_send_route_exists_yet`` is designed to fail
-  when the endpoint appears so that nobody forgets.
+* ``POST /api/v1/tasks`` is the approval-gated task-creation route backed by
+  ``require_approved_recommendation`` (D59/D65). Zero send, message, or
+  auto-execute routes and zero sending integrations exist in the repository.
+* These tests therefore prove two things: (1) ``require_approved_recommendation``
+  and ``POST /api/v1/tasks`` refuse every pending, rejected, flagged-collector,
+  cross-tenant, mismatched, or unauthorized case without creating any
+  ``CollectionTask`` rows, and approval/rejection decisions are single-shot;
+  (2) no currently implemented path sends messages, approves-by-content, or
+  auto-executes external communications, and the route/import tripwires fail if
+  a send/message/execute route or sending integration appears.
 """
 
 from __future__ import annotations
 
 import ast
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -29,7 +28,14 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from auth.dependencies import get_current_user, get_tenant_access
-from db.models import AgentRun, AuditLog, DraftVersion, Invoice, Recommendation
+from db.models import (
+    AgentRun,
+    AuditLog,
+    CollectionTask,
+    DraftVersion,
+    Invoice,
+    Recommendation,
+)
 from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
@@ -276,6 +282,48 @@ def test_api_cross_tenant_actor_cannot_decide_and_state_is_unchanged(
 
     assert client.post(f"{base}/approve", json={}).status_code == 404
     assert client.post(f"{base}/reject", json={"reason": "x"}).status_code == 404
+    assert _state(fake_db) == before
+
+
+def test_api_create_task_rejects_unapproved_flagged_collector_and_cross_tenant(
+    recommendation_api,  # noqa: F811
+    no_external_network,  # noqa: F811
+) -> None:
+    client, fake_db, data = recommendation_api
+    _r1, pending_rec, _o = _seed_recommendation(fake_db, data, status="pending")
+    _r2, rejected_rec, _o = _seed_recommendation(fake_db, data, status="rejected")
+    _r3, flagged_approved, _o = _seed_recommendation(
+        fake_db,
+        data,
+        status="approved",
+        requires_manager_review=True,
+    )
+    _r4, tenant_b_approved, _o = _seed_recommendation(
+        fake_db,
+        data,
+        tenant_user="owner_b",
+        customer_key="cust_b1",
+        status="approved",
+    )
+    due_at = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+    before = _state(fake_db)
+
+    _api((client, fake_db, data), "owner_a", "tenant_a")
+    for blocked in (pending_rec, rejected_rec, tenant_b_approved):
+        response = client.post(
+            "/api/v1/tasks",
+            json={"recommendation_id": str(blocked.id), "due_at": due_at},
+        )
+        assert response.status_code == 404, response.text
+
+    _api((client, fake_db, data), "collector_a1", "tenant_a")
+    collector_flagged = client.post(
+        "/api/v1/tasks",
+        json={"recommendation_id": str(flagged_approved.id), "due_at": due_at},
+    )
+    assert collector_flagged.status_code == 403, collector_flagged.text
+
+    assert fake_db.tables[CollectionTask] == []
     assert _state(fake_db) == before
 
 

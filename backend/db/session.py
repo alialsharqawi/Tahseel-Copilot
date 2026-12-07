@@ -6,7 +6,7 @@ from functools import lru_cache
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.config import get_database_url
+from core.config import get_app_database_url
 
 
 @lru_cache(maxsize=4)
@@ -17,7 +17,7 @@ def get_engine(database_url: str) -> Engine:
 
 def get_session_factory(database_url: str | None = None) -> sessionmaker[Session]:
     """Return a session factory bound to the configured database URL."""
-    resolved_url = database_url or get_database_url()
+    resolved_url = database_url or get_app_database_url()
     engine = get_engine(resolved_url)
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 

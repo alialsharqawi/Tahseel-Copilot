@@ -153,8 +153,9 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Open `.env` and set a unique local value for `POSTGRES_PASSWORD` (at least 16 characters).
-This is required by Docker Compose. Do not use a production credential or commit `.env`;
+Open `.env` and set a unique local value for `POSTGRES_PASSWORD` (at least 16 characters)
+and a different `TAHSEEL_APP_DB_PASSWORD` for the least-privilege runtime role.
+These are required by Docker Compose. Do not use a production credential or commit `.env`;
 it is ignored by Git and should be mode `0600` on macOS/Linux (`chmod 600 .env`).
 Compose gives exported shell variables precedence over `.env`. To make `.env` the single
 source of local values, remove exported database overrides before running Compose:
@@ -162,13 +163,13 @@ source of local values, remove exported database overrides before running Compos
 **macOS/Linux**
 
 ```bash
-unset POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB POSTGRES_PORT DATABASE_URL
+unset POSTGRES_PASSWORD TAHSEEL_APP_DB_PASSWORD APP_DATABASE_URL POSTGRES_USER POSTGRES_DB POSTGRES_PORT DATABASE_URL
 ```
 
 **PowerShell**
 
 ```powershell
-'POSTGRES_PASSWORD','POSTGRES_USER','POSTGRES_DB','POSTGRES_PORT','DATABASE_URL' | ForEach-Object {
+'POSTGRES_PASSWORD','TAHSEEL_APP_DB_PASSWORD','APP_DATABASE_URL','POSTGRES_USER','POSTGRES_DB','POSTGRES_PORT','DATABASE_URL' | ForEach-Object {
   Remove-Item "Env:$_" -ErrorAction SilentlyContinue
 }
 ```
@@ -178,6 +179,7 @@ Local Compose and sign-in settings:
 | Setting | Required value |
 |---|---|
 | `POSTGRES_PASSWORD` | Required to start the database; choose a unique local password |
+| `TAHSEEL_APP_DB_PASSWORD` | Required to start the backend; password for the non-owner `tahseel_app` runtime role |
 | `APP_SECRET_KEY` | Required for authenticated API use and demo sign-in; at least 32 bytes. Health-only startup does not use it. |
 
 The other database settings are optional. Their defaults are:
@@ -263,6 +265,11 @@ docker compose up -d --build backend
 docker compose exec backend alembic upgrade head
 docker compose exec backend python -m scripts.seed_demo
 ```
+
+Migration `0009` (`0009_audit_append_only`) creates the non-owner `tahseel_app` login using
+`TAHSEEL_APP_DB_PASSWORD` and grants it only `SELECT` and `INSERT` on `audit_logs`.
+The backend uses `APP_DATABASE_URL` (wired by Compose); Alembic keeps using the
+owner `DATABASE_URL`.
 
 See `backend/README.md` for full options and non-destructive repeat-run details.
 The Caddy reverse proxy exposes HTTP and HTTPS on ports 80 and 443. Locally, use

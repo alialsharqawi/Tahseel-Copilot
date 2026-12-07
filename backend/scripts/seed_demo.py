@@ -20,7 +20,7 @@ from auth.permissions import Role
 from auth.security import hash_password, validate_password_strength
 from configuration.schemas import PolicyRuleCreate, TenantSettingsSchema
 from configuration.service import TenantConfigurationService
-from core.config import get_document_storage_dir
+from core.config import get_database_url, get_document_storage_dir
 from core.risk import RiskScoreResult
 from db.models import (
     AgentRun,
@@ -1841,7 +1841,7 @@ def main() -> None:
         tenant_industry=args.tenant_industry,
     )
 
-    with get_session_factory()() as session:
+    with get_session_factory(get_database_url())() as session:
         result = _seed_demo_and_commit(session, config=config, fixture=fixture)
 
     print(

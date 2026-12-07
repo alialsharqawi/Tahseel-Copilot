@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Annotated, Any, Literal
@@ -968,3 +968,108 @@ class RecommendationRejectRequest(MemoryStrictSchema):
         if not normalized:
             raise ValueError("Rejection reason must not be empty.")
         return normalized
+
+
+TaskPriority = Literal["HIGH", "MEDIUM", "LOW"]
+TaskAction = Literal[
+    "CALL",
+    "WHATSAPP",
+    "EMAIL",
+    "WAIT",
+    "ESCALATE_TO_MANAGER",
+    "TALK_TO_SALES_REP",
+]
+TaskStatus = Literal["pending", "done", "cancelled"]
+
+
+class TaskCreateRequest(MemoryStrictSchema):
+    """Create a task from an approved recommendation.
+
+    Customer, action, priority, and status are derived server-side. Sending
+    those fields is rejected as an unknown field.
+    """
+
+    recommendation_id: UUID
+    due_at: datetime
+    assigned_to: UUID | None = None
+    notes: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("due_at")
+    @classmethod
+    def normalize_create_due_at(cls, value: datetime) -> datetime:
+        return _normalize_task_due_at(value)
+
+    @field_validator("notes")
+    @classmethod
+    def normalize_create_notes(cls, value: str | None) -> str | None:
+        return _normalize_task_notes(value)
+
+
+class TaskUpdateRequest(MemoryStrictSchema):
+    assigned_to: UUID | None = None
+    priority: TaskPriority | None = None
+    due_at: datetime | None = None
+    status: Literal["done", "cancelled"] | None = None
+    notes: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("due_at")
+    @classmethod
+    def normalize_update_due_at(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return _normalize_task_due_at(value)
+
+    @field_validator("notes")
+    @classmethod
+    def normalize_update_notes(cls, value: str | None) -> str | None:
+        return _normalize_task_notes(value)
+
+    @model_validator(mode="after")
+    def require_updatable_field(self) -> TaskUpdateRequest:
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be updated.")
+        for field in ("assigned_to", "priority", "due_at", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"Task {field} cannot be null.")
+        return self
+
+
+class CollectionTaskResponse(MemoryStrictSchema):
+    id: UUID
+    tenant_id: UUID
+    customer_id: UUID
+    recommendation_id: UUID
+    assigned_to: UUID
+    priority: TaskPriority
+    action: TaskAction
+    due_at: datetime
+    status: TaskStatus
+    notes: str | None = None
+    created_by: UUID
+    created_at: datetime
+
+
+class AuditLogResponse(MemoryStrictSchema):
+    id: UUID
+    tenant_id: UUID
+    user_id: UUID
+    user_name: str | None = None
+    action: str
+    entity_type: str
+    entity_id: str
+    before: dict[str, Any] | None = None
+    after: dict[str, Any] | None = None
+    created_at: datetime
+
+
+def _normalize_task_due_at(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("Task due date must include a timezone offset.")
+    return value.astimezone(timezone.utc)
+
+
+def _normalize_task_notes(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    return normalized or None

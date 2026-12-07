@@ -1231,6 +1231,8 @@ created_by
 created_at
 ```
 
+At most one task with status `pending` may exist for a given recommendation in a tenant, enforced by a partial unique index. `action` is copied from the recommendation at creation and cannot be changed. Priority is derived at creation: `HIGH` when the recommendation requires manager review, otherwise `MEDIUM`.
+
 ### conversations
 
 ```text
@@ -1702,6 +1704,8 @@ POST /tasks                            only from an approved recommendation
 PATCH /tasks/{id}
 ```
 
+Task creation requires the `assign_tasks` permission (Owner or Finance Manager) and an `approved` or `edited` recommendation. The request supplies `recommendation_id`, a timezone-aware `due_at`, and optional `assigned_to` and `notes`. Customer, action, priority, and status are derived server-side; client-supplied derived fields are rejected. `assigned_to` defaults to the customer's assigned collector and must be a Collector in the tenant. A second `pending` task for the same recommendation is rejected with `409`. Collectors see only tasks assigned to them and may update only `status` and `notes` while the task is pending; managers may also reassign, reprioritize, and change the due date. `done` and `cancelled` tasks are terminal. Task creation and updates are audited in the same transaction.
+
 ### Documents, rules, and settings
 
 ```http
@@ -1727,8 +1731,10 @@ POST /customers/{id}/agent/ask                            memory-recall-only sco
 ### Audit
 
 ```http
-GET /audit-logs
+GET /audit-logs?action=...&entity_type=...&limit=100
 ```
+
+`GET /audit-logs` is read-only, tenant-scoped, newest first, and requires `view_audit_log` (Owner or Finance Manager). Optional query parameters filter by exact `action` (max 120 chars) and `entity_type` (max 120 chars), and bound the result size with `limit` (`1–500`, default `100`). Each returned entry includes `user_name` batch-resolved from `users`. Task creation and updates write `task.created` and `task.updated` rows in the same savepoint as the task write. Task audit snapshots record whether notes are present but do not copy note text.
 
 ---
 

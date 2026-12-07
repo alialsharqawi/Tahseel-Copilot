@@ -47,12 +47,14 @@ from auth.security import (
 from core.config import (
     AuthConfigurationError,
     get_access_token_ttl_minutes,
+    get_app_database_url,
     get_auth_secret_key,
     get_database_url,
 )
 from db.models import (
     AgentRun,
     AuditLog,
+    CollectionTask,
     Customer,
     CustomerNote,
     DraftVersion,
@@ -114,6 +116,7 @@ class InMemorySession:
             AgentRun: [],
             Recommendation: [],
             DraftVersion: [],
+            CollectionTask: [],
         }
         self.commits = 0
         self.rollbacks = 0
@@ -229,8 +232,32 @@ class InMemorySession:
         rows = self.tables.get(entity, [])
         whereclause = getattr(statement, "whereclause", None)
         if whereclause is None:
-            return list(rows)
-        return [row for row in rows if self._eval_expr(whereclause, row)]
+            matched = list(rows)
+        else:
+            matched = [row for row in rows if self._eval_expr(whereclause, row)]
+
+        order_clauses = getattr(statement, "_order_by_clauses", ())
+        for clause in reversed(order_clauses):
+            element = getattr(clause, "element", clause)
+            key = getattr(element, "key", None)
+            if key is None:
+                continue
+            modifier = getattr(clause, "modifier", None)
+            reverse = getattr(modifier, "__name__", "") == "desc_op"
+            non_null = [row for row in matched if getattr(row, key, None) is not None]
+            nulls = [row for row in matched if getattr(row, key, None) is None]
+            non_null.sort(
+                key=lambda row, attr=key: getattr(row, attr),
+                reverse=reverse,
+            )
+            matched = non_null + nulls
+
+        limit_clause = getattr(statement, "_limit_clause", None)
+        if limit_clause is not None:
+            limit_value = getattr(limit_clause, "value", None)
+            if isinstance(limit_value, int):
+                matched = matched[:limit_value]
+        return matched
 
     def _eval_expr(self, expr: Any, row: Any) -> Any:
         if isinstance(expr, BooleanClauseList):
@@ -539,6 +566,19 @@ def test_auth_configuration_validation_and_secret_preservation(
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(AuthConfigurationError, match="DATABASE_URL"):
         get_database_url()
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://owner@db/tahseel")
+    monkeypatch.delenv("APP_DATABASE_URL", raising=False)
+    assert get_app_database_url() == "postgresql+psycopg://owner@db/tahseel"
+
+    monkeypatch.setenv(
+        "APP_DATABASE_URL",
+        "  postgresql+psycopg://tahseel_app@db/tahseel  ",
+    )
+    assert get_app_database_url() == "postgresql+psycopg://tahseel_app@db/tahseel"
+
+    monkeypatch.setenv("APP_DATABASE_URL", "   ")
+    assert get_app_database_url() == "postgresql+psycopg://owner@db/tahseel"
 
 
 def test_login_and_me_success_and_failure_paths(

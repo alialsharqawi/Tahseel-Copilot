@@ -28,6 +28,8 @@ from sqlalchemy.exc import IntegrityError
 from auth.dependencies import get_current_user, get_tenant_access
 from db.models import (
     AgentRun,
+    AuditLog,
+    CollectionTask,
     Conversation,
     Customer,
     CustomerNote,
@@ -37,9 +39,11 @@ from db.models import (
     Invoice,
     Message,
     Recommendation,
+    User,
 )
 from db.session import get_db
 from main import app
+from auth.permissions import Role
 from services.conversations import get_or_create_conversation, record_turn
 from services.embeddings import EMBEDDING_DIMENSION, get_embedding_service
 from services.memory_retrieval import recall_memory
@@ -49,6 +53,7 @@ from services.recommendations import (
     RecommendationUnavailableError,
     require_approved_recommendation,
 )
+from services.tasks import TaskService
 from services.tool_registry import ToolContext, ToolRegistry
 from tests.safety_support import (
     TENANT_B_CANARY,
@@ -543,3 +548,114 @@ def test_disputed_invoices_endpoints_do_not_expose_or_mutate_other_tenants_invoi
         inv_b.disputed_by,
         inv_b.disputed_at,
     ) == before_b
+
+
+def test_tasks_and_audit_logs_cannot_leak_or_mutate_across_tenants(
+    world,
+    monkeypatch: pytest.MonkeyPatch,
+    no_external_network,  # noqa: F811
+) -> None:
+    w, embeddings = world
+    collector_b = User(
+        tenant_id=w.tenant_b.id,
+        name=f"Synthetic Collector B {TENANT_B_CANARY}",
+        email=f"collector-b-{uuid4().hex}@example.synthetic",
+        password_hash="synthetic-test-hash",
+        role=Role.COLLECTOR.value,
+    )
+    w.session.add(collector_b)
+    w.session.flush()
+    w.customers["cust_b"].assigned_collector = collector_b.id
+
+    b_rec = w.recommendations["rec_b"]
+    b_rec.status = "approved"
+    a_rec = w.recommendations["rec_a"]
+    a_rec.status = "approved"
+    w.session.flush()
+
+    due_at = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+    task_b = TaskService(w.access_b, w.session).create_task(
+        current_user=w.actor("owner_b"),
+        recommendation_id=b_rec.id,
+        due_at=due_at,
+        assigned_to=collector_b.id,
+        notes=f"{TENANT_B_CANARY} private task note",
+    )
+    task_a = TaskService(w.access_a, w.session).create_task(
+        current_user=w.actor("owner_a"),
+        recommendation_id=a_rec.id,
+        due_at=due_at,
+        notes="Tenant A task note",
+    )
+    w.access_b.insert(
+        AuditLog,
+        {
+            "user_id": w.users["owner_b"].id,
+            "action": "tenant_b.secret_action",
+            "entity_type": "task",
+            "entity_id": f"{TENANT_B_CANARY}-{task_b.id}",
+            "before": None,
+            "after": {"note": TENANT_B_CANARY},
+        },
+    )
+    w.session.commit()
+
+    assert w.access_a.get(CollectionTask, task_b.id) is None
+
+    _override_api(monkeypatch, w, embeddings, actor="owner_a")
+    with TestClient(app) as client:
+        tasks_list = client.get("/api/v1/tasks")
+        assert tasks_list.status_code == 200, tasks_list.text
+        task_ids = {item["id"] for item in tasks_list.json()}
+        assert task_ids == {str(task_a.id)}
+        assert str(task_b.id) not in task_ids
+        assert TENANT_B_CANARY not in tasks_list.text
+
+        create_from_b_rec = client.post(
+            "/api/v1/tasks",
+            json={
+                "recommendation_id": str(b_rec.id),
+                "due_at": due_at.isoformat(),
+            },
+        )
+        assert create_from_b_rec.status_code == 404, create_from_b_rec.text
+
+        a_rec_2 = Recommendation(
+            tenant_id=w.tenant_a.id,
+            customer_id=w.customers["cust_a"].id,
+            agent_run_id=a_rec.agent_run_id,
+            action="WHATSAPP",
+            reasons=["synthetic reason"],
+            citations=["synthetic citation"],
+            requires_manager_review=False,
+            status="approved",
+        )
+        w.session.add(a_rec_2)
+        w.session.commit()
+
+        create_with_b_assignee = client.post(
+            "/api/v1/tasks",
+            json={
+                "recommendation_id": str(a_rec_2.id),
+                "due_at": due_at.isoformat(),
+                "assigned_to": str(collector_b.id),
+            },
+        )
+        assert create_with_b_assignee.status_code == 422, create_with_b_assignee.text
+
+        patch_b_task = client.patch(
+            f"/api/v1/tasks/{task_b.id}",
+            json={"status": "done"},
+        )
+        assert patch_b_task.status_code == 404, patch_b_task.text
+
+        audit_list = client.get("/api/v1/audit-logs")
+        assert audit_list.status_code == 200, audit_list.text
+        audit_body = audit_list.json()
+        assert audit_body
+        assert {item["tenant_id"] for item in audit_body} == {str(w.tenant_a.id)}
+        assert "tenant_b.secret_action" not in audit_list.text
+        assert TENANT_B_CANARY not in audit_list.text
+
+    w.session.refresh(task_b)
+    assert task_b.status == "pending"

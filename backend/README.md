@@ -184,12 +184,28 @@ generated OpenAPI document at `http://localhost:8000/openapi.json` and Swagger U
 
 The SQLAlchemy models and Alembic migration target PostgreSQL with pgvector. From
 the repository root, start the database and backend after setting
-`POSTGRES_PASSWORD`:
+`POSTGRES_PASSWORD` and `TAHSEEL_APP_DB_PASSWORD` (they must differ):
 
 ```bash
 docker compose up -d db backend
 docker compose exec backend alembic upgrade head
 ```
+
+Migration `0009` (`0009_audit_append_only`) creates the `tahseel_app` runtime role
+and adds the pending-task partial unique index (`uq_collection_tasks_tenant_recommendation_pending`).
+It is a non-owner login with `NOSUPERUSER` and `NOBYPASSRLS`, no `CREATE` on
+`public`, and only `SELECT` and `INSERT` on `audit_logs`; `UPDATE`, `DELETE`,
+`TRUNCATE`, `REFERENCES`, and `TRIGGER` are revoked. Applying the migration
+therefore requires a database user with `CREATEROLE` and database `CONNECT`
+grant authority. The role is cluster-wide, not per database.
+
+The application uses `APP_DATABASE_URL` when it is set and otherwise falls back to
+`DATABASE_URL`. Alembic always uses `DATABASE_URL`, so keep it on the owner/admin
+login. In Compose, `APP_DATABASE_URL` and `TAHSEEL_APP_DB_PASSWORD` are wired from
+the environment. If `APP_DATABASE_URL` is unset, the application runs as the owner
+and the database-level append-only guarantee is not active. Offline SQL rendering
+(`alembic upgrade --sql`) intentionally omits the role password; set it separately
+when applying rendered SQL.
 
 For a local Python environment, set `DATABASE_URL` to a
 `postgresql+psycopg://...` connection URL, then run these commands from `backend/`:
@@ -199,6 +215,11 @@ alembic upgrade head
 alembic downgrade base
 ```
 
+Set `APP_DATABASE_URL` to the `tahseel_app` URL for application runs. Downgrading
+`0009_audit_append_only` revokes the runtime role's privileges in the current
+database but does not drop the cluster-wide role; drop it manually after revoking
+it in every database.
+
 The initial migration (`0001_initial_schema`) enables the pgvector extension and
 creates all 19 tables, followed by incremental migrations through
 `0008_promise_pending_unique` (tenant-scoped foreign keys, case-insensitive
@@ -206,10 +227,11 @@ tenant user email uniqueness, document duplicate guard, agent-run cost
 precision, customer-memory soft delete, promise source provenance, and narrowing
 `uq_promises_to_pay_tenant_invoice_active` to `WHERE deleted_at IS NULL AND
 status = 'pending'` so replacement promises can be recorded after prior promises
-break, per D62). Embeddings use PostgreSQL's unbounded `VECTOR` type until an
-approximate-nearest-neighbor index is selected. Downgrading to `base` drops these
-tables, so only use it on a disposable database or when intentionally removing
-the schema.
+break, per D62) and `0009_audit_append_only` (the pending-task partial unique
+index and append-only `tahseel_app` runtime role, per D65–D66). Embeddings use
+PostgreSQL's unbounded `VECTOR` type until an approximate-nearest-neighbor index
+is selected. Downgrading to `base` drops these tables, so only use it on a
+disposable database or when intentionally removing the schema.
 
 If `POSTGRES_PASSWORD` in `.env` changes after `postgres_data` was already initialized,
 PostgreSQL does not automatically update the existing role password on container restart.
@@ -223,6 +245,11 @@ docker compose exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER
 ALTER USER :"pg_user" WITH PASSWORD :'pg_pw';
 SQL
 ```
+
+`TAHSEEL_APP_DB_PASSWORD` is applied when migration `0009_audit_append_only` runs.
+Changing it after the migration has already been applied requires an explicit
+`ALTER ROLE tahseel_app WITH PASSWORD ...` (run as the owner/admin login);
+re-running `alembic upgrade head` is a no-op.
 
 ## Policy document ingestion and listing (T-041 / D63)
 
@@ -376,6 +403,22 @@ truncation in the result. Exact calculations read at most 20,000 input rows per
 record type; a larger input fails as a tool error instead of returning partial
 financial totals. Portfolio forecast keys are capped at 100 as well.
 
+## Collection tasks and append-only audit logs (T-050 / D65–D66)
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /api/v1/tasks` | Authenticated (Collector: assigned only) | List tenant-scoped collection tasks newest first |
+| `POST /api/v1/tasks` | Owner, Finance Manager (`assign_tasks`) | Create a pending task from an `approved` or `edited` recommendation (`require_approved_recommendation`, returning `404` for unapproved or cross-tenant recommendations) |
+| `PATCH /api/v1/tasks/{task_id}` | Manager: all editable fields; Collector: own pending task `status`/`notes` only | Update a pending task (`done` and `cancelled` are terminal) |
+| `GET /api/v1/audit-logs?action=...&entity_type=...&limit=100` | Owner, Finance Manager (`view_audit_log`) | Read-only tenant-scoped audit trail newest first (`action`/`entity_type` max 120 chars, `limit` `1..500`, `user_name` resolved from `users`) |
+
+`POST /api/v1/tasks` derives `customer_id`, `action`, and `priority` (`HIGH` when
+`requires_manager_review` is true, else `MEDIUM`) from the stored recommendation
+and rejects client-supplied derived fields. Task writes and `task.created` /
+`task.updated` audit rows commit inside the same savepoint (`notes_present` is
+logged without copying raw note text), and API error branches explicitly call
+`db.rollback()` before raising HTTP errors.
+
 ## Customer memory
 
 Authenticated human users can record and retrieve customer notes, call results, and
@@ -502,6 +545,9 @@ Or run locally from `backend/` with `DATABASE_URL` set:
 python -m scripts.seed_demo
 ```
 
+The seed scripts use `DATABASE_URL` (owner/admin), like Alembic, rather than the
+least-privilege `APP_DATABASE_URL`.
+
 Repeat runs are non-destructive: existing tenant, user, settings, and receivables
 records with matching IDs are preserved without overwriting local edits. Existing
 policy documents and confirmed rule edits are also preserved; missing chunks and
@@ -515,7 +561,10 @@ and `--fixture` options.
 
 PostgreSQL integration tests use `TEST_DATABASE_URL`. It must point to a
 disposable PostgreSQL database with pgvector enabled; the migration integration
-test upgrades and downgrades its schema. CI provides an isolated database.
+test upgrades and downgrades its schema. The T-050 privilege tests also require
+`TAHSEEL_APP_DB_PASSWORD` and create or update the cluster-wide `tahseel_app` role,
+so prefer an isolated PostgreSQL cluster when the runtime role must not be reused.
+CI provides an isolated database and password.
 
 ## Lint
 
