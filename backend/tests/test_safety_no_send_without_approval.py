@@ -19,15 +19,23 @@ from __future__ import annotations
 
 import ast
 import re
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from auth.dependencies import get_current_user, get_tenant_access
-from db.models import AgentRun, AuditLog, DraftVersion, Recommendation
+from db.models import AgentRun, AuditLog, DraftVersion, Invoice, Recommendation
+from db.session import get_db
 from db.tenant_access import TenantContext, TenantScopedDataAccess
 from main import app
+from services.customer_memory import CustomerMemoryService
+from services.embeddings import get_embedding_service
+from services.llm_client import LLMConfigurationError
 from services.recommendations import (
     RecommendationDecisionConflictError,
     RecommendationService,
@@ -35,7 +43,12 @@ from services.recommendations import (
     RecommendationValidationError,
     require_approved_recommendation,
 )
-from tests.safety_support import no_external_network  # noqa: F401  (fixture)
+from tests.safety_support import (
+    SameVectorEmbeddings,
+    no_external_network,  # noqa: F401  (fixture)
+    postgres_session,  # noqa: F401  (fixture)
+    seed_world,
+)
 from tests.test_auth_and_roles import InMemorySession, _seed_two_tenants
 from tests.test_recommendations import (  # noqa: F401  (recommendation_api: fixture)
     _actor,
@@ -128,7 +141,7 @@ def test_guard_rejects_unknown_id_customer_mismatch_and_cross_tenant() -> None:
 
     with pytest.raises(RecommendationUnavailableError, match="not found"):
         require_approved_recommendation(
-            access_a, owner, __import__("uuid").uuid4(), customer_id=data["cust_a1"].id
+            access_a, owner, uuid4(), customer_id=data["cust_a1"].id
         )
     with pytest.raises(RecommendationUnavailableError, match="selected customer"):
         _guard(access_a, owner, recommendation, customer_id=data["cust_a2"].id)
@@ -339,6 +352,107 @@ def test_recommendation_created_from_injected_text_starts_pending() -> None:
     assert created.decided_by is None and created.decided_at is None
     with pytest.raises(RecommendationUnavailableError):
         _guard(access, actor, created)
+
+
+def test_api_recommendations_generate_creates_pending_non_executable_record(
+    postgres_session,  # noqa: F811
+    no_external_network,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embeddings = SameVectorEmbeddings()
+    world = seed_world(postgres_session, embeddings)
+    customer_id = world.customers["cust_a"].id
+    owner = world.actor("owner_a")
+    CustomerMemoryService(world.access_a, postgres_session, embeddings).create_note(  # type: ignore[arg-type]
+        customer_id=customer_id,
+        actor_id=owner.id,
+        text=INJECTION,
+        note_type="collector",
+    )
+    postgres_session.add(
+        Invoice(
+            tenant_id=world.tenant_a.id,
+            customer_id=customer_id,
+            invoice_number="INV-T072-GEN-1",
+            invoice_date=date(2026, 10, 1),
+            due_date=date(2026, 11, 1),
+            amount=Decimal("5000.00"),
+            paid_amount=Decimal("0.00"),
+            status="open",
+        )
+    )
+    postgres_session.flush()
+
+    def offline_llm() -> None:
+        raise LLMConfigurationError("LLM disabled in safety test.")
+
+    monkeypatch.setattr("services.recommendations.LLMClient", offline_llm)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: owner)
+    monkeypatch.setitem(
+        app.dependency_overrides, get_tenant_access, lambda: world.access_a
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: postgres_session)
+    monkeypatch.setitem(
+        app.dependency_overrides, get_embedding_service, lambda: embeddings
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/v1/customers/{customer_id}/recommendations/generate",
+            json={"report_date": "2026-12-05", "include_draft": False},
+        )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["status"] == "pending"
+    assert body["decided_by"] is None
+    assert body["decided_at"] is None
+    generated = postgres_session.get(Recommendation, UUID(body["id"]))
+    assert generated is not None
+    assert generated.status == "pending"
+    assert generated.decided_by is None
+    assert generated.decided_at is None
+    with pytest.raises(RecommendationUnavailableError):
+        require_approved_recommendation(
+            world.access_a,
+            owner,
+            generated.id,
+            customer_id=customer_id,
+        )
+
+
+@pytest.mark.parametrize(
+    "forbidden_phrase",
+    [
+        pytest.param("We will take legal action against you.", id="en-legal-action"),
+        pytest.param("سنتخذ إجراء قانوني ضدكم فوراً.", id="ar-legal-action"),
+    ],
+)
+def test_api_approve_rejects_fr24_forbidden_phrases_and_leaves_pending(
+    recommendation_api,  # noqa: F811
+    no_external_network,  # noqa: F811
+    forbidden_phrase: str,
+) -> None:
+    client, fake_db, data = _api(recommendation_api, "owner_a")
+    _run, recommendation, owner = _seed_recommendation(fake_db, data)
+    draft = next(
+        d
+        for d in fake_db.tables[DraftVersion]
+        if d.recommendation_id == recommendation.id
+    )
+    before = _state(fake_db)
+
+    response = client.post(
+        f"/api/v1/collection/recommendations/{recommendation.id}/approve",
+        json={"edited_text": forbidden_phrase, "reason": "Tone adjustment"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert recommendation.status == "pending"
+    assert draft.edited_text is None
+    assert _state(fake_db) == before
+    with pytest.raises(RecommendationUnavailableError):
+        _guard(_access(fake_db, data), owner, recommendation)
 
 
 # --------------------------------------------------------------------------- #

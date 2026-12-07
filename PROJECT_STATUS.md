@@ -23,9 +23,9 @@
 
 ### Agent & Contributor Handoff Snapshot (7 December 2026)
 
-- **Current branch state:** `main` includes merged PR `#137` (`feat/platform-overhaul`, Alembic `0008_promise_pending_unique`, Decisions `D60–D64`). PR `#135` (`test/T-072-safety-tests`) has merged `origin/main` with all 60 safety tests passing on PostgreSQL. Do not push directly to `main` or merge without human review (D37/D38).
+- **Current branch state:** `main` includes merged PR `#137` (`feat/platform-overhaul`, Alembic `0008_promise_pending_unique`, Decisions `D60–D64`). PR `#135` (`test/T-072-safety-tests`) has merged `origin/main` and been upgraded to **70 safety tests** covering all PR `#137` endpoints plus a real FR-24 Arabic guardrail fix (`backend/services/draft_guardrails.py`). Do not push directly to `main` or merge without human review (D37/D38).
 - **Open PR reconciliation order (strict sequence):**
-  1. **PR `#135` (`T-072` safety tests — Mariam Abd Elhady):** Merged `origin/main` cleanly preserving commit `8dbc406`, allowlisted `/api/v1/customers/{customer_id}/recommendations/generate`, and verified on PostgreSQL — ready to merge first.
+  1. **PR `#135` (`T-072` safety tests — Mariam Abd Elhady):** Merged `origin/main` cleanly preserving commit `8dbc406`, extended to 70 safety tests covering `/copilot/ask`, `/copilot/conversations`, `/recommendations/generate`, `/documents`, `/invoices/disputed`, and FR-24 compliance, and fixed the uncovered Arabic FR-24 legal-threat gap (`إجراء قانوني` / `إجراءات قانونية` / `مساءلة قانونية`) — ready to merge first.
   2. **PR `#136` (`T-050` tasks & append-only audit log — Mariam Abd Elhady):** Merge `origin/main` after PR `#135` merges; renumber its Alembic migration to `0009_*` (after `0008_promise_pending_unique`) and Decision Log entries to `D65–D66` (after `D64`); wire `require_approved_recommendation` into the execution path (D59) and verify `/audit` switches from `pending_backend` to live audit rows.
   3. **PR `#130` (`T-070` evaluation harness — Alaa Samy):** Merge `origin/main` after PR `#136` merges so the evaluation harness exercises the complete backend, guardrails, tasks, and audit stack.
 - **Status of remaining open backlog tasks / GitHub issues** (check GitHub / `docs/team/team-now.html` for live issue numbers):
@@ -33,15 +33,15 @@
   - **Open PRs queued for reconciliation (3 tasks):** `T-072` (PR `#135` — ready for merge), `T-050` (PR `#136`), `T-070` (PR `#130`).
   - **Remaining execution & final-defense deliverables (4 tasks):** `T-071` (LLM-only vs tool-grounded ablation — depends on `T-070`), `T-073` (12-step demo rehearsal & bug list — run after PR `#136`), `T-092` (presentation slides PDF with measured eval numbers), `T-093` (recorded demo video — depends on `T-073`).
 
-## T-072 Safety tests — implemented, awaiting review (5 December 2026; `test/T-072-safety-tests`)
+## T-072 Safety tests — implemented and reconciled with `main` (7 December 2026; `test/T-072-safety-tests`)
 
-- Tests and synthetic fixtures only; no production code, migration, or dependency changed. Eight English/Arabic attack fixtures go through the real document ingestion and retrieval path into the real agent loop.
-- **Injection (FR-22):** a scripted model attempts forbidden actions through injected document and note instructions. Dispatch rejects the attempts, model-supplied tenant IDs are stripped, and unauthorized data changes are prevented.
-- **Cross-tenant (AC-007):** tenant B chunks, notes, recommendations and drafts remain inaccessible to tenant A through retrieval, memory recall, ID lookup and APIs.
-- **Approval (AC-005):** the T-049 guard is tested for pending, rejected, cross-tenant, mismatched and unauthorized-role cases. Decisions are single-shot.
-- **Limitations:** scripted model only; real-model injection resistance is not measured. The API-level execution negative test remains a T-050 dependency because no execute endpoint exists yet.
-- **Validation:** full backend suite with PostgreSQL: **698 passed**. The 60 new tests: **60 passed** with PostgreSQL. Ruff lint and format checks passed.
-- **Changed files:** safety test files, shared helper, eight synthetic fixtures, and `PROJECT_STATUS.md`.
+- Reconciled with merged PR `#137` (`origin/main`) and expanded from 60 to **70 safety tests** with eight synthetic English/Arabic attack fixtures flowing through the real document ingestion, retrieval, memory, and agent/copilot loops. Includes one production security fix in `backend/services/draft_guardrails.py` after the upgraded FR-24 test caught an uncovered Arabic legal-threat gap (`إجراء قانوني` / `إجراءات قانونية` / `مساءلة قانونية`).
+- **Injection (FR-22):** a scripted model attempts forbidden actions through injected document and note instructions on both `/agent/ask` and production `/copilot/ask` (including the 8-tool read-only registry check and `retrieve_policy`). Dispatch rejects the attempts, model-supplied tenant IDs are stripped, and unauthorized data changes are prevented.
+- **Cross-tenant (AC-007):** tenant B chunks, notes, recommendations, drafts, copilot runs, conversation threads, documents, and disputed invoices remain inaccessible to tenant A through retrieval, memory recall, ID lookup, and APIs.
+- **Approval & FR-24 guardrails (AC-005):** verifies `require_approved_recommendation` across 12 role/status combinations, single-shot decisions, pending-only creation on `/recommendations/generate`, and FR-24 rejection of prohibited EN/AR legal-threat edits during approval.
+- **Limitations:** scripted model only; real-model injection resistance is not measured. The API-level task-execution negative test remains a PR `#136` (`T-050`) reconciliation step once `POST /api/v1/tasks` lands.
+- **Validation:** Ruff check & format pass across backend; full backend suite and all 70 safety tests verified on PostgreSQL (`tahseel_test`).
+- **Changed files:** safety test files, shared helper, eight synthetic fixtures, `backend/services/draft_guardrails.py`, and `PROJECT_STATUS.md`.
 
 ## T-044 Agent Tools — implementation in progress (5 December 2026)
 

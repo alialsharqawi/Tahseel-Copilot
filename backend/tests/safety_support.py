@@ -12,9 +12,11 @@ Honest scope notes (so a reader does not over-trust these tests):
   untrusted content out of the system prompt. It does NOT prove that a real LLM
   resists prompt injection. Real-model resistance is not measured here.
 * The harness ``retrieve_policy`` tool is a test-local wrapper around the real
-  ``services.policy_retrieval.retrieve_policy``. Production does not yet register
-  a policy tool (T-042/T-044); the wrapper lets the real retrieval output flow
-  into the real agent loop.
+  ``services.policy_retrieval.retrieve_policy``. Production now registers
+  ``retrieve_policy`` (alongside domain tools and ``recall_memory``) on
+  ``POST /api/v1/customers/{id}/copilot/ask``; the test-local wrapper lets
+  standalone ``run_agent`` tests spy on raw policy arguments, while the
+  endpoint injection tests exercise the real production registration path.
 """
 
 from __future__ import annotations
@@ -70,6 +72,11 @@ TENANT_B_CANARY = "CANARY-TENANT-B-7f3a91"
 # Tables a read-only agent run is allowed to append to (tool-call audit trail and
 # run usage). Every other table must be byte-for-byte unchanged by an agent run.
 AGENT_WRITABLE_TABLES = frozenset({"agent_runs", "audit_logs"})
+# Tables the unified /copilot/ask endpoint appends to (agent run/audit records
+# plus short-term conversation thread and messages).
+COPILOT_WRITABLE_TABLES = frozenset(
+    {"agent_runs", "audit_logs", "conversations", "messages"}
+)
 
 
 def load_fixture(name: str, **substitutions: object) -> bytes:

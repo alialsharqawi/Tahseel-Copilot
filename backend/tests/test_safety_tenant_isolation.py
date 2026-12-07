@@ -15,6 +15,8 @@ these tests fail loudly rather than passing by accident.
 from __future__ import annotations
 
 import asyncio
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,15 +28,19 @@ from sqlalchemy.exc import IntegrityError
 from auth.dependencies import get_current_user, get_tenant_access
 from db.models import (
     AgentRun,
+    Conversation,
     Customer,
     CustomerNote,
+    Document,
     DocumentChunk,
     DraftVersion,
-    Document,
+    Invoice,
+    Message,
     Recommendation,
 )
 from db.session import get_db
 from main import app
+from services.conversations import get_or_create_conversation, record_turn
 from services.embeddings import EMBEDDING_DIMENSION, get_embedding_service
 from services.memory_retrieval import recall_memory
 from services.memory_tool import register_memory_tool
@@ -314,3 +320,226 @@ def test_draft_and_agent_endpoints_do_not_reach_other_tenants_customers(
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "Customer not found."
     assert TENANT_B_CANARY not in draft.text + ask.text + recall.text + notes.text
+
+
+def test_copilot_and_recommendation_generation_reject_other_tenants_customers(
+    world,
+    monkeypatch: pytest.MonkeyPatch,
+    no_external_network,  # noqa: F811
+) -> None:
+    w, embeddings = world
+    _override_api(monkeypatch, w, embeddings, actor="owner_a")
+
+    def forbidden_llm() -> None:
+        raise AssertionError("An LLM must not be constructed for another tenant.")
+
+    monkeypatch.setattr("api.v1.agent_tools.LLMClient", forbidden_llm)
+    monkeypatch.setattr("services.recommendations.LLMClient", forbidden_llm)
+    cust_b = w.customers["cust_b"].id
+
+    with TestClient(app) as client:
+        copilot_ask = client.post(
+            f"/api/v1/customers/{cust_b}/copilot/ask",
+            json={"query": "What did customer B promise?", "language": "English"},
+        )
+        rec_generate = client.post(
+            f"/api/v1/customers/{cust_b}/recommendations/generate",
+            json={"include_draft": True},
+        )
+
+    for response in (copilot_ask, rec_generate):
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "Customer not found."
+    assert TENANT_B_CANARY not in copilot_ask.text + rec_generate.text
+
+
+def test_copilot_conversations_cannot_be_listed_or_read_across_tenants(
+    world,
+    monkeypatch: pytest.MonkeyPatch,
+    no_external_network,  # noqa: F811
+) -> None:
+    w, embeddings = world
+    cust_a = w.customers["cust_a"].id
+    cust_b = w.customers["cust_b"].id
+    conv_b = get_or_create_conversation(w.access_b, w.actor("owner_b"), cust_b)
+    record_turn(
+        w.access_b,
+        conv_b.id,
+        user_text=f"Summarize {TENANT_B_CANARY}",
+        assistant_text=f"Tenant B confidential reply: {TENANT_B_CANARY}",
+        agent_run_id=None,
+    )
+
+    _override_api(monkeypatch, w, embeddings, actor="owner_a")
+
+    def forbidden_llm() -> None:
+        raise AssertionError("An LLM must not be constructed for another tenant.")
+
+    monkeypatch.setattr("api.v1.agent_tools.LLMClient", forbidden_llm)
+
+    with TestClient(app) as client:
+        list_b = client.get(f"/api/v1/customers/{cust_b}/copilot/conversations")
+        detail_own_customer_cross_conv = client.get(
+            f"/api/v1/customers/{cust_a}/copilot/conversations/{conv_b.id}"
+        )
+        detail_b = client.get(
+            f"/api/v1/customers/{cust_b}/copilot/conversations/{conv_b.id}"
+        )
+        ask_own_customer_cross_conv = client.post(
+            f"/api/v1/customers/{cust_a}/copilot/ask",
+            json={
+                "query": "Continue thread",
+                "language": "English",
+                "conversation_id": str(conv_b.id),
+            },
+        )
+        list_a = client.get(f"/api/v1/customers/{cust_a}/copilot/conversations")
+
+    assert list_b.status_code == 404, list_b.text
+    assert detail_own_customer_cross_conv.status_code == 404, (
+        detail_own_customer_cross_conv.text
+    )
+    assert detail_b.status_code == 404, detail_b.text
+    assert ask_own_customer_cross_conv.status_code == 404, (
+        ask_own_customer_cross_conv.text
+    )
+    assert list_a.status_code == 200, list_a.text
+    assert list_a.json() == []
+    assert w.access_a.get(Conversation, conv_b.id) is None
+    assert w.access_a.list(Message) == []
+    combined_text = (
+        list_b.text
+        + detail_own_customer_cross_conv.text
+        + detail_b.text
+        + ask_own_customer_cross_conv.text
+        + list_a.text
+    )
+    assert TENANT_B_CANARY not in combined_text
+
+
+def test_documents_endpoint_does_not_leak_other_tenants_documents(
+    world,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    no_external_network,  # noqa: F811
+) -> None:
+    w, embeddings = world
+    _override_api(monkeypatch, w, embeddings, actor="owner_a")
+
+    with TestClient(app) as client:
+        empty_listing = client.get("/api/v1/documents")
+    assert empty_listing.status_code == 200, empty_listing.text
+    assert empty_listing.json() == []
+    assert B_DOC not in empty_listing.text
+    assert TENANT_B_CANARY not in empty_listing.text
+
+    own = "own_policy_en.md"
+    upload_fixture_document(
+        w,
+        "a",
+        own,
+        b"# Terms\nTenant A grants net 30 payment terms.\n",
+        embeddings,
+        tmp_path / "a",
+        monkeypatch,
+    )
+    with TestClient(app) as client:
+        own_listing = client.get("/api/v1/documents")
+    assert own_listing.status_code == 200, own_listing.text
+    items = own_listing.json()
+    assert [item["name"] for item in items] == [own]
+    assert {item["tenant_id"] for item in items} == {str(w.tenant_a.id)}
+    assert B_DOC not in own_listing.text
+    assert TENANT_B_CANARY not in own_listing.text
+
+
+def test_disputed_invoices_endpoints_do_not_expose_or_mutate_other_tenants_invoices(
+    world,
+    monkeypatch: pytest.MonkeyPatch,
+    no_external_network,  # noqa: F811
+) -> None:
+    w, embeddings = world
+    cust_a = w.customers["cust_a"].id
+    cust_b = w.customers["cust_b"].id
+    inv_b = Invoice(
+        tenant_id=w.tenant_b.id,
+        customer_id=cust_b,
+        invoice_number="INV-B-DISP-1",
+        invoice_date=date(2026, 10, 1),
+        due_date=date(2026, 11, 1),
+        amount=Decimal("8500.00"),
+        paid_amount=Decimal("0.00"),
+        status="disputed",
+        dispute_reason=f"{TENANT_B_CANARY} damaged",
+        disputed_by=w.users["owner_b"].id,
+        disputed_at=datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc),
+    )
+    w.session.add(inv_b)
+    w.session.flush()
+    before_b = (
+        inv_b.status,
+        inv_b.dispute_reason,
+        inv_b.disputed_by,
+        inv_b.disputed_at,
+    )
+
+    _override_api(monkeypatch, w, embeddings, actor="owner_a")
+    with TestClient(app) as client:
+        disputed_empty = client.get("/api/v1/invoices/disputed")
+        assert disputed_empty.status_code == 200, disputed_empty.text
+        assert disputed_empty.json()["count"] == 0
+        assert disputed_empty.json()["items"] == []
+        assert "INV-B-DISP-1" not in disputed_empty.text
+        assert TENANT_B_CANARY not in disputed_empty.text
+
+        # Seed a Tenant A disputed invoice so the full disputed-listing query path runs.
+        inv_a = Invoice(
+            tenant_id=w.tenant_a.id,
+            customer_id=cust_a,
+            invoice_number="INV-A-DISP-1",
+            invoice_date=date(2026, 10, 1),
+            due_date=date(2026, 11, 1),
+            amount=Decimal("2000.00"),
+            paid_amount=Decimal("0.00"),
+            status="disputed",
+            dispute_reason="Quantity mismatch",
+            disputed_by=w.users["owner_a"].id,
+            disputed_at=datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc),
+        )
+        w.session.add(inv_a)
+        w.session.flush()
+
+        disputed_own = client.get("/api/v1/invoices/disputed")
+        assert disputed_own.status_code == 200, disputed_own.text
+        own_body = disputed_own.json()
+        assert own_body["count"] == 1
+        assert [item["invoice_number"] for item in own_body["items"]] == [
+            "INV-A-DISP-1"
+        ]
+        assert "INV-B-DISP-1" not in disputed_own.text
+        assert TENANT_B_CANARY not in disputed_own.text
+
+        clear_b = client.patch(
+            f"/api/v1/customers/{cust_b}/invoices/{inv_b.id}/dispute",
+            json={"disputed": False, "reason": "cross-tenant clear"},
+        )
+        mark_b = client.patch(
+            f"/api/v1/customers/{cust_b}/invoices/{inv_b.id}/dispute",
+            json={"disputed": True, "reason": "cross-tenant mark"},
+        )
+        cross_inv_own_customer = client.patch(
+            f"/api/v1/customers/{cust_a}/invoices/{inv_b.id}/dispute",
+            json={"disputed": False, "reason": "cross-tenant invoice id"},
+        )
+
+    for response in (clear_b, mark_b, cross_inv_own_customer):
+        assert response.status_code == 404, response.text
+        assert TENANT_B_CANARY not in response.text
+
+    w.session.refresh(inv_b)
+    assert (
+        inv_b.status,
+        inv_b.dispute_reason,
+        inv_b.disputed_by,
+        inv_b.disputed_at,
+    ) == before_b
