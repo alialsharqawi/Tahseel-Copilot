@@ -1,6 +1,6 @@
 # UI/UX Design
 
-This part shows how Tahseel AI looks and behaves. The wireframes are low fidelity: they fix the layout, the content, and the behavior, not the final visual style. Every screen exists in English and in Arabic (right to left). All figures on the wireframes are **sample data for layout only; they are not results**.
+This part shows how Tahseel-Copilot looks and behaves. The wireframes are low fidelity: they fix the layout, the content, and the behavior, not the final visual style. Every screen exists in English and in Arabic (right to left). All figures on the wireframes are **sample data for layout only; they are not results**.
 
 ## 1. Design principles
 

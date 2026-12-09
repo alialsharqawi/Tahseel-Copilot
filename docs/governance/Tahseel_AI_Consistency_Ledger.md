@@ -1,7 +1,7 @@
-# Tahseel AI — Consistency Ledger
+# Tahseel-Copilot — Consistency Ledger
 
 **Purpose:** The findings of the full review of the repository (31 October 2026) and what happened to each one.
-**Status:** Last updated 4 November 2026 (post-LMS design parts 02-06, team framework, and repository governance; review round 2 added below). Decisions that resolve findings are in `Tahseel_AI_Decision_Log.md`, section G (D28 to D36) and section H (D37 to D38); the D26 repository-name amendment is in D26 itself.
+**Status:** Last updated 9 December 2026 (product renamed to Tahseel-Copilot: D26 amended; post-LMS design parts 02-06, team framework, and repository governance; review round 2 added below). Decisions that resolve findings are in `Tahseel_AI_Decision_Log.md`, section G (D28 to D36) and section H (D37 to D38); the D26 name amendments are in D26 itself.
 
 **How to read it.** Every finding has a number. Numbers 53 and 76 were never used, so the ledger has 96 findings.
 
@@ -135,7 +135,7 @@
 |---:|---|---|---|---|
 | R1 | Pitch: "We built and tested on synthetic data" with no code (D27) | Final_Pitch | Rewritten as the plan: "build and test on synthetic data..." | Done |
 | R2 | Pitch: "Every number comes from tested code", slide "We tested it, honestly", Q&A "We used synthetic data"; ablation result asserted before measurement (D27) | Final_Pitch | Conditional wording; "[measured result]" placeholder; slide reworded "How we will test it, honestly"; header status line added | Done |
-| R3 | Repository name: D26 chose `tahseel-ai`, reality is `alialsharqawi/Tahseel-Copilot` and the LMS link is immutable | Decision_Log D26, LMS_Requirements, README, PROJECT_STATUS, HOW_TO_WORK_ON_A_TASK | D26 amended: `Tahseel-Copilot` is the official repository name, product name stays Tahseel AI; all references aligned | Done |
+| R3 | Repository name: D26 chose `tahseel-ai`, reality is `alialsharqawi/Tahseel-Copilot` and the LMS link is immutable | Decision_Log D26, LMS_Requirements, README, PROJECT_STATUS, HOW_TO_WORK_ON_A_TASK | D26 amended 4 Nov 2026: `Tahseel-Copilot` is the official repository name; amended again 9 Dec 2026: product renamed from Tahseel AI to Tahseel-Copilot, all references and generated figures aligned | Done |
 | R4 | Demo script had 11 steps and missed the record-call-outcome step; canonical flow has 12 | Final_Pitch | Rebuilt as 12 steps matching Final_Concept section 4 exactly, including recording the note and promise (customer memory); slide 5 updated | Done |
 | R5 | Ledger #84 additions (adaptability, bilingual UI, engineering practice Q&A) absent from the pitch | Final_Pitch | Three Q&A rows added, sourced from D22, D14, D37/D38 | Done |
 | R6 | Pitch competitor Q&A understated global tools, contradicting #94 positioning | Final_Pitch | Aligned with Business_Strength: global tools already prioritize/forecast/track; the edge is citations, factor lists, Arabic context, Excel-first, approval; "To verify" kept | Done |

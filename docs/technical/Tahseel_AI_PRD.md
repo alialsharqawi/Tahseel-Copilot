@@ -1,6 +1,6 @@
-# Tahseel AI — Product Requirements Document (PRD)
+# Tahseel-Copilot — Product Requirements Document (PRD)
 
-**Product:** Tahseel AI  
+**Product:** Tahseel-Copilot<br>
 **Category:** Agentic B2B Credit-Control Copilot  
 **Primary Market:** Egypt  
 **Primary Customer:** B2B distributors selling on credit  
@@ -36,11 +36,11 @@ This is the detailed specification: formulas, fields, API, and acceptance criter
 
 ## 1. Executive Summary
 
-Tahseel AI is an **Agentic Credit-Control Copilot** for B2B distributors that sell on invoice credit and manage receivables through Excel, ERP exports, WhatsApp, phone calls, and manual follow-up.
+Tahseel-Copilot is an **Agentic Credit-Control Copilot** for B2B distributors that sell on invoice credit and manage receivables through Excel, ERP exports, WhatsApp, phone calls, and manual follow-up.
 
 The product does not act as a payment wallet, debt-collection agency, or autonomous credit decision-maker.
 
-Instead, Tahseel AI helps a Finance Manager or Collector answer:
+Instead, Tahseel-Copilot helps a Finance Manager or Collector answer:
 
 - Who should we follow up with today?
 - Which overdue accounts are most important?
@@ -204,7 +204,7 @@ Egyptian B2B distributors with recurring invoice-based credit sales and an inter
 
 ### Non-goals
 
-Tahseel AI will **not**:
+Tahseel-Copilot will **not**:
 
 - process payments
 - hold customer money
@@ -2413,7 +2413,7 @@ Core items must be checked. Should and Delivery items follow the tiers in `Tahse
 
 ## 42. One-Sentence Product Definition
 
-> **Tahseel AI is an agentic credit-control copilot that helps Egyptian B2B distributors prioritize overdue receivables, understand customer risk, apply company credit policies, forecast expected cash, and prepare collection actions — with humans always in control.**
+> **Tahseel-Copilot is an agentic credit-control copilot that helps Egyptian B2B distributors prioritize overdue receivables, understand customer risk, apply company credit policies, forecast expected cash, and prepare collection actions — with humans always in control.**
 
 ---
 

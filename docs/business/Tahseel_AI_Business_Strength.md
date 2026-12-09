@@ -1,4 +1,4 @@
-# Tahseel AI — Business Strength
+# Tahseel-Copilot — Business Strength
 
 **Purpose:** Why the business case is credible, what is evidenced vs assumed, and how we validate it next.
 **Status:** Desk research only. Last updated 2 November 2026. No customer interviews, no real data, no pilots yet. Every claim carries an evidence label.

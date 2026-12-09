@@ -1,6 +1,6 @@
 > **Superseded raw material. Not requirements.** This file may contain claims the Decision Log rejected. See D31 in `docs/governance/Tahseel_AI_Decision_Log.md`. Kept for history only.
 
-# Tahseel AI: Idea Evaluation & Target Customer Analysis
+# Tahseel-Copilot: Idea Evaluation & Target Customer Analysis
 
 ## 1. Idea Evaluation & Feasibility
 
@@ -134,4 +134,4 @@ Demonstrate that:
 
 ---
 
-**Project Positioning:** Tahseel AI is an AI-powered Credit-Control and Collections Copilot designed to help Egyptian B2B distributors improve cash flow visibility, streamline receivables management, and make smarter collection decisions while maintaining human control over sensitive financial actions.
+**Project Positioning:** Tahseel-Copilot is an AI-powered Credit-Control and Collections Copilot designed to help Egyptian B2B distributors improve cash flow visibility, streamline receivables management, and make smarter collection decisions while maintaining human control over sensitive financial actions.

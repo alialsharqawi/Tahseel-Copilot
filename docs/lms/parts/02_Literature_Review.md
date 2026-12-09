@@ -1,6 +1,6 @@
 # Literature Review
 
-This part surveys the solutions that already exist for collecting overdue invoices, says what each does well and where it falls short, compares them with Tahseel AI, and records what we learned from the research behind our design.
+This part surveys the solutions that already exist for collecting overdue invoices, says what each does well and where it falls short, compares them with Tahseel-Copilot, and records what we learned from the research behind our design.
 
 ## 1. Method and limits
 
@@ -67,7 +67,7 @@ The real competitor. It is free and familiar. It gives no ranking and no explana
 | Gaviti | Enterprise | Yes | Not seen | Not checked | Not checked | Not seen |
 | HighRadius | Enterprise | Yes (with a suggested action) | Predicts delinquency | Automated dunning, dialer | Not checked | Not seen |
 | Sidetrade (Aimie) | Enterprise | Yes | Not checked | Autonomous calls and emails | Regional deployment reported | Not seen |
-| **Tahseel AI** | **Egyptian distributors** | **Yes, with every factor shown** | **Yes (Should tier), with a range** | **Never; a person sends** | **Arabic and English, Arabic drafts** | **Yes: rules with sources, plus cited passages** |
+| **Tahseel-Copilot** | **Egyptian distributors** | **Yes, with every factor shown** | **Yes (Should tier), with a range** | **Never; a person sends** | **Arabic and English, Arabic drafts** | **Yes: rules with sources, plus cited passages** |
 
 ## 4. What we learned
 

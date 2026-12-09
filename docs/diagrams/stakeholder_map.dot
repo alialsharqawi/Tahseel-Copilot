@@ -3,7 +3,7 @@ digraph S {
   node  [fontname="DejaVu Sans", fontsize=11, shape=box, style="rounded,filled", fillcolor="white", color="#555555", margin="0.14,0.08"];
   edge  [fontname="DejaVu Sans", fontsize=9, color="#555555", arrowsize=0.7];
 
-  T [label="Tahseel AI", shape=ellipse, fillcolor="#FFF9C4", fontsize=14, style=filled, width=1.6];
+  T [label="Tahseel-Copilot", shape=ellipse, fillcolor="#FFF9C4", fontsize=14, style=filled, width=1.6];
 
   subgraph cluster_users { label="Users"; style="rounded,filled"; fillcolor="#E8F5E9"; color="#A5D6A7";
     col [label="Collector\n(daily user)"]; fm [label="Finance Manager / CFO\n(economic buyer, approver)"]; own [label="Owner\n(summary, users and roles)"]; }

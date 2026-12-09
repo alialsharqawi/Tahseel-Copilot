@@ -1,10 +1,10 @@
 > **Superseded raw material. Not requirements.** This file may contain claims the Decision Log rejected. See D31 in `docs/governance/Tahseel_AI_Decision_Log.md`. Kept for history only.
 
-# Tahseel AI — Project Pitch
+# Tahseel-Copilot — Project Pitch
 
 ## One-Liner
 
-**Tahseel AI is an Agentic Credit-Control Copilot that helps Egyptian B2B distributors collect overdue receivables faster, prioritize who to follow up with, and forecast expected cash — while keeping humans in control.**
+**Tahseel-Copilot is an Agentic Credit-Control Copilot that helps Egyptian B2B distributors collect overdue receivables faster, prioritize who to follow up with, and forecast expected cash — while keeping humans in control.**
 
 ---
 
@@ -42,12 +42,12 @@ This creates wasted time, inconsistent follow-up, delayed collections, and poor 
 
 ## The Solution
 
-Tahseel AI turns raw receivables data into an intelligent daily collection workflow.
+Tahseel-Copilot turns raw receivables data into an intelligent daily collection workflow.
 
 ```text
 Invoices + Payments + Customer History + Company Policies
                          ↓
-                    Tahseel AI
+                    Tahseel-Copilot
                          ↓
              Risk + Priority + Context
                          ↓
@@ -330,4 +330,4 @@ That makes it a complete **AI business product**, not just an AI demo.
 
 ## The Pitch
 
-> **Egyptian distributors lose time and cash because their finance teams have the data but not the intelligence to know which receivables deserve attention first. Tahseel AI turns invoices, payment history, and company credit policies into explainable collection priorities, recommended actions, and cash forecasts. It acts as an AI copilot for the finance team — not a replacement — helping them know exactly who to focus on, why, and what to do next.**
+> **Egyptian distributors lose time and cash because their finance teams have the data but not the intelligence to know which receivables deserve attention first. Tahseel-Copilot turns invoices, payment history, and company credit policies into explainable collection priorities, recommended actions, and cash forecasts. It acts as an AI copilot for the finance team — not a replacement — helping them know exactly who to focus on, why, and what to do next.**

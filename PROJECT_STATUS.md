@@ -1,7 +1,14 @@
 # Project Status
 
-**Last updated:** 7 December 2026
+**Last updated:** 9 December 2026
 **Phase:** P1 setup and data foundation is complete; P2 core vertical slice, platform overhaul, safety suite, and approval-gated tasks/audit log are **MERGED** on `origin/main` (PRs `#111–#137`, `#135`, and `#136`; Alembic `0008_promise_pending_unique` and `0009_audit_append_only`; Decisions `D60–D66`). PR `#130` (`T-070` evaluation harness, Decision `D67`) is reconciled against `origin/main` and closing `#51`, leaving **only 4 open issues** (`#57` / `T-071`, `#59` / `T-073`, `#8` / `T-092`, `#60` / `T-093`) before the final defense. **Final defense: Tuesday, 15 December 2026.**
+
+## Product rename to Tahseel-Copilot (9 December 2026)
+
+- Renamed the product from **Tahseel AI** to **Tahseel-Copilot** in every tracked document, code string, diagram source, wireframe, and the LMS documentation PDF, matching the official repository name. Decision Log D26 carries a new `[User-confirmed]` amendment (the original entry stays as history) and the Consistency Ledger R3 row records the rename.
+- Regenerated the 10 wireframe PNGs from their updated HTML (headless Brave, 1440x900) and `docs/diagrams/stakeholder_map.png` from its updated SVG (2209x1318); rebuilt `Tahseel_Project_Documentation_v1.pdf` in the repository root from all six LMS parts (the previous PDF is backed up under `_private/pdf_backups/`).
+- Left unchanged by this rename: file names such as `Tahseel_AI_PRD.md` (existing links stay valid), `_private/` working notes, and the frontend brand shown in the UI ("Tahseel"). The untracked root `Infografic.png` was also updated to the new name during the session.
+- Files changed: 49 tracked text files containing the display name (including the Decision Log, Consistency Ledger, `LMS_Requirements.md`, `LICENSE`, and this file), 10 wireframe HTML files and their PNGs, `docs/diagrams/stakeholder_map.{dot,svg,png}`, and the rebuilt PDF.
 
 ## Platform Overhaul & Integration (PR `#137` — MERGED, 7 December 2026)
 

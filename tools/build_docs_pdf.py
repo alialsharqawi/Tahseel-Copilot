@@ -36,7 +36,7 @@ BROWSERS = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stab
 CSS = """
 @page { size: A4; margin: 18mm 16mm 20mm 16mm;
         @bottom-center { content: counter(page); font: 9pt 'DejaVu Sans', Arial, sans-serif; color: #758675; }
-        @bottom-left { content: "Tahseel AI: Project Documentation"; font: 8pt 'DejaVu Sans', Arial, sans-serif; color: #9bad9c; } }
+        @bottom-left { content: "Tahseel-Copilot: Project Documentation"; font: 8pt 'DejaVu Sans', Arial, sans-serif; color: #9bad9c; } }
 @page wide { size: A4 landscape; margin: 12mm; }
 @page cover { margin: 0; @bottom-center { content: none; } @bottom-left { content: none; } }
 body { font-family: 'Noto Sans', 'DejaVu Sans', Arial, sans-serif; font-size: 10pt; line-height: 1.45; color: #1f2933; }
@@ -185,15 +185,15 @@ def build_html(parts, warnings):
         role = '<span class="team-role">Team Leader</span>' if member == leader else ""
         team_items.append(f'<li><span class="team-name">{html.escape(member)}</span>{role}</li>')
     cover = ('<div class="cover">'
-             '<div class="cover-topline"><span class="cover-brand">Tahseel AI</span><span>DEPI Graduation Project</span></div>'
-             '<div class="cover-main"><p class="cover-eyebrow">Project Documentation</p><h1>Tahseel AI</h1>'
+             '<div class="cover-topline"><span class="cover-brand">Tahseel-Copilot</span><span>DEPI Graduation Project</span></div>'
+             '<div class="cover-main"><p class="cover-eyebrow">Project Documentation</p><h1>Tahseel-Copilot</h1>'
              '<p class="cover-subtitle">An agentic credit-control copilot for Egyptian B2B distributors.</p>'
              '<section class="cover-team"><div class="cover-team-heading"><h2>Project Team</h2>'
              f'<span class="cover-team-count">{len(members)} members</span></div>'
              f'<ul class="cover-team-list">{"".join(team_items)}</ul></section></div>'
              '<div class="cover-footer"><span>DEPI Graduation Project</span>'
              + (f'<span class="cover-repo">{html.escape(repo)}</span>' if repo else "") + '</div></div>')
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Tahseel AI: Project Documentation</title>'
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Tahseel-Copilot: Project Documentation</title>'
             f"<style>{CSS}</style></head><body>{cover}{toc_html(entries)}{''.join(sections)}</body></html>")
 
 

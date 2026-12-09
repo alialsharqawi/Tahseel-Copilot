@@ -1,4 +1,4 @@
-# Tahseel AI — Technical Strength
+# Tahseel-Copilot — Technical Strength
 
 **Purpose:** Why the technical design is strong, what we build to prove it, and what we honestly do not claim.
 **Status:** Design document, consolidated 31 October 2026. It describes the plan. Nothing here is claimed as built or measured until the README, the slides, or the evaluation results say so.

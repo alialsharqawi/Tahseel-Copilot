@@ -24424,7 +24424,7 @@
     }
   ],
   "metadata": {
-    "description": "Synthetic receivables fixture for Tahseel AI",
+    "description": "Synthetic receivables fixture for Tahseel-Copilot",
     "promise_grace_days": 2,
     "reference_date": "2026-12-15",
     "required_user_ids": [

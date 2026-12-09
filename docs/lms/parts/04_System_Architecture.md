@@ -1,6 +1,6 @@
 # System Architecture
 
-This part describes how Tahseel AI is built and why. The decisions behind it are in `docs/governance/Tahseel_AI_Decision_Log.md`; the trust design is in `docs/technical/Tahseel_AI_Technical_Strength.md`.
+This part describes how Tahseel-Copilot is built and why. The decisions behind it are in `docs/governance/Tahseel_AI_Decision_Log.md`; the trust design is in `docs/technical/Tahseel_AI_Technical_Strength.md`.
 
 ## 1. Design goal
 

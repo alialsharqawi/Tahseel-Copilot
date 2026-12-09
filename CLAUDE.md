@@ -19,7 +19,7 @@ When you start a session, briefly summarize what you understood (the problem, th
 
 ## What this is
 
-Tahseel AI is an agentic credit-control copilot for Egyptian B2B distributors. It ranks overdue customers, explains risk, applies the company's own credit policy with citations, remembers notes and promises, recommends the next action, and drafts Arabic messages. A human approves everything. It is a DEPI graduation project graded on: System Architecture 20%, UI & Dashboard 15%, RAG & Memory 15%, Code Quality 15%, Presentation 15%, Real-World Value 10%, Team Collaboration 10%.
+Tahseel-Copilot is an agentic credit-control copilot for Egyptian B2B distributors. It ranks overdue customers, explains risk, applies the company's own credit policy with citations, remembers notes and promises, recommends the next action, and drafts Arabic messages. A human approves everything. It is a DEPI graduation project graded on: System Architecture 20%, UI & Dashboard 15%, RAG & Memory 15%, Code Quality 15%, Presentation 15%, Real-World Value 10%, Team Collaboration 10%.
 
 ## Non-negotiable rules
 

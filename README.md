@@ -1,4 +1,4 @@
-# Tahseel AI
+# Tahseel-Copilot
 
 > **Every morning, Tahseel tells a distributor's collection team which customers to chase, why, and exactly what to say.**
 

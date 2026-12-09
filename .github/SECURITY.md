@@ -1,6 +1,6 @@
-# Security Policy: Tahseel AI
+# Security Policy: Tahseel-Copilot
 
-Tahseel AI operates as an agentic credit-control and invoice management copilot handling sensitive business-to-business (B2B) financial workflows, ERP data integration pipelines, and deterministic debt-collection risk logic. 
+Tahseel-Copilot operates as an agentic credit-control and invoice management copilot handling sensitive business-to-business (B2B) financial workflows, ERP data integration pipelines, and deterministic debt-collection risk logic.
 
 We take the security of our application, API interfaces, mathematical engines, and prospective client data seriously. The repository defines the required controls: three-role access (D15), tenant isolation on every record, a human approval gate enforced at the API, and an append-only audit log (Decision Log D3, D21, D30). These are implementation requirements and are not claimed as fully deployed controls until the relevant tasks and tests are merged.
 

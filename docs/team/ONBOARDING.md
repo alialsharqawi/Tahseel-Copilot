@@ -6,7 +6,7 @@ Welcome. This page gets you from zero to your first task. Reading it takes about
 
 ## 1. What we are building (in one minute)
 
-**Tahseel AI** helps Egyptian distributors collect overdue invoices. Every morning it tells the collection team **which customers to chase, why, and exactly what to say**.
+**Tahseel-Copilot** helps Egyptian distributors collect overdue invoices. Every morning it tells the collection team **which customers to chase, why, and exactly what to say**.
 
 It reads the receivables data (from an Excel or CSV file), ranks the customers, explains each score, finds the relevant rule in the company's own credit policy, remembers past notes and promises, recommends the next action, and drafts a message in Arabic. **A person approves everything. Nothing is sent automatically.**
 

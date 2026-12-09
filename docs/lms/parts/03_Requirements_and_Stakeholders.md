@@ -1,6 +1,6 @@
 # Requirements Gathering and Stakeholder Analysis
 
-This part identifies who is affected by Tahseel AI and what they need, then states what the system must do (functional requirements) and how well it must do it (quality requirements). It is built from the product specification (`docs/technical/Tahseel_AI_PRD.md`), the scope (`docs/foundation/Tahseel_AI_Final_Concept.md`), and the business analysis (`docs/business/Tahseel_AI_Business_Strength.md`).
+This part identifies who is affected by Tahseel-Copilot and what they need, then states what the system must do (functional requirements) and how well it must do it (quality requirements). It is built from the product specification (`docs/technical/Tahseel_AI_PRD.md`), the scope (`docs/foundation/Tahseel_AI_Final_Concept.md`), and the business analysis (`docs/business/Tahseel_AI_Business_Strength.md`).
 
 **An honest note on the evidence.** We have not interviewed any distributor. Every stakeholder need below is a **hypothesis** from desk research, to be tested in the validation plan. The requirements are therefore what we decided to build, not findings from users.
 

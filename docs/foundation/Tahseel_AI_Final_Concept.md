@@ -1,4 +1,4 @@
-# Tahseel AI — Final Concept (Capstone Scope)
+# Tahseel-Copilot — Final Concept (Capstone Scope)
 
 **Tahseel — تحصيل — means "collection".**
 **Status:** Consolidated version, 31 October 2026. This file owns the scope: what is in the MVP, what is not, the tiers, the demo flow, and the roadmap. Decisions live in `Tahseel_AI_Decision_Log.md`; if this file disagrees with the log, the log wins (D35). Formulas, schema fields, and the API are specified in `Tahseel_AI_PRD.md`.
