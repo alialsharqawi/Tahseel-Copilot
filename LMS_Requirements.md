@@ -11,7 +11,7 @@ Transcribed from the notices and screenshots we received, so the whole team can 
 Final graduation-project teams are approved, according to the division in the Google Drive file.
 
 ### First: complete the project data
-- Choose a **Project Name**. (Chosen: Tahseel AI, Decision Log D26.)
+- Choose a **Project Name**. (Chosen: Tahseel-Copilot, Decision Log D26 as amended 9 December 2026.)
 - Create a **GitHub repository** for the project. Each team must have **exactly one** GitHub link. (Name: `Tahseel-Copilot`, D26 as amended 4 Nov 2026.)
 - Record the project name and GitHub link in the designated columns of the projects sheet on Google Drive.
 
@@ -97,4 +97,4 @@ References are by file and section name, not by number.
 | UI/UX Design | `Final_Concept` (demo flow), `Decision_Log` (D14) | Needs wireframes in Arabic and English |
 | GitHub (source code) | none | No code yet; the repository is `Tahseel-Copilot` (D26 as amended) |
 | Presentation PDF and demo video | `Final_Pitch` | Skeleton ready; needs real numbers and screenshots |
-| Project name and repository link | `Decision_Log` (D26) | Tahseel AI, `Tahseel-Copilot` (D26 amended 4 Nov 2026) |
+| Project name and repository link | `Decision_Log` (D26) | `Tahseel-Copilot` (D26 amended 9 Dec 2026: product renamed) |

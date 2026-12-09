@@ -1,4 +1,4 @@
-# Tahseel AI — Adaptability Strategy
+# Tahseel-Copilot — Adaptability Strategy
 
 **Purpose:** How one platform can serve different B2B distributors, with different policies and behaviors, without changing the core code for each client.
 **Status:** Design document, consolidated 31 October 2026. This file owns the multi-sector design (D35). Each pillar says what the MVP builds and what stays on the roadmap.

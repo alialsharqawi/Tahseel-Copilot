@@ -1,8 +1,8 @@
 > **Superseded raw material. Not requirements.** This file may contain claims the Decision Log rejected. See D31 in `docs/governance/Tahseel_AI_Decision_Log.md`. Kept for history only.
 
-# Tahseel AI: Comprehensive Audit Session & Operational Stress Test (Institutional Grill Session)
+# Tahseel-Copilot: Comprehensive Audit Session & Operational Stress Test (Institutional Grill Session)
 
-This document presents a comprehensive accountability review and critical examination (Grill Session) of **Tahseel AI** from the perspectives of a venture capitalist (VC), a Treasury and Credit Manager, and a cybersecurity expert. These questions are designed to challenge any superficial assumptions and provide strengthened strategic responses that demonstrate the model's robustness.
+This document presents a comprehensive accountability review and critical examination (Grill Session) of **Tahseel-Copilot** from the perspectives of a venture capitalist (VC), a Treasury and Credit Manager, and a cybersecurity expert. These questions are designed to challenge any superficial assumptions and provide strengthened strategic responses that demonstrate the model's robustness.
 
 ---
 
@@ -72,7 +72,7 @@ This document presents a comprehensive accountability review and critical examin
 
 ## 4. Trial Summary (Executive Summary)
 
-| Potential Weakness | How Tahseel AI Addresses It |
+| Potential Weakness | How Tahseel-Copilot Addresses It |
 | :--- | :--- |
 | **Lack of Market Readiness for Digitalization** | Focus on automating the distributor's internal operations and follow-ups through direct outreach channels (WhatsApp/SMS). |
 | **Risk of AI Errors** | Prevent the AI from performing any calculations or sending messages independently through a Human-in-the-Loop approval gate. |

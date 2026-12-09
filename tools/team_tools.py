@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Team tools for Tahseel AI: skill-weighted, full-participation assignment and GitHub issue preparation.
+"""Team tools for Tahseel-Copilot: skill-weighted, full-participation assignment and GitHub issue preparation.
 
 Subcommands
   check     validate skills.csv and backlog.csv

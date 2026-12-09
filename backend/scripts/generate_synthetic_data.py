@@ -564,7 +564,7 @@ def generate_synthetic_data(
             "tenant_id": str(tenant_id),
             "required_user_ids": [str(user_id) for user_id in collector_ids],
             "promise_grace_days": grace_days,
-            "description": "Synthetic receivables fixture for Tahseel AI",
+            "description": "Synthetic receivables fixture for Tahseel-Copilot",
         },
         "customers": customers,
         "invoices": invoices,

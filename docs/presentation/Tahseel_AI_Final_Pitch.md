@@ -1,4 +1,4 @@
-# Tahseel AI — Final Pitch
+# Tahseel-Copilot — Final Pitch
 
 **Use:** The script of the final presentation — we narrate the completed product on stage — and the skeleton for the slides.
 **Built on:** `Tahseel_AI_Final_Concept.md`, `Tahseel_AI_Technical_Strength.md`, `Tahseel_AI_Business_Strength.md`.

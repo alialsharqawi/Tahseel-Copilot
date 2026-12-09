@@ -1,6 +1,6 @@
 # Team
 
-Team of five, graduation project "Tahseel AI".
+Team of five, graduation project "Tahseel-Copilot".
 
 ## Members
 

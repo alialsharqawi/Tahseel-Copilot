@@ -1,6 +1,6 @@
 # Database Design
 
-This part describes the PostgreSQL schema of Tahseel AI. It is generated from the data model in the product specification (`docs/technical/Tahseel_AI_PRD.md`, section 19), so the two always agree.
+This part describes the PostgreSQL schema of Tahseel-Copilot. It is generated from the data model in the product specification (`docs/technical/Tahseel_AI_PRD.md`, section 19), so the two always agree.
 
 ## 1. Design principles
 

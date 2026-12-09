@@ -6,7 +6,7 @@ This part answers the LMS requirement to clarify the idea, goals, and scope; set
 
 ## 1. The idea and its goals
 
-**One paragraph.** Tahseel AI is a credit-control and receivables assistant for mid-sized Egyptian B2B distributors. It reads the company's own receivables from Excel/ERP exports, tells the finance team **who to call today, why, and what to say** based on payment history and the company's own credit policy, drafts the message, and **records the outcome** so the next day's advice gets better. Every collection action stays under human approval; the system advises at the desk and never contacts a customer by itself.
+**One paragraph.** Tahseel-Copilot is a credit-control and receivables assistant for mid-sized Egyptian B2B distributors. It reads the company's own receivables from Excel/ERP exports, tells the finance team **who to call today, why, and what to say** based on payment history and the company's own credit policy, drafts the message, and **records the outcome** so the next day's advice gets better. Every collection action stays under human approval; the system advises at the desk and never contacts a customer by itself.
 
 **Goals.**
 
