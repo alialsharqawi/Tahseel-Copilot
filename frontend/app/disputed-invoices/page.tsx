@@ -5,10 +5,19 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 
 import { useAuth } from "../components/auth-provider";
 import { PaginationControls } from "../components/pagination";
-import { CustomerPageFrame } from "../customers/customer-page-frame";
+import { StatusBadge, type BadgeTone } from "../components/ui/badge";
+import { ChevronInlineIcon } from "../components/ui/icons";
+import { InfoTip } from "../components/ui/info-tip";
+import {
+  formatAccountCount,
+  formatDaysValue,
+  formatInvoiceCount,
+} from "../components/ui/plurals";
+import { formatMoneyCompact } from "../dashboard/formatters";
 import type { TranslationKey } from "../i18n/dictionaries";
 import { formatCurrency, formatDate, formatNumber } from "../i18n/formatters";
 import { useLocale } from "../i18n/locale-provider";
+import { CustomerPageFrame } from "../customers/customer-page-frame";
 import {
   BffApiError,
   isRecord,
@@ -51,6 +60,9 @@ type LoadState =
   | { status: "loaded"; data: DisputedInvoiceList }
   | { status: "error"; messageKey: TranslationKey };
 
+type DueStatusFilter = "all" | "overdue" | "current";
+type SortOption = "oldest_due" | "highest_balance" | "newest_dispute";
+
 function parseDisputedInvoiceItem(value: unknown): DisputedInvoiceItem | null {
   if (!isRecord(value)) {
     return null;
@@ -73,7 +85,9 @@ function parseDisputedInvoiceItem(value: unknown): DisputedInvoiceItem | null {
     customer_name: value.customer_name,
     invoice_number: value.invoice_number,
     invoice_date:
-      typeof value.invoice_date === "string" ? value.invoice_date : value.due_date,
+      typeof value.invoice_date === "string"
+        ? value.invoice_date
+        : value.due_date,
     due_date: value.due_date,
     amount: value.amount,
     paid_amount:
@@ -87,7 +101,9 @@ function parseDisputedInvoiceItem(value: unknown): DisputedInvoiceItem | null {
     disputed_by:
       typeof value.disputed_by === "string" ? value.disputed_by : null,
     disputed_by_name:
-      typeof value.disputed_by_name === "string" ? value.disputed_by_name : null,
+      typeof value.disputed_by_name === "string"
+        ? value.disputed_by_name
+        : null,
     disputed_at:
       typeof value.disputed_at === "string" ? value.disputed_at : null,
     assigned_collector:
@@ -129,6 +145,54 @@ function parseDisputedInvoiceList(value: unknown): DisputedInvoiceList | null {
   };
 }
 
+function toCents(value: string): bigint {
+  const match = /^(-?)(\d+)(?:\.(\d{1,2})\d*)?$/.exec(value.trim());
+  if (!match) {
+    return BigInt(0);
+  }
+  const sign = match[1] === "-" ? BigInt(-1) : BigInt(1);
+  const whole = BigInt(match[2]);
+  const frac = BigInt((match[3] ?? "").padEnd(2, "0"));
+  return sign * (whole * BigInt(100) + frac);
+}
+
+function formatCents(cents: bigint): string {
+  const negative = cents < BigInt(0);
+  const abs = negative ? -cents : cents;
+  const whole = abs / BigInt(100);
+  const frac = abs % BigInt(100);
+  return `${negative ? "-" : ""}${whole.toString()}.${frac.toString().padStart(2, "0")}`;
+}
+
+function sumDecimalStrings(values: readonly string[]): string {
+  let total = BigInt(0);
+  for (const value of values) {
+    total += toCents(value);
+  }
+  return formatCents(total);
+}
+
+function hasPositiveDecimal(value: string | null | undefined): boolean {
+  return Boolean(value && toCents(value) > BigInt(0));
+}
+
+function isOverdueItem(item: DisputedInvoiceItem): boolean {
+  return item.days_overdue !== null && item.days_overdue > 0;
+}
+
+function overdueTone(daysOverdue: number | null): BadgeTone {
+  if (daysOverdue === null || daysOverdue <= 0) {
+    return "neutral";
+  }
+  if (daysOverdue > 90) {
+    return "critical";
+  }
+  if (daysOverdue > 30) {
+    return "high";
+  }
+  return "disputed";
+}
+
 function formatMoney(value: string, locale: "en" | "ar"): string {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) {
@@ -168,6 +232,9 @@ export default function DisputedInvoicesPage() {
   const [reportDateInput, setReportDateInput] = useState("");
   const [appliedReportDate, setAppliedReportDate] = useState("");
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<DueStatusFilter>("all");
+  const [collectorFilter, setCollectorFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<SortOption>("oldest_due");
   const [page, setPage] = useState(1);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -175,7 +242,9 @@ export default function DisputedInvoicesPage() {
   const [clearanceNote, setClearanceNote] = useState("");
   const [isSubmittingClear, setIsSubmittingClear] = useState(false);
   const [actionError, setActionError] = useState<TranslationKey | null>(null);
-  const [actionSuccess, setActionSuccess] = useState<TranslationKey | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<TranslationKey | null>(
+    null,
+  );
 
   const canClearDispute =
     user?.role === "owner" || user?.role === "finance_manager";
@@ -227,23 +296,119 @@ export default function DisputedInvoicesPage() {
     return () => controller.abort();
   }, [appliedReportDate, authStatus, refreshSession, reloadTick]);
 
+  const collectors = useMemo(() => {
+    if (state.status !== "loaded") {
+      return [];
+    }
+    const map = new Map<string, string>();
+    for (const item of state.data.items) {
+      if (item.assigned_collector && item.assigned_collector_name) {
+        map.set(item.assigned_collector, item.assigned_collector_name);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+  }, [state]);
+
+  const summary = useMemo(() => {
+    if (state.status !== "loaded") {
+      return {
+        affectedCustomers: 0,
+        overdueCount: 0,
+        overdueBalance: "0.00",
+        currentCount: 0,
+        currentBalance: "0.00",
+      };
+    }
+    const customerIds = new Set<string>();
+    const overdueBalances: string[] = [];
+    const currentBalances: string[] = [];
+    for (const item of state.data.items) {
+      customerIds.add(item.customer_id);
+      if (isOverdueItem(item)) {
+        overdueBalances.push(item.balance);
+      } else {
+        currentBalances.push(item.balance);
+      }
+    }
+    return {
+      affectedCustomers: customerIds.size,
+      overdueCount: overdueBalances.length,
+      overdueBalance: sumDecimalStrings(overdueBalances),
+      currentCount: currentBalances.length,
+      currentBalance: sumDecimalStrings(currentBalances),
+    };
+  }, [state]);
+
   const filteredItems = useMemo(() => {
     if (state.status !== "loaded") {
       return [];
     }
     const query = search.trim().toLocaleLowerCase();
-    if (!query) {
-      return state.data.items;
-    }
-    return state.data.items.filter((item) => {
+    const matched = state.data.items.filter((item) => {
+      if (statusFilter === "overdue" && !isOverdueItem(item)) {
+        return false;
+      }
+      if (statusFilter === "current" && isOverdueItem(item)) {
+        return false;
+      }
+      if (
+        collectorFilter !== "all" &&
+        item.assigned_collector !== collectorFilter
+      ) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
       const reason = item.dispute_reason?.toLocaleLowerCase() ?? "";
+      const disputedBy = item.disputed_by_name?.toLocaleLowerCase() ?? "";
+      const assignedCollector =
+        item.assigned_collector_name?.toLocaleLowerCase() ?? "";
       return (
         item.invoice_number.toLocaleLowerCase().includes(query) ||
         item.customer_name.toLocaleLowerCase().includes(query) ||
-        reason.includes(query)
+        reason.includes(query) ||
+        disputedBy.includes(query) ||
+        assignedCollector.includes(query)
       );
     });
-  }, [search, state]);
+
+    if (sortBy === "oldest_due") {
+      return matched;
+    }
+
+    const sorted = [...matched];
+    if (sortBy === "highest_balance") {
+      sorted.sort((a, b) => {
+        const diff = toCents(b.balance) - toCents(a.balance);
+        if (diff !== BigInt(0)) {
+          return diff > BigInt(0) ? 1 : -1;
+        }
+        return a.due_date.localeCompare(b.due_date);
+      });
+    } else if (sortBy === "newest_dispute") {
+      sorted.sort((a, b) => {
+        const aTime = a.disputed_at ?? "";
+        const bTime = b.disputed_at ?? "";
+        if (aTime !== bTime) {
+          return bTime.localeCompare(aTime);
+        }
+        return a.due_date.localeCompare(b.due_date);
+      });
+    }
+    return sorted;
+  }, [collectorFilter, search, sortBy, state, statusFilter]);
+
+  const filteredBalance = useMemo(
+    () => sumDecimalStrings(filteredItems.map((item) => item.balance)),
+    [filteredItems],
+  );
+
+  const hasActiveFilters =
+    search.trim() !== "" ||
+    statusFilter !== "all" ||
+    collectorFilter !== "all" ||
+    sortBy !== "oldest_due";
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -271,6 +436,14 @@ export default function DisputedInvoicesPage() {
     setPage(1);
     setState({ status: "loading" });
     setReloadTick((tick) => tick + 1);
+  }, []);
+
+  const handleClearFilters = useCallback(() => {
+    setSearch("");
+    setStatusFilter("all");
+    setCollectorFilter("all");
+    setSortBy("oldest_due");
+    setPage(1);
   }, []);
 
   const handleConfirmClear = useCallback(
@@ -352,15 +525,33 @@ export default function DisputedInvoicesPage() {
     return value;
   }
 
+  const currencyCode = t("dashboard.currency");
+
   return (
     <CustomerPageFrame
       title="navigation.disputedInvoices"
+      subtitle="pageSubtitle.disputed"
       authRequiredMessage="disputed.authRequired"
     >
-      <div className="workspace-page">
-        <p className="workspace-subtle">
-          {t(isCollector ? "disputed.scope.collector" : "disputed.scope.manager")}
-        </p>
+      <div className="disputed-workspace">
+        <div
+          className="disputed-scope-bar"
+          data-scope={isCollector ? "collector" : "manager"}
+        >
+          <p className="disputed-scope-text">
+            {t(
+              isCollector ? "disputed.scope.collector" : "disputed.scope.manager",
+            )}
+          </p>
+          {state.status === "loaded" && (
+            <span className="disputed-asof-chip">
+              {t("disputed.scope.asOf").replace(
+                "{date}",
+                displayDate(state.data.report_date),
+              )}
+            </span>
+          )}
+        </div>
 
         {actionSuccess && (
           <div className="workspace-notice-success" role="status">
@@ -375,67 +566,260 @@ export default function DisputedInvoicesPage() {
         )}
 
         {state.status === "loading" && (
-          <section className="workspace-panel" role="status" aria-live="polite">
-            <p>{t("disputed.loading")}</p>
+          <section className="le-card" role="status" aria-live="polite">
+            <div className="le-card-body">
+              <p className="workspace-subtle">{t("disputed.loading")}</p>
+            </div>
           </section>
         )}
 
         {state.status === "error" && (
-          <section className="workspace-panel">
-            <p className="workspace-notice-error" role="alert">
-              {t(state.messageKey)}
-            </p>
-            <button type="button" onClick={handleRefresh}>
-              {t("customers.retry")}
-            </button>
+          <section className="le-card">
+            <div className="le-card-body">
+              <p className="workspace-notice-error" role="alert">
+                {t(state.messageKey)}
+              </p>
+              <div>
+                <button type="button" onClick={handleRefresh}>
+                  {t("customers.retry")}
+                </button>
+              </div>
+            </div>
           </section>
         )}
 
         {state.status === "loaded" && (
           <>
             <section
-              className="workspace-summary-strip"
+              className="le-kpi-grid-4"
               aria-label={t("disputed.table.label")}
             >
-              <article className="workspace-stat-card">
-                <p className="workspace-stat-label">
-                  {t("disputed.summary.count")}
+              <article className="le-kpi-card" data-accent="amber">
+                <div className="customer-kpi-head">
+                  <h2 className="le-kpi-label">{t("disputed.summary.count")}</h2>
+                  <InfoTip
+                    label={t("disputed.kpi.countInfoLabel")}
+                    content={t("disputed.kpi.countInfoText")}
+                  />
+                </div>
+                <p className="le-kpi-value">
+                  <bdi dir="ltr">{formatNumber(state.data.count, locale)}</bdi>
                 </p>
-                <p className="workspace-stat-value">
-                  {formatNumber(state.data.count, locale)}
+                <p className="le-kpi-sub">
+                  {formatAccountCount(summary.affectedCustomers, locale)}
                 </p>
               </article>
-              <article className="workspace-stat-card">
-                <p className="workspace-stat-label">
-                  {t("disputed.summary.outstanding")}
+
+              <article className="le-kpi-card" data-accent="orange">
+                <div className="customer-kpi-head">
+                  <h2 className="le-kpi-label">
+                    {t("disputed.summary.outstanding")}
+                  </h2>
+                  <InfoTip
+                    label={t("disputed.kpi.outstandingInfoLabel")}
+                    content={t("disputed.kpi.outstandingInfoText")}
+                  />
+                </div>
+                <p
+                  className="le-kpi-value"
+                  title={formatMoney(
+                    state.data.total_disputed_outstanding,
+                    locale,
+                  )}
+                >
+                  <bdi dir={locale === "ar" ? "rtl" : "ltr"}>
+                    {formatMoneyCompact(
+                      state.data.total_disputed_outstanding,
+                      currencyCode,
+                    )}
+                  </bdi>
                 </p>
-                <p className="workspace-stat-value">
-                  {formatMoney(state.data.total_disputed_outstanding, locale)}
+                <p className="le-kpi-sub">
+                  <bdi dir="ltr">
+                    {hasActiveFilters
+                      ? t("disputed.kpi.filteredSub").replace(
+                          "{amount}",
+                          formatMoney(filteredBalance, locale),
+                        )
+                      : formatMoney(
+                          state.data.total_disputed_outstanding,
+                          locale,
+                        )}
+                  </bdi>
                 </p>
               </article>
-              <article className="workspace-stat-card">
-                <p className="workspace-stat-label">
-                  {t("disputed.summary.reportDate")}
+
+              <article className="le-kpi-card" data-accent="purple">
+                <div className="customer-kpi-head">
+                  <h2 className="le-kpi-label">
+                    {t("disputed.kpi.overdueTitle")}
+                  </h2>
+                  <InfoTip
+                    label={t("disputed.kpi.overdueInfoLabel")}
+                    content={t("disputed.kpi.overdueInfoText")}
+                  />
+                </div>
+                <p
+                  className="le-kpi-value"
+                  title={formatMoney(summary.overdueBalance, locale)}
+                >
+                  <bdi dir={locale === "ar" ? "rtl" : "ltr"}>
+                    {formatMoneyCompact(summary.overdueBalance, currencyCode)}
+                  </bdi>
                 </p>
-                <p className="workspace-stat-value">
-                  {displayDate(state.data.report_date)}
+                <button
+                  type="button"
+                  className="dashboard-kpi-link queue-kpi-action"
+                  onClick={() => {
+                    setStatusFilter((current) =>
+                      current === "overdue" ? "all" : "overdue",
+                    );
+                    setPage(1);
+                  }}
+                >
+                  <span>
+                    {formatInvoiceCount(summary.overdueCount, locale)} ·{" "}
+                    {t("disputed.kpi.overdueAction")}
+                  </span>
+                  <ChevronInlineIcon size={13} rtl={locale === "ar"} />
+                </button>
+              </article>
+
+              <article className="le-kpi-card" data-accent="cobalt">
+                <div className="customer-kpi-head">
+                  <h2 className="le-kpi-label">
+                    {t("disputed.kpi.currentTitle")}
+                  </h2>
+                  <InfoTip
+                    label={t("disputed.kpi.currentInfoLabel")}
+                    content={t("disputed.kpi.currentInfoText")}
+                  />
+                </div>
+                <p
+                  className="le-kpi-value"
+                  title={formatMoney(summary.currentBalance, locale)}
+                >
+                  <bdi dir={locale === "ar" ? "rtl" : "ltr"}>
+                    {formatMoneyCompact(summary.currentBalance, currencyCode)}
+                  </bdi>
                 </p>
+                <button
+                  type="button"
+                  className="dashboard-kpi-link queue-kpi-action"
+                  onClick={() => {
+                    setStatusFilter((current) =>
+                      current === "current" ? "all" : "current",
+                    );
+                    setPage(1);
+                  }}
+                >
+                  <span>
+                    {formatInvoiceCount(summary.currentCount, locale)} ·{" "}
+                    {t("disputed.kpi.currentAction")}
+                  </span>
+                  <ChevronInlineIcon size={13} rtl={locale === "ar"} />
+                </button>
               </article>
             </section>
 
-            <section className="workspace-panel">
-              <form className="workspace-toolbar" onSubmit={handleApplyDate}>
-                <label>
+            <section className="ds-toolbar-card disputed-toolbar-stack">
+              <div
+                className="disputed-status-pills"
+                role="group"
+                aria-label={t("disputed.filter.statusLabel")}
+              >
+                {(
+                  [
+                    {
+                      id: "all",
+                      label: t("disputed.filter.status.all"),
+                      count: state.data.items.length,
+                    },
+                    {
+                      id: "overdue",
+                      label: t("disputed.filter.status.overdue"),
+                      count: summary.overdueCount,
+                    },
+                    {
+                      id: "current",
+                      label: t("disputed.filter.status.current"),
+                      count: summary.currentCount,
+                    },
+                  ] as const
+                ).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    className="disputed-pill-btn"
+                    aria-pressed={statusFilter === pill.id}
+                    onClick={() => {
+                      setStatusFilter(pill.id);
+                      setPage(1);
+                    }}
+                  >
+                    <span>{pill.label}</span>
+                    <span className="disputed-pill-count">
+                      {formatNumber(pill.count, locale)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <form className="disputed-filter-row" onSubmit={handleApplyDate}>
+                <label className="disputed-filter-search">
                   <span>{t("disputed.filter.search")}</span>
                   <input
                     type="search"
                     value={search}
+                    placeholder={t("disputed.filter.searchPlaceholder")}
                     onChange={(event) => {
                       setSearch(event.target.value);
                       setPage(1);
                     }}
                   />
                 </label>
+
+                {canClearDispute && collectors.length > 0 && (
+                  <label>
+                    <span>{t("disputed.filter.collector")}</span>
+                    <select
+                      value={collectorFilter}
+                      onChange={(event) => {
+                        setCollectorFilter(event.target.value);
+                        setPage(1);
+                      }}
+                    >
+                      <option value="all">{t("queue.filter.all")}</option>
+                      {collectors.map(([id, name]) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label>
+                  <span>{t("disputed.filter.sort")}</span>
+                  <select
+                    value={sortBy}
+                    onChange={(event) => {
+                      setSortBy(event.target.value as SortOption);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="oldest_due">
+                      {t("disputed.sort.oldestDue")}
+                    </option>
+                    <option value="highest_balance">
+                      {t("disputed.sort.highestBalance")}
+                    </option>
+                    <option value="newest_dispute">
+                      {t("disputed.sort.newestDispute")}
+                    </option>
+                  </select>
+                </label>
+
                 <label>
                   <span>{t("disputed.filter.reportDate")}</span>
                   <input
@@ -444,36 +828,77 @@ export default function DisputedInvoicesPage() {
                     onChange={(event) => setReportDateInput(event.target.value)}
                   />
                 </label>
-                <button type="submit">{t("disputed.filter.apply")}</button>
-                <button
-                  type="button"
-                  className="workspace-btn-secondary"
-                  onClick={handleRefresh}
-                >
-                  {t("disputed.filter.refresh")}
-                </button>
+
+                <div className="disputed-filter-actions">
+                  <button type="submit">{t("disputed.filter.apply")}</button>
+                  <button
+                    type="button"
+                    className="le-btn-secondary"
+                    onClick={handleRefresh}
+                  >
+                    {t("disputed.filter.refresh")}
+                  </button>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      className="le-btn-secondary"
+                      onClick={handleClearFilters}
+                    >
+                      {t("queue.filter.clear")}
+                    </button>
+                  )}
+                </div>
               </form>
             </section>
 
-            <section className="workspace-panel">
+            <section className="le-card">
+              <header className="le-card-header">
+                <div className="le-card-title-group">
+                  <h2 className="le-card-title">
+                    {t("disputed.table.headerTitle")}
+                  </h2>
+                  <span className="disputed-table-meta">
+                    {t("disputed.table.headerMeta")
+                      .replace(
+                        "{count}",
+                        formatInvoiceCount(filteredItems.length, locale),
+                      )
+                      .replace("{amount}", formatMoney(filteredBalance, locale))}
+                  </span>
+                </div>
+              </header>
+
               {state.data.items.length === 0 ? (
-                <p className="workspace-notice">{t("disputed.empty")}</p>
+                <div className="le-card-body">
+                  <p className="workspace-notice">{t("disputed.empty")}</p>
+                </div>
               ) : filteredItems.length === 0 ? (
-                <p className="workspace-notice">{t("disputed.noMatches")}</p>
+                <div className="le-card-body">
+                  <p className="workspace-notice">{t("disputed.noMatches")}</p>
+                  {hasActiveFilters && (
+                    <div>
+                      <button
+                        type="button"
+                        className="le-btn-secondary"
+                        onClick={handleClearFilters}
+                      >
+                        {t("queue.filter.clear")}
+                      </button>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <>
-                  <div className="workspace-table-scroll">
+                  <div className="workspace-table-scroll" tabIndex={0}>
                     <table
-                      className="workspace-table disputed-invoices-table"
+                      className="le-data-table disputed-invoices-table"
                       aria-label={t("disputed.table.label")}
                     >
                       <thead>
                         <tr>
                           <th scope="col">{t("disputed.column.invoice")}</th>
                           <th scope="col">{t("disputed.column.customer")}</th>
-                          <th scope="col">
-                            {t("disputed.column.balanceAmount")}
-                          </th>
+                          <th scope="col">{t("disputed.column.balance")}</th>
                           <th scope="col">{t("disputed.column.reason")}</th>
                           <th scope="col">{t("disputed.column.disputedBy")}</th>
                           {canClearDispute && (
@@ -484,27 +909,61 @@ export default function DisputedInvoicesPage() {
                       <tbody>
                         {pagedItems.map((item) => {
                           const isRowClearing = clearingId === item.id;
+                          const overdue = isOverdueItem(item);
+                          const hasPaid = hasPositiveDecimal(item.paid_amount);
                           return (
-                            <tr key={item.id}>
+                            <tr
+                              key={item.id}
+                              className={
+                                isRowClearing ? "disputed-row-clearing" : undefined
+                              }
+                            >
                               <td>
                                 <div className="workspace-cell-stack">
-                                  <span className="workspace-code" dir="ltr">
-                                    {item.invoice_number}
-                                  </span>
+                                  <div className="disputed-invoice-head">
+                                    <span className="workspace-code" dir="ltr">
+                                      {item.invoice_number}
+                                    </span>
+                                    <StatusBadge
+                                      tone={overdueTone(item.days_overdue)}
+                                    >
+                                      {overdue && item.days_overdue !== null
+                                        ? formatDaysValue(
+                                            String(item.days_overdue),
+                                            locale,
+                                          )
+                                        : t("disputed.notOverdue")}
+                                    </StatusBadge>
+                                  </div>
                                   <span className="workspace-cell-meta">
+                                    {t("disputed.cell.duePrefix")}{" "}
                                     {displayDate(item.due_date)}
-                                    {" · "}
-                                    {item.days_overdue !== null &&
-                                    item.days_overdue > 0
-                                      ? `${formatNumber(item.days_overdue, locale)} ${t("dashboard.days")}`
-                                      : t("disputed.notOverdue")}
+                                    {item.invoice_date !== item.due_date && (
+                                      <>
+                                        {" · "}
+                                        {t("disputed.cell.issuedPrefix")}{" "}
+                                        {displayDate(item.invoice_date)}
+                                      </>
+                                    )}
                                   </span>
                                 </div>
                               </td>
                               <td>
-                                <Link href={`/customers/${item.customer_id}`}>
-                                  {item.customer_name}
-                                </Link>
+                                <div className="workspace-cell-stack">
+                                  <Link
+                                    href={`/customers/${item.customer_id}`}
+                                    className="disputed-customer-link"
+                                  >
+                                    {item.customer_name}
+                                  </Link>
+                                  {canClearDispute &&
+                                    item.assigned_collector_name && (
+                                      <span className="disputed-customer-sub">
+                                        {t("disputed.cell.collectorPrefix")}{" "}
+                                        {item.assigned_collector_name}
+                                      </span>
+                                    )}
+                                </div>
                               </td>
                               <td>
                                 <div className="workspace-cell-stack workspace-cell-money">
@@ -514,14 +973,27 @@ export default function DisputedInvoicesPage() {
                                     </bdi>
                                   </strong>
                                   <span className="workspace-cell-meta">
-                                    <bdi dir="ltr">
-                                      {formatMoney(item.amount, locale)}
-                                    </bdi>
+                                    {hasPaid
+                                      ? t("disputed.cell.partialPaid")
+                                          .replace(
+                                            "{paid}",
+                                            formatMoney(
+                                              item.paid_amount,
+                                              locale,
+                                            ),
+                                          )
+                                          .replace(
+                                            "{total}",
+                                            formatMoney(item.amount, locale),
+                                          )
+                                      : t("disputed.cell.unpaid")}
                                   </span>
                                 </div>
                               </td>
-                              <td className="disputed-reason-cell">
-                                {item.dispute_reason ?? t("disputed.unknown")}
+                              <td>
+                                <div className="disputed-reason-text">
+                                  {item.dispute_reason ?? t("disputed.unknown")}
+                                </div>
                               </td>
                               <td>
                                 <div className="workspace-cell-stack">
@@ -530,16 +1002,27 @@ export default function DisputedInvoicesPage() {
                                       t("disputed.unknown")}
                                   </span>
                                   <span className="workspace-cell-meta">
-                                    {displayDate(
-                                      item.disputed_at ?? item.due_date,
-                                    )}
+                                    {item.disputed_at
+                                      ? displayDate(item.disputed_at)
+                                      : t("disputed.unknown")}
                                   </span>
                                 </div>
                               </td>
                               {canClearDispute && (
                                 <td className="disputed-actions-cell">
                                   {isRowClearing ? (
-                                    <div className="workspace-inline-form">
+                                    <div className="disputed-inline-clear">
+                                      <p className="disputed-inline-clear-hint">
+                                        {t("disputed.clear.banner")
+                                          .replace(
+                                            "{invoice}",
+                                            item.invoice_number,
+                                          )
+                                          .replace(
+                                            "{amount}",
+                                            formatMoney(item.balance, locale),
+                                          )}
+                                      </p>
                                       <label htmlFor={`clear-note-${item.id}`}>
                                         {t("disputed.clear.noteLabel")}
                                       </label>
@@ -572,7 +1055,7 @@ export default function DisputedInvoicesPage() {
                                         </button>
                                         <button
                                           type="button"
-                                          className="workspace-btn-secondary workspace-btn-small"
+                                          className="le-btn-secondary le-btn-sm"
                                           disabled={isSubmittingClear}
                                           onClick={() => {
                                             setClearingId(null);
@@ -586,7 +1069,7 @@ export default function DisputedInvoicesPage() {
                                   ) : (
                                     <button
                                       type="button"
-                                      className="workspace-btn-small"
+                                      className="disputed-clear-trigger"
                                       onClick={() => {
                                         setActionError(null);
                                         setActionSuccess(null);
@@ -605,12 +1088,14 @@ export default function DisputedInvoicesPage() {
                       </tbody>
                     </table>
                   </div>
-                  <PaginationControls
-                    totalItems={filteredItems.length}
-                    currentPage={safePage}
-                    pageSize={PAGE_SIZE}
-                    onPageChange={setPage}
-                  />
+                  <div className="le-table-footer">
+                    <PaginationControls
+                      totalItems={filteredItems.length}
+                      currentPage={safePage}
+                      pageSize={PAGE_SIZE}
+                      onPageChange={setPage}
+                    />
+                  </div>
                 </>
               )}
             </section>

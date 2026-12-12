@@ -1771,6 +1771,7 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
     assert body["kpis"]["total_receivables"] == "74.85"
     assert body["kpis"]["overdue_receivables"] == "74.85"
     assert body["kpis"]["disputed_outstanding"] == "74.85"
+    assert body["kpis"]["disputed_overdue"] == "74.85"
     assert body["kpis"]["overdue_ratio"] == "1"
     assert body["aging"]["buckets"][1] == {
         "key": "1-30",
@@ -1794,6 +1795,8 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
     assert body["expected_cash"]["reason"] is None
     assert body["expected_cash"]["next_7_days"] == {
         "availability": "available",
+        "window_start": "2026-04-01",
+        "window_end": "2026-04-07",
         "low": "0",
         "expected": "0",
         "high": "0",
@@ -1803,6 +1806,8 @@ def test_executive_dashboard_is_tenant_scoped_and_uses_payment_ledger(
     }
     assert body["expected_cash"]["next_30_days"] == {
         "availability": "available",
+        "window_start": "2026-04-01",
+        "window_end": "2026-04-30",
         "low": "0",
         "expected": "0",
         "high": "0",

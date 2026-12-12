@@ -226,6 +226,7 @@ describe("CopilotChat", () => {
         "Your session has expired. Sign in again to continue.",
       ),
     ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     await waitFor(() => {
       expect(mockRefreshSession).toHaveBeenCalledWith({
         preserveOnUnauthorized: true,
@@ -234,5 +235,47 @@ describe("CopilotChat", () => {
     expect((textarea as HTMLTextAreaElement).value).toBe(
       "Keep my typed question",
     );
+  });
+
+  it("renders assistant Markdown headings, bold text, bullets, and code cleanly", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === `/bff/customers/${customerId}/copilot/conversations`) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (
+        url === `/bff/customers/${customerId}/copilot/ask` &&
+        init?.method === "POST"
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            answer:
+              "### الإجراء المقترح\n- **الإجراء**: `TALK_TO_SALES_REP`\n---\nيرجى التنسيق أولاً.",
+            status: "completed",
+            agent_run_id: "55555555-5555-4555-8555-555555555555",
+            conversation_id: conversationId,
+            tools_used: ["calculate_priority", "retrieve_policy"],
+            policy_citations: [],
+            memories_used: [],
+            requires_human_review: false,
+            no_relevant_policy_found: false,
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderChat();
+    const chip = await screen.findByRole("button", {
+      name: "What should we do with this customer?",
+    });
+    fireEvent.click(chip);
+
+    expect(
+      await screen.findByRole("heading", { level: 4, name: "الإجراء المقترح" }),
+    ).toBeTruthy();
+    expect(screen.getByText("TALK_TO_SALES_REP").tagName).toBe("CODE");
+    expect(screen.getByText("Priority & urgency")).toBeTruthy();
+    expect(screen.getByText("Company policies")).toBeTruthy();
   });
 });

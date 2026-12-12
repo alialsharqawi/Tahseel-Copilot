@@ -499,6 +499,9 @@ describe("customer AI recommendation panel", () => {
     installResponses([recommendation]);
     renderPanel();
 
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Custom standalone draft" }),
+    );
     fireEvent.change(await screen.findByLabelText("Tone"), {
       target: { value: "friendly" },
     });
@@ -532,6 +535,9 @@ describe("customer AI recommendation panel", () => {
     installResponses([recommendation], 409);
     renderPanel();
 
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Custom standalone draft" }),
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Generate draft" }));
 
     expect(
@@ -687,7 +693,10 @@ describe("customer AI recommendation panel", () => {
     ).toBeTruthy();
     expect(screen.getByText("Weekly reminder cap reached.")).toBeTruthy();
 
-    // Draft 409 triggers manager override flow
+    // Draft 409 triggers manager override flow inside modal
+    fireEvent.click(
+      screen.getByRole("button", { name: "Custom standalone draft" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     const overrideButton = await screen.findByRole("button", {
       name: "Generate draft with manager override",
@@ -698,5 +707,66 @@ describe("customer AI recommendation panel", () => {
         "Generated using an explicit manager reminder-cap override.",
       ),
     ).toBeTruthy();
+  });
+
+  it("lets a manager convert an approved recommendation directly into a follow-up task", async () => {
+    const approvedRec = {
+      ...recommendation,
+      status: "approved",
+      decided_by: "c7444fd9-912c-4a56-9330-a3b6b323a893",
+      decided_at: "2026-12-04T11:00:00Z",
+    };
+    const postedBodies: Array<Record<string, unknown>> = [];
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/bff/collection/recommendations") {
+        return Promise.resolve(jsonResponse([approvedRec]));
+      }
+      if (url === "/bff/collection/queue") {
+        return Promise.resolve(jsonResponse(queueResponse("CALL")));
+      }
+      if (url === "/bff/tasks" && init?.method === "POST") {
+        postedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Promise.resolve(
+          jsonResponse({ id: "task-1", recommendation_id: recommendationId }, 201),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    render(
+      <LocaleProvider>
+        <RecommendationPanel customerId={customerId} invoiceState={invoiceState} />
+      </LocaleProvider>,
+    );
+
+    const convertBtn = await screen.findByRole("button", {
+      name: "Convert to follow-up task",
+    });
+    fireEvent.click(convertBtn);
+
+    fireEvent.change(screen.getByLabelText("Due date"), {
+      target: { value: "2026-12-20" },
+    });
+    fireEvent.change(screen.getByLabelText("Instructions for collector (optional)"), {
+      target: { value: "Confirm transfer receipt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+    expect(
+      await screen.findByText("Follow-up task created and assigned."),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "View in collection tasks" })
+        .getAttribute("href"),
+    ).toBe("/queue?tab=tasks");
+    expect(postedBodies).toEqual([
+      {
+        recommendation_id: recommendationId,
+        due_at: "2026-12-20T17:00:00Z",
+        notes: "Confirm transfer receipt",
+      },
+    ]);
   });
 });

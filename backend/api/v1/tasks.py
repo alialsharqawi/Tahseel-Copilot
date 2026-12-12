@@ -19,7 +19,7 @@ from auth.dependencies import (
     require_permission,
 )
 from auth.permissions import Permission
-from db.models import CollectionTask
+from db.models import CollectionTask, Customer, User
 from db.session import get_db
 from db.tenant_access import TenantScopedDataAccess
 from services.recommendations import RecommendationUnavailableError
@@ -34,12 +34,39 @@ from services.tasks import (
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
+def _enrich_responses(
+    records: list[CollectionTask],
+    access: TenantScopedDataAccess,
+) -> list[CollectionTaskResponse]:
+    if not records:
+        return []
+    customer_ids = list({record.customer_id for record in records})
+    assignee_ids = list({record.assigned_to for record in records})
+    customers = access.list(Customer, Customer.id.in_(customer_ids))
+    users = access.list(User, User.id.in_(assignee_ids))
+    customer_names = {customer.id: customer.name for customer in customers}
+    user_names = {user.id: user.name for user in users}
+    responses: list[CollectionTaskResponse] = []
+    for record in records:
+        base = CollectionTaskResponse.model_validate(record)
+        responses.append(
+            base.model_copy(
+                update={
+                    "customer_name": customer_names.get(record.customer_id),
+                    "assigned_to_name": user_names.get(record.assigned_to),
+                }
+            )
+        )
+    return responses
+
+
 def _commit_response(
     record: CollectionTask,
+    access: TenantScopedDataAccess,
     db: Session,
 ) -> CollectionTaskResponse:
     try:
-        response = CollectionTaskResponse.model_validate(record)
+        response = _enrich_responses([record], access)[0]
         db.commit()
     except (SQLAlchemyError, ValidationError) as exc:
         db.rollback()
@@ -57,7 +84,7 @@ def list_tasks(
     db: Session = Depends(get_db),
 ) -> list[CollectionTaskResponse]:
     records = TaskService(access, db).list_tasks(current_user=current_user)
-    return [CollectionTaskResponse.model_validate(record) for record in records]
+    return _enrich_responses(records, access)
 
 
 @router.post(
@@ -112,7 +139,7 @@ def create_task(
             detail="The task could not be saved.",
         ) from exc
 
-    return _commit_response(record, db)
+    return _commit_response(record, access, db)
 
 
 @router.patch("/{task_id}", response_model=CollectionTaskResponse)
@@ -160,4 +187,4 @@ def update_task(
             detail="The task could not be saved.",
         ) from exc
 
-    return _commit_response(record, db)
+    return _commit_response(record, access, db)

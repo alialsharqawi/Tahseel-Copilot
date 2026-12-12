@@ -170,7 +170,11 @@ class TenantConfigurationService:
         return record
 
     def list_policy_rules(self) -> list[PolicyRule]:
-        return self._access.list(PolicyRule)
+        records = self._access.list(PolicyRule)
+        return sorted(
+            records,
+            key=lambda rule: (not rule.active, rule.name.lower(), str(rule.id)),
+        )
 
     def create_policy_rule(
         self,

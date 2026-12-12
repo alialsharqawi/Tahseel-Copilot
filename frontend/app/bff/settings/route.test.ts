@@ -80,6 +80,7 @@ describe("Settings BFF routes", () => {
       },
       escalation_trigger_days: [30, 60, 90],
       promise_grace_days: 2,
+      timezone: "Africa/Cairo",
       tone_defaults_by_tier: { strategic: "formal", regular: "friendly" },
     };
 
@@ -102,5 +103,42 @@ describe("Settings BFF routes", () => {
         body: JSON.stringify(payload),
       }),
     );
+  });
+
+  it("PUT /bff/settings rejects invalid timezone and non-integer urgency day windows", async () => {
+    const badTz = new NextRequest("http://localhost:3000/bff/settings", {
+      method: "PUT",
+      headers: {
+        origin: "http://localhost:3000",
+        "x-csrf-token": csrfToken,
+        cookie: `tahseel_access_token=token-1; tahseel_csrf_token=${csrfToken}`,
+      },
+      body: JSON.stringify({ timezone: "  " }),
+    });
+    expect((await PUT(badTz)).status).toBe(400);
+
+    const badUrgency = new NextRequest("http://localhost:3000/bff/settings", {
+      method: "PUT",
+      headers: {
+        origin: "http://localhost:3000",
+        "x-csrf-token": csrfToken,
+        cookie: `tahseel_access_token=token-1; tahseel_csrf_token=${csrfToken}`,
+      },
+      body: JSON.stringify({
+        urgency: {
+          broken_promise_multiplier: 2.0,
+          broken_promise_window_days: 7,
+          escalation_crossing_multiplier: 2.0,
+          escalation_crossing_window_days: 7,
+          upcoming_promise_multiplier: 1.5,
+          upcoming_promise_window_days: 3,
+          no_contact_multiplier: 1.5,
+          follow_up_interval_days: 7.5,
+          default_multiplier: 1.0,
+        },
+      }),
+    });
+    expect((await PUT(badUrgency)).status).toBe(400);
+    expect(mockFetchBackend).not.toHaveBeenCalled();
   });
 });

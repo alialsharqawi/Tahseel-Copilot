@@ -10,10 +10,12 @@ import type { TranslationKey } from "../i18n/dictionaries";
 
 export function CustomerPageFrame({
   title,
+  subtitle,
   children,
   authRequiredMessage = "customers.authRequired",
 }: {
   title: TranslationKey;
+  subtitle?: TranslationKey;
   children: ReactNode;
   authRequiredMessage?: TranslationKey;
 }) {
@@ -49,7 +51,7 @@ export function CustomerPageFrame({
   }
 
   return (
-    <Shell role={user.role} title={title}>
+    <Shell role={user.role} title={title} subtitle={subtitle}>
       {children}
     </Shell>
   );

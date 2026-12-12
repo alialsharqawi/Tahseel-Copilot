@@ -20,7 +20,14 @@ from configuration.service import (
     ConfigurationRecordNotFound,
     TenantConfigurationService,
 )
-from db.models import AuditLog, Document, DocumentChunk, PolicyRule, TenantSettings
+from db.models import (
+    AuditLog,
+    Document,
+    DocumentChunk,
+    PolicyRule,
+    TenantSettings,
+    User,
+)
 from db.session import get_db
 from main import app
 
@@ -802,3 +809,123 @@ def test_policy_rule_patch_rejects_partial_source_reference(
 
     assert response.status_code == 422
     assert access.list(PolicyRule) == []
+
+
+def test_policy_rule_validation_rejects_flat_and_empty_conditions() -> None:
+    with pytest.raises(ValidationError, match="at least one criterion"):
+        PolicyRuleCreate(
+            name="Empty",
+            rule_type="escalation",
+            condition={},
+            outcome={"requires_manager_review": True},
+            source_document_id=uuid4(),
+            source_section="§1.1",
+        )
+    with pytest.raises(ValidationError, match="Unsupported condition field"):
+        PolicyRuleCreate(
+            name="Legacy flat key",
+            rule_type="escalation",
+            condition={"days_overdue_gte": 60},
+            outcome={"requires_manager_review": True},
+            source_document_id=uuid4(),
+            source_section="§1.1",
+        )
+    valid_numeric = PolicyRuleCreate(
+        name="Overdue threshold",
+        rule_type="review_required",
+        condition={"overdue_amount": {"gte": 50000}},
+        outcome={"requires_manager_review": True},
+        source_document_id=uuid4(),
+        source_section="§1.1",
+    )
+    assert valid_numeric.condition == {"overdue_amount": {"gte": 50000}}
+    valid_tier = PolicyRuleCreate(
+        name="Strategic tier",
+        rule_type="review_required",
+        condition={"customer_tier": {"eq": "strategic"}},
+        outcome={"contact_assigned_sales_rep_first": True},
+        source_document_id=uuid4(),
+        source_section="§9.1",
+    )
+    assert valid_tier.condition == {"customer_tier": {"eq": "strategic"}}
+
+
+def test_policy_rule_list_orders_active_first_and_resolves_confirmed_by_name(
+    configuration_client: tuple[
+        TestClient, TenantAccessStub, dict[str, Role], SessionStub, UUID, UUID
+    ],
+) -> None:
+    client, access, _role, _session, user_id, tenant_id = configuration_client
+    confirmer = User(
+        tenant_id=tenant_id,
+        name="Nadia CFO",
+        email="nadia@example.test",
+        password_hash="hashed",
+        role="FINANCE_MANAGER",
+    )
+    confirmer.id = user_id
+    access.records.setdefault(User, {})[user_id] = confirmer
+
+    document = _document(tenant_id)
+    access.records.setdefault(Document, {})[document.id] = document
+    chunk = _chunk(tenant_id, document.id, "§2.1")
+    access.records.setdefault(DocumentChunk, {})[chunk.id] = chunk
+
+    draft_res = client.post(
+        "/api/v1/policy-rules",
+        json={
+            **_policy_payload(document.id).model_dump(mode="json"),
+            "name": "Alpha Draft",
+        },
+    )
+    active_res = client.post(
+        "/api/v1/policy-rules",
+        json={
+            **_policy_payload(document.id).model_dump(mode="json"),
+            "name": "Zeta Active",
+        },
+    )
+    assert draft_res.status_code == 201
+    assert active_res.status_code == 201
+    active_id = active_res.json()["id"]
+
+    confirm_res = client.post(f"/api/v1/policy-rules/{active_id}/confirm")
+    assert confirm_res.status_code == 200
+    assert confirm_res.json()["confirmed_by_name"] == "Nadia CFO"
+
+    listed = client.get("/api/v1/policy-rules")
+    assert listed.status_code == 200
+    rows = listed.json()
+    assert [row["name"] for row in rows] == ["Zeta Active", "Alpha Draft"]
+    assert rows[0]["confirmed_by_name"] == "Nadia CFO"
+    assert rows[1]["confirmed_by_name"] is None
+
+
+def test_settings_api_resolves_updated_by_name_and_preserves_timezone(
+    configuration_client: tuple[
+        TestClient, TenantAccessStub, dict[str, Role], SessionStub, UUID, UUID
+    ],
+) -> None:
+    client, access, _role, _session, user_id, tenant_id = configuration_client
+    actor = User(
+        tenant_id=tenant_id,
+        name="Tariq Owner",
+        email="tariq@example.test",
+        password_hash="hashed",
+        role="OWNER",
+    )
+    actor.id = user_id
+    access.records.setdefault(User, {})[user_id] = actor
+
+    payload = TenantSettingsSchema(timezone="Africa/Cairo").model_dump(mode="json")
+    put_res = client.put("/api/v1/settings", json=payload)
+    assert put_res.status_code == 200
+    put_data = put_res.json()
+    assert put_data["settings"]["timezone"] == "Africa/Cairo"
+    assert put_data["updated_by_name"] == "Tariq Owner"
+
+    get_res = client.get("/api/v1/settings")
+    assert get_res.status_code == 200
+    get_data = get_res.json()
+    assert get_data["settings"]["timezone"] == "Africa/Cairo"
+    assert get_data["updated_by_name"] == "Tariq Owner"

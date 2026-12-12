@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -16,6 +18,101 @@ from pydantic import (
 
 RuleType = Literal["escalation", "grace_period", "limit", "review_required"]
 Tone = Literal["formal", "friendly", "firm"]
+
+_NUMERIC_CONDITION_FIELDS = frozenset(
+    {
+        "days_overdue",
+        "overdue_amount",
+        "total_outstanding",
+        "disputed_outstanding",
+    }
+)
+_NUMERIC_CONDITION_OPERATORS = frozenset({"eq", "ne", "gt", "gte", "lt", "lte"})
+_STRING_CONDITION_FIELDS = frozenset({"customer_tier", "customer_id"})
+_STRING_CONDITION_OPERATORS = frozenset({"eq", "ne", "in"})
+_ALLOWED_CUSTOMER_TIERS = frozenset({"strategic", "regular"})
+
+
+def _validate_numeric_condition_value(
+    field: str, operator: str, value: JsonValue
+) -> None:
+    if isinstance(value, bool):
+        raise ValueError(
+            f"Condition '{field}.{operator}' must be a numeric value, not boolean."
+        )
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"Condition '{field}.{operator}' must be finite.")
+    if not isinstance(value, (int, float, str)):
+        raise ValueError(f"Condition '{field}.{operator}' must be a numeric value.")
+    try:
+        parsed = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError(
+            f"Condition '{field}.{operator}' must be a valid decimal number."
+        ) from exc
+    if not parsed.is_finite():
+        raise ValueError(f"Condition '{field}.{operator}' must be finite.")
+
+
+def _validate_string_condition_value(
+    field: str, operator: str, value: JsonValue
+) -> None:
+    if operator == "in":
+        if not isinstance(value, list) or not value:
+            raise ValueError(
+                f"Condition '{field}.in' must be a non-empty list of strings."
+            )
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError(
+                    f"Condition '{field}.in' values must be non-empty strings."
+                )
+            if field == "customer_tier" and item not in _ALLOWED_CUSTOMER_TIERS:
+                raise ValueError(
+                    f"Condition 'customer_tier.in' contains unsupported tier '{item}'."
+                )
+        return
+
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Condition '{field}.{operator}' must be a non-empty string.")
+    if field == "customer_tier" and value not in _ALLOWED_CUSTOMER_TIERS:
+        raise ValueError(
+            f"Condition 'customer_tier.{operator}' contains unsupported tier '{value}'."
+        )
+
+
+def _validate_rule_condition(condition: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    if not condition:
+        raise ValueError("Rule condition must contain at least one criterion.")
+    allowed_fields = _NUMERIC_CONDITION_FIELDS | _STRING_CONDITION_FIELDS
+    for field, raw_ops in condition.items():
+        if field not in allowed_fields:
+            raise ValueError(f"Unsupported condition field '{field}'.")
+        if not isinstance(raw_ops, dict) or not raw_ops:
+            raise ValueError(
+                f"Condition '{field}' must be a non-empty operator object."
+            )
+        if field in _NUMERIC_CONDITION_FIELDS:
+            for operator, value in raw_ops.items():
+                if operator not in _NUMERIC_CONDITION_OPERATORS:
+                    raise ValueError(
+                        f"Unsupported operator '{operator}' for numeric field '{field}'."
+                    )
+                _validate_numeric_condition_value(field, operator, value)
+        else:
+            for operator, value in raw_ops.items():
+                if operator not in _STRING_CONDITION_OPERATORS:
+                    raise ValueError(
+                        f"Unsupported operator '{operator}' for field '{field}'."
+                    )
+                _validate_string_condition_value(field, operator, value)
+    return condition
+
+
+def _validate_rule_outcome(outcome: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    if not outcome:
+        raise ValueError("Rule outcome must contain at least one key.")
+    return outcome
 
 
 class StrictSchema(BaseModel):
@@ -137,6 +234,16 @@ class PolicyRuleCreate(StrictSchema):
             raise ValueError("Value must not be empty.")
         return normalized
 
+    @field_validator("condition")
+    @classmethod
+    def validate_condition(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        return _validate_rule_condition(value)
+
+    @field_validator("outcome")
+    @classmethod
+    def validate_outcome(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        return _validate_rule_outcome(value)
+
 
 class PolicyRuleUpdate(StrictSchema):
     name: str | None = Field(default=None, min_length=1)
@@ -156,6 +263,24 @@ class PolicyRuleUpdate(StrictSchema):
         if not normalized:
             raise ValueError("Value must not be empty.")
         return normalized
+
+    @field_validator("condition")
+    @classmethod
+    def validate_condition(
+        cls, value: dict[str, JsonValue] | None
+    ) -> dict[str, JsonValue] | None:
+        if value is None:
+            return value
+        return _validate_rule_condition(value)
+
+    @field_validator("outcome")
+    @classmethod
+    def validate_outcome(
+        cls, value: dict[str, JsonValue] | None
+    ) -> dict[str, JsonValue] | None:
+        if value is None:
+            return value
+        return _validate_rule_outcome(value)
 
     @model_validator(mode="after")
     def source_reference_is_updated_together(self) -> PolicyRuleUpdate:
@@ -184,6 +309,7 @@ class PolicyRuleResponse(StrictSchema):
     source_document_id: UUID
     source_section: str
     confirmed_by: UUID | None
+    confirmed_by_name: str | None = None
     confirmed_at: datetime | None
     active: bool
 
@@ -192,4 +318,5 @@ class TenantSettingsResponse(StrictSchema):
     tenant_id: UUID
     settings: TenantSettingsSchema
     updated_by: UUID | None
+    updated_by_name: str | None = None
     updated_at: datetime

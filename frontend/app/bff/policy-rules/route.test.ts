@@ -67,8 +67,8 @@ describe("Policy rules BFF routes", () => {
       body: JSON.stringify({
         name: "Escalate 60+",
         rule_type: "escalation",
-        condition: { days_overdue_gte: 60 },
-        outcome: { action: "ESCALATE_TO_MANAGER" },
+        condition: { days_overdue: { gte: 60 } },
+        outcome: { requires_manager_review: true },
         source_document_id: docId,
         source_section: "§3.1",
       }),

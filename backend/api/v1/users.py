@@ -22,6 +22,12 @@ from db.tenant_access import TenantScopedDataAccess
 
 router = APIRouter(prefix="/users", tags=["users"])
 
+_ROLE_ORDER: dict[str, int] = {
+    Role.OWNER.value: 0,
+    Role.FINANCE_MANAGER.value: 1,
+    Role.COLLECTOR.value: 2,
+}
+
 
 @router.get(
     "",
@@ -49,7 +55,14 @@ def list_users(
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> list[UserResponse]:
     """List users in the Owner's tenant."""
-    users = access.list(User)
+    users = sorted(
+        access.list(User),
+        key=lambda user: (
+            _ROLE_ORDER.get(user.role, 9),
+            user.name.lower(),
+            str(user.id),
+        ),
+    )
     return [UserResponse.model_validate(user) for user in users]
 
 

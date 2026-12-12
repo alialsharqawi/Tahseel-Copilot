@@ -640,3 +640,34 @@ def test_preview_summary_excludes_failed_inline_payment_and_existing_db_invoices
         "payments": 0,
         "outstanding_balance": "1000",
     }
+
+
+def test_suggest_mapping_supports_arabic_headers_across_all_fields():
+    headers = [
+        "اسم العميل",
+        "رقم الفاتورة",
+        "تاريخ الفاتورة",
+        "تاريخ الاستحقاق",
+        "قيمة الفاتورة",
+        "المبلغ المسدد",
+        "تاريخ السداد",
+        "مندوب المبيعات",
+        "شروط السداد",
+        "الهاتف",
+        "البريد الإلكتروني",
+        "الحالة",
+    ]
+    assert suggest_mapping(headers) == {
+        "customer_name": "اسم العميل",
+        "invoice_number": "رقم الفاتورة",
+        "invoice_date": "تاريخ الفاتورة",
+        "due_date": "تاريخ الاستحقاق",
+        "invoice_amount": "قيمة الفاتورة",
+        "paid_amount": "المبلغ المسدد",
+        "payment_date": "تاريخ السداد",
+        "sales_rep": "مندوب المبيعات",
+        "payment_terms": "شروط السداد",
+        "phone": "الهاتف",
+        "email": "البريد الإلكتروني",
+        "status": "الحالة",
+    }

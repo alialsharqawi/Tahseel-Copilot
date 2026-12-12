@@ -417,4 +417,26 @@ describe("import BFF requests", () => {
     ).rejects.toBeInstanceOf(ImportApiError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("preserves optional phone, email, and status target suggestions", () => {
+    const allHeaders = [
+      "Client",
+      "Phone",
+      "Email",
+      "Status",
+    ];
+    expect(
+      getSuggestedImportAssignments(allHeaders, {
+        customer_name: "Client",
+        phone: "Phone",
+        email: "Email",
+        status: "Status",
+      }),
+    ).toEqual({
+      "0": "customer_name",
+      "1": "phone",
+      "2": "email",
+      "3": "status",
+    });
+  });
 });

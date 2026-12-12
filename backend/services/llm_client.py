@@ -165,9 +165,10 @@ class LLMClient:
                 payload: dict[str, Any] = {
                     "model": candidate,
                     "messages": messages,
-                    "usage": {"include": True},
                     **options,
                 }
+                if "openrouter" in self.settings.base_url.lower():
+                    payload["usage"] = {"include": True}
                 if tools is not None:
                     payload["tools"] = tools
                 else:

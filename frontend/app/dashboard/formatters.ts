@@ -1,10 +1,10 @@
 type DecimalString = string;
 
 const compactScales = [
-  { threshold: "1000000000000", shift: 12, suffix: "T" },
-  { threshold: "1000000000", shift: 9, suffix: "B" },
-  { threshold: "1000000", shift: 6, suffix: "M" },
-  { threshold: "1000", shift: 3, suffix: "K" },
+  { threshold: "1000000000000", shift: 12, suffix: "T", arSuffix: "تريليون" },
+  { threshold: "1000000000", shift: 9, suffix: "B", arSuffix: "مليار" },
+  { threshold: "1000000", shift: 6, suffix: "M", arSuffix: "مليون" },
+  { threshold: "1000", shift: 3, suffix: "K", arSuffix: "ألف" },
 ] as const;
 
 function incrementInteger(value: string): string {
@@ -91,10 +91,11 @@ export function formatMoneyCompact(
   }
 
   const effectiveSign = sign === "-" && /[1-9]/.test(scaled) ? "-" : "";
-  const compactAmount = `${effectiveSign}${scaled}${scale?.suffix ?? ""}`;
   if (/[\u0600-\u06FF]/.test(currency)) {
-    return `\u2066${compactAmount}\u2069 ${currency}`;
+    const arUnit = scale ? ` ${scale.arSuffix}` : "";
+    return `\u2066${effectiveSign}${scaled}\u2069${arUnit} ${currency}`;
   }
+  const compactAmount = `${effectiveSign}${scaled}${scale?.suffix ?? ""}`;
   return `${currency} ${compactAmount}`;
 }
 

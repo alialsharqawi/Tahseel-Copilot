@@ -291,6 +291,16 @@ def get_executive_dashboard(
             detail="Forecast data failed validation.",
         ) from exc
 
+    disputed_overdue = sum(
+        (
+            invoice_result.balance
+            for invoice_result in result.invoice_results
+            if invoice_result.balance > _ZERO
+            and invoice_result.disputed
+            and invoice_result.days_overdue is not None
+        ),
+        _ZERO,
+    )
     any_forecast_available = (
         forecast_7.availability == "available"
         or forecast_30.availability == "available"
@@ -307,6 +317,7 @@ def get_executive_dashboard(
             overdue_receivables=result.overdue_amount,
             overdue_ratio=result.overdue_ratio,
             disputed_outstanding=result.disputed_outstanding,
+            disputed_overdue=disputed_overdue,
             adbt_days=result.adbt,
             dso=DashboardDsoResponse(
                 value=result.dso.dso,
@@ -324,6 +335,8 @@ def get_executive_dashboard(
             reason=None if any_forecast_available else "insufficient_history",
             next_7_days=DashboardForecastWindowResponse(
                 availability=forecast_7.availability,
+                window_start=forecast_7.window_start,
+                window_end=forecast_7.window_end,
                 low=forecast_7.low,
                 expected=forecast_7.expected,
                 high=forecast_7.high,
@@ -333,6 +346,8 @@ def get_executive_dashboard(
             ),
             next_30_days=DashboardForecastWindowResponse(
                 availability=forecast_30.availability,
+                window_start=forecast_30.window_start,
+                window_end=forecast_30.window_end,
                 low=forecast_30.low,
                 expected=forecast_30.expected,
                 high=forecast_30.high,

@@ -260,6 +260,9 @@ function installProfileResponses(
         jsonResponse(options.paymentsValue ?? paymentHistory),
       );
     }
+    if (url === `/bff/customers/${customerId}/notes/${note.id}` && init?.method === "DELETE") {
+      return Promise.resolve(jsonResponse({ deleted: true }));
+    }
     if (url === `/bff/customers/${customerId}/notes`) {
       if (init?.method === "POST") {
         if (options.createFailure) {
@@ -362,14 +365,14 @@ describe("customer directory and profile", () => {
     installProfileResponses();
     renderPage("directory");
 
-    const customerLink = await screen.findByRole("link", {
+    const customerLinks = await screen.findAllByRole("link", {
       name: /Northstar Supplies/,
     });
-    expect(customerLink.getAttribute("href")).toBe(`/customers/${customerId}`);
-    expect(screen.getByText("Tier: Strategic")).toBeTruthy();
+    expect(customerLinks[0].getAttribute("href")).toBe(`/customers/${customerId}`);
+    expect(screen.getAllByText("Strategic").length).toBeGreaterThan(0);
   });
 
-  it("renders financial records, risk, promise history, and gated values", async () => {
+  it("renders financial records, risk, promise history, and gated values across workspace tabs", async () => {
     installProfileResponses();
     renderPage();
 
@@ -377,23 +380,34 @@ describe("customer directory and profile", () => {
       await screen.findByRole("heading", { name: "Northstar Supplies" }),
     ).toBeTruthy();
     expect(screen.getByText("Active")).toBeTruthy();
-    expect(screen.getByText("Strategic")).toBeTruthy();
+    expect(screen.getAllByText("Strategic").length).toBeGreaterThan(0);
     expect(screen.getByText("WhatsApp")).toBeTruthy();
     expect(screen.getByText(/^EGP 125/)).toBeTruthy();
-    expect(screen.getAllByText(/EGP\s?750\.00/).length).toBeGreaterThanOrEqual(3);
-    expect(screen.getAllByText("INV-1001")).toHaveLength(4);
-    expect(screen.getByText("Bank transfer")).toBeTruthy();
-    expect(screen.getByText("Human entry")).toBeTruthy();
+    expect(screen.getAllByText(/EGP\s?750\.00/).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("The oldest overdue invoice is 20 days overdue.")).toBeTruthy();
     expect(screen.getByRole("meter", { name: "Days overdue: 12 points" })).toBeTruthy();
     expect(screen.getAllByText("Test Collector").length).toBeGreaterThan(0);
-    expect(screen.getByText("Customer will confirm with finance.")).toBeTruthy();
-    expect(screen.getByText("Pending")).toBeTruthy();
     expect(
       screen.getByRole("link", {
         name: "Check the Collection Queue for this customer's current priority.",
       }).getAttribute("href"),
     ).toBe("/queue");
+
+    // Financials tab
+    fireEvent.click(screen.getByRole("tab", { name: /Invoices & payments/ }));
+    expect(screen.getAllByText("INV-1001").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Bank transfer").length).toBeGreaterThan(0);
+
+    // Activity & promises tab
+    fireEvent.click(screen.getByRole("tab", { name: /Activity & promises/ }));
+    expect(screen.getByText("Human entry")).toBeTruthy();
+    expect(screen.getByText("Customer will confirm with finance.")).toBeTruthy();
+    expect(screen.getByText("Pending")).toBeTruthy();
+    expect(
+      screen.getByLabelText("Details").getAttribute("maxlength"),
+    ).toBe("5000");
+
+    fireEvent.click(screen.getByRole("button", { name: "Promise to pay" }));
     expect(
       screen.getByRole("button", { name: "Save promise" }),
     ).toBeTruthy();
@@ -401,14 +415,15 @@ describe("customer directory and profile", () => {
       `/bff/customers/${customerId}/risk/recalculate`,
       expect.anything(),
     );
-    expect(
-      screen.getByLabelText("Details").getAttribute("maxlength"),
-    ).toBe("5000");
   });
 
   it("records a promise against a selected invoice without client-supplied provenance", async () => {
     installProfileResponses();
     renderPage();
+
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+    fireEvent.click(screen.getByRole("tab", { name: /Activity & promises/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Promise to pay" }));
 
     const formHeading = await screen.findByRole("heading", {
       name: "Record a payment promise",
@@ -489,6 +504,9 @@ describe("customer directory and profile", () => {
     });
     renderPage();
 
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+    fireEvent.click(screen.getByRole("tab", { name: /Invoices & payments/ }));
+
     const invoiceTable = await screen.findByRole("region", {
       name: "Invoices",
     });
@@ -502,6 +520,9 @@ describe("customer directory and profile", () => {
   it("submits a trimmed call result with CSRF and shows the returned memory", async () => {
     installProfileResponses();
     renderPage();
+
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+    fireEvent.click(screen.getByRole("tab", { name: /Activity & promises/ }));
 
     const select = await screen.findByLabelText("Entry type");
     fireEvent.change(select, { target: { value: "call-result" } });
@@ -538,6 +559,9 @@ describe("customer directory and profile", () => {
     });
     renderPage();
 
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+    fireEvent.click(screen.getByRole("tab", { name: /Activity & promises/ }));
+
     const textarea = await screen.findByLabelText("Details");
     fireEvent.change(textarea, { target: { value: "A customer update" } });
     fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
@@ -556,6 +580,9 @@ describe("customer directory and profile", () => {
   it("explains a missing CSRF cookie and does not send the memory write", async () => {
     installProfileResponses();
     renderPage();
+
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+    fireEvent.click(screen.getByRole("tab", { name: /Activity & promises/ }));
 
     const textarea = await screen.findByLabelText("Details");
     document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
@@ -579,6 +606,9 @@ describe("customer directory and profile", () => {
   it("keeps profile actions tabbable and in a predictable keyboard order", async () => {
     installProfileResponses();
     renderPage();
+
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+    fireEvent.click(screen.getByRole("tab", { name: /Activity & promises/ }));
 
     const backLink = await screen.findByRole("link", {
       name: "Back to customers",
@@ -633,7 +663,10 @@ describe("customer directory and profile", () => {
       if (url === `/bff/customers/${customerId}/risk`) {
         return Promise.resolve(jsonResponse(risk));
       }
-      if (url === `/bff/customers/${customerId}/notes`) {
+      if (url === `/bff/customers/${customerId}/notes/${note.id}` && init?.method === "DELETE") {
+      return Promise.resolve(jsonResponse({ deleted: true }));
+    }
+    if (url === `/bff/customers/${customerId}/notes`) {
         return Promise.resolve(jsonResponse([note]));
       }
       if (url === `/bff/customers/${customerId}/call-results`) {
@@ -703,7 +736,10 @@ describe("customer directory and profile", () => {
       if (url === `/bff/customers/${customerId}/risk`) {
         return Promise.resolve(jsonResponse(risk));
       }
-      if (url === `/bff/customers/${customerId}/notes`) {
+      if (url === `/bff/customers/${customerId}/notes/${note.id}` && init?.method === "DELETE") {
+      return Promise.resolve(jsonResponse({ deleted: true }));
+    }
+    if (url === `/bff/customers/${customerId}/notes`) {
         return Promise.resolve(jsonResponse([note]));
       }
       if (url === `/bff/customers/${customerId}/call-results`) {
@@ -715,6 +751,9 @@ describe("customer directory and profile", () => {
       return Promise.reject(new Error(`Unexpected request: ${url}`));
     });
     renderPage();
+
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+    fireEvent.click(screen.getByRole("tab", { name: /Activity & promises/ }));
 
     const textarea = await screen.findByLabelText("Details");
     fireEvent.change(textarea, { target: { value: "Add a note" } });
@@ -753,10 +792,10 @@ describe("customer directory and profile", () => {
     expect(
       screen.getByRole("heading", { name: "ملف العميل" }),
     ).toBeTruthy();
-    expect(screen.getByText("استراتيجي")).toBeTruthy();
+    expect(screen.getAllByText("استراتيجي").length).toBeGreaterThan(0);
     expect(screen.getByText("نشط")).toBeTruthy();
     expect(screen.getByText("واتساب")).toBeTruthy();
-    expect(screen.getAllByText("الفاتورة")).toHaveLength(5);
+    fireEvent.click(screen.getByRole("tab", { name: /الفواتير والمدفوعات/ }));
     expect(screen.getByText("طريقة السداد")).toBeTruthy();
     expect(
       screen
@@ -859,7 +898,8 @@ describe("customer directory and profile", () => {
     ).toBeTruthy();
     expect(screen.getByText("Saved score")).toBeTruthy();
 
-    // Inline dispute & clear dispute
+    // Inline dispute & clear dispute (on Financials tab)
+    fireEvent.click(screen.getByRole("tab", { name: /Invoices & payments/ }));
     fireEvent.click(screen.getByRole("button", { name: "Dispute" }));
     fireEvent.change(screen.getByLabelText("Dispute reason"), {
       target: { value: "Wrong quantity billed" },
@@ -871,7 +911,19 @@ describe("customer directory and profile", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear dispute" }));
     expect(await screen.findByText("Invoice dispute cleared.")).toBeTruthy();
 
-    // Edit customer
+    // Manager soft delete on Activity tab
+    fireEvent.click(screen.getByRole("tab", { name: /Activity & promises/ }));
+    const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
+    fireEvent.click(deleteButtons[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/bff/customers/${customerId}/notes/${note.id}`,
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
+
+    // Edit customer (header button switches back to Overview tab automatically)
     fireEvent.click(screen.getByRole("button", { name: "Edit customer" }));
     fireEvent.change(screen.getByLabelText("Payment terms"), {
       target: { value: "Net 60" },
@@ -909,6 +961,9 @@ describe("customer directory and profile", () => {
     });
     renderPage();
 
+    await screen.findByRole("heading", { name: "Northstar Supplies" });
+    fireEvent.click(screen.getByRole("tab", { name: /Invoices & payments/ }));
+
     const invoicesRegion = await screen.findByRole("region", {
       name: "Invoices",
     });
@@ -920,11 +975,11 @@ describe("customer directory and profile", () => {
     expect(screen.getByText("Showing 21–24 of 24")).toBeTruthy();
     expect(within(invoicesRegion).getByText("INV-2021")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Disputed" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Disputed/ }));
     expect(within(invoicesRegion).getByText("INV-2002")).toBeTruthy();
     expect(within(invoicesRegion).queryByText("INV-2001")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Paid" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Paid/ }));
     expect(within(invoicesRegion).getByText("INV-2001")).toBeTruthy();
     expect(within(invoicesRegion).queryByText("INV-2002")).toBeNull();
   });
