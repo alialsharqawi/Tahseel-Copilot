@@ -361,6 +361,12 @@ EXPECTED_TENANT_FOREIGN_KEYS = {
         "invoices",
         ("tenant_id", "id"),
     ),
+    "fk_payments_tenant_customer_invoice_invoices": (
+        "payments",
+        ("tenant_id", "customer_id", "invoice_id"),
+        "invoices",
+        ("tenant_id", "customer_id", "id"),
+    ),
     "fk_promises_to_pay_tenant_customer_customers": (
         "promises_to_pay",
         ("tenant_id", "customer_id"),
@@ -372,6 +378,12 @@ EXPECTED_TENANT_FOREIGN_KEYS = {
         ("tenant_id", "invoice_id"),
         "invoices",
         ("tenant_id", "id"),
+    ),
+    "fk_promises_to_pay_tenant_customer_invoice_invoices": (
+        "promises_to_pay",
+        ("tenant_id", "customer_id", "invoice_id"),
+        "invoices",
+        ("tenant_id", "customer_id", "id"),
     ),
     "fk_promises_to_pay_tenant_recorded_by_users": (
         "promises_to_pay",
@@ -576,12 +588,39 @@ EXPECTED_ENUMS = {
     "risk_scores": {"level": ("LOW", "MEDIUM", "HIGH", "CRITICAL")},
 }
 
+EXPECTED_VALUE_CHECKS = {
+    "invoices": {
+        "ck_invoices_amount_positive": "amount > 0",
+        "ck_invoices_paid_amount_non_negative": "paid_amount >= 0",
+        "ck_invoices_due_date_on_or_after_invoice_date": "due_date >= invoice_date",
+    },
+    "payments": {
+        "ck_payments_amount_positive": "amount > 0",
+    },
+    "promises_to_pay": {
+        "ck_promises_to_pay_promised_amount_positive": "promised_amount > 0",
+    },
+    "risk_scores": {
+        "ck_risk_scores_score_range": "score >= 0 AND score <= 100",
+    },
+}
+
 EXPECTED_INDEXES = {
     "users": {"uq_users_tenant_lower_email": ("tenant_id", "email")},
+    "customers": {
+        "ix_customers_tenant_assigned_collector": ("tenant_id", "assigned_collector")
+    },
     "invoices": {
         "ix_invoices_tenant_customer_due": ("tenant_id", "customer_id", "due_date")
     },
-    "payments": {"ix_payments_tenant_invoice": ("tenant_id", "invoice_id")},
+    "payments": {
+        "ix_payments_tenant_invoice": ("tenant_id", "invoice_id"),
+        "ix_payments_tenant_customer_date": (
+            "tenant_id",
+            "customer_id",
+            "payment_date",
+        ),
+    },
     "promises_to_pay": {
         "ix_promises_to_pay_tenant_customer_deleted": (
             "tenant_id",
@@ -593,14 +632,70 @@ EXPECTED_INDEXES = {
             "invoice_id",
         ),
     },
-    "customer_notes": {"ix_customer_notes_tenant_id": ("tenant_id",)},
-    "document_chunks": {"ix_document_chunks_tenant_id": ("tenant_id",)},
+    "risk_scores": {
+        "ix_risk_scores_tenant_customer_calculated": (
+            "tenant_id",
+            "customer_id",
+            "calculated_at",
+        )
+    },
+    "customer_notes": {
+        "ix_customer_notes_tenant_id": ("tenant_id",),
+        "ix_customer_notes_tenant_customer_deleted_created": (
+            "tenant_id",
+            "customer_id",
+            "deleted_at",
+            "created_at",
+        ),
+    },
+    "agent_runs": {"ix_agent_runs_tenant_created": ("tenant_id", "created_at")},
+    "recommendations": {
+        "ix_recommendations_tenant_customer_created": (
+            "tenant_id",
+            "customer_id",
+            "created_at",
+        )
+    },
+    "draft_versions": {
+        "ix_draft_versions_tenant_recommendation_created": (
+            "tenant_id",
+            "recommendation_id",
+            "created_at",
+        )
+    },
+    "document_chunks": {
+        "ix_document_chunks_tenant_id": ("tenant_id",),
+        "ix_document_chunks_tenant_document": ("tenant_id", "document_id"),
+    },
+    "policy_rules": {"ix_policy_rules_tenant_active": ("tenant_id", "active")},
+    "conversations": {
+        "ix_conversations_tenant_user_customer_created": (
+            "tenant_id",
+            "user_id",
+            "customer_id",
+            "created_at",
+        )
+    },
+    "messages": {
+        "ix_messages_tenant_conversation_created": (
+            "tenant_id",
+            "conversation_id",
+            "created_at",
+        )
+    },
     "collection_tasks": {
         "uq_collection_tasks_tenant_recommendation_pending": (
             "tenant_id",
             "recommendation_id",
-        )
+        ),
+        "ix_collection_tasks_tenant_created": ("tenant_id", "created_at"),
+        "ix_collection_tasks_tenant_assigned_created": (
+            "tenant_id",
+            "assigned_to",
+            "created_at",
+        ),
     },
+    "audit_logs": {"ix_audit_logs_tenant_created": ("tenant_id", "created_at")},
 }
 
 EXPECTED_NULLABLE_COLUMNS = {
@@ -869,17 +964,22 @@ def test_documented_types_are_used() -> None:
 
 
 def test_documented_enum_checks_indexes_and_unique_constraint() -> None:
-    for table_name, expected_columns in EXPECTED_ENUMS.items():
+    all_checked_tables = set(EXPECTED_ENUMS) | set(EXPECTED_VALUE_CHECKS)
+    for table_name in all_checked_tables:
         checks = {
             constraint.name: constraint
             for constraint in Base.metadata.tables[table_name].constraints
             if isinstance(constraint, CheckConstraint)
         }
-        assert len(checks) == len(expected_columns)
-        for column_name, values in expected_columns.items():
+        expected_enums = EXPECTED_ENUMS.get(table_name, {})
+        expected_values = EXPECTED_VALUE_CHECKS.get(table_name, {})
+        assert len(checks) == len(expected_enums) + len(expected_values)
+        for column_name, values in expected_enums.items():
             check = checks[f"ck_{table_name}_{column_name}_allowed_values"]
             allowed_values = ", ".join(f"'{value}'" for value in values)
             assert check.sqltext.text == f"{column_name} IN ({allowed_values})"
+        for constraint_name, expression in expected_values.items():
+            assert checks[constraint_name].sqltext.text == expression
 
     for table_name, expected_indexes in EXPECTED_INDEXES.items():
         actual_indexes = {
@@ -916,6 +1016,7 @@ def test_documented_enum_checks_indexes_and_unique_constraint() -> None:
     assert invoice_unique_constraints == {
         "uq_invoices_tenant_invoice_number": ("tenant_id", "invoice_number"),
         "uq_invoices_tenant_id": ("tenant_id", "id"),
+        "uq_invoices_tenant_customer_id": ("tenant_id", "customer_id", "id"),
     }
     for table_name, constraint_name in (
         ("users", "uq_users_tenant_id"),
@@ -977,12 +1078,16 @@ def test_initial_migration_renders_all_tables_and_unbounded_vectors() -> None:
         for column_name in expected_constraints:
             constraint_name = f"ck_{table_name}_{column_name}_allowed_values"
             assert f"CONSTRAINT {constraint_name}" in result.stdout
+    for expected_values in EXPECTED_VALUE_CHECKS.values():
+        for constraint_name in expected_values:
+            assert f"CONSTRAINT {constraint_name}" in result.stdout
     for constraint_name in EXPECTED_TENANT_FOREIGN_KEYS:
         assert f"CONSTRAINT {constraint_name}" in result.stdout
     for constraint_name in (
         "uq_users_tenant_id",
         "uq_customers_tenant_id",
         "uq_invoices_tenant_id",
+        "uq_invoices_tenant_customer_id",
         "uq_agent_runs_tenant_id",
         "uq_recommendations_tenant_id",
         "uq_conversations_tenant_id",
@@ -1170,6 +1275,114 @@ def test_customer_memory_migration_refuses_existing_active_duplicates() -> None:
 
     connection.execute.return_value.first.return_value = None
     migration._assert_no_active_duplicate_promises(connection)
+
+
+def test_migration_0010_upgrade_and_downgrade_sql() -> None:
+    environment = os.environ.copy()
+    environment["DATABASE_URL"] = (
+        "postgresql+psycopg://postgres:postgres@localhost:5432/tahseel"
+    )
+    upgrade = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "upgrade",
+            "0009_audit_append_only:0010_integrity_checks_indexes",
+            "--sql",
+        ],
+        cwd=BACKEND_DIR,
+        env=environment,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert upgrade.returncode == 0, upgrade.stderr
+    assert "CONSTRAINT uq_invoices_tenant_customer_id UNIQUE" in upgrade.stdout
+    assert "CONSTRAINT fk_payments_tenant_customer_invoice_invoices" in upgrade.stdout
+    assert (
+        "CONSTRAINT fk_promises_to_pay_tenant_customer_invoice_invoices"
+        in upgrade.stdout
+    )
+    for expected_values in EXPECTED_VALUE_CHECKS.values():
+        for constraint_name in expected_values:
+            assert f"CONSTRAINT {constraint_name}" in upgrade.stdout
+    for index_name in (
+        "ix_customers_tenant_assigned_collector",
+        "ix_payments_tenant_customer_date",
+        "ix_risk_scores_tenant_customer_calculated",
+        "ix_customer_notes_tenant_customer_deleted_created",
+        "ix_recommendations_tenant_customer_created",
+        "ix_draft_versions_tenant_recommendation_created",
+        "ix_collection_tasks_tenant_created",
+        "ix_collection_tasks_tenant_assigned_created",
+        "ix_conversations_tenant_user_customer_created",
+        "ix_messages_tenant_conversation_created",
+        "ix_document_chunks_tenant_document",
+        "ix_policy_rules_tenant_active",
+        "ix_audit_logs_tenant_created",
+        "ix_agent_runs_tenant_created",
+    ):
+        assert f"CREATE INDEX {index_name}" in upgrade.stdout
+
+    downgrade = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "downgrade",
+            "0010_integrity_checks_indexes:0009_audit_append_only",
+            "--sql",
+        ],
+        cwd=BACKEND_DIR,
+        env=environment,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert downgrade.returncode == 0, downgrade.stderr
+    assert "DROP INDEX ix_audit_logs_tenant_created" in downgrade.stdout
+    assert "DROP CONSTRAINT ck_invoices_amount_positive" in downgrade.stdout
+    assert "DROP CONSTRAINT ck_risk_scores_score_range" in downgrade.stdout
+    assert (
+        "DROP CONSTRAINT fk_promises_to_pay_tenant_customer_invoice_invoices"
+        in downgrade.stdout
+    )
+    assert (
+        "DROP CONSTRAINT fk_payments_tenant_customer_invoice_invoices"
+        in downgrade.stdout
+    )
+    assert "DROP CONSTRAINT uq_invoices_tenant_customer_id" in downgrade.stdout
+
+
+def test_migration_0010_refuses_mismatched_invoice_customers() -> None:
+    migration_path = (
+        BACKEND_DIR / "alembic" / "versions" / "0010_integrity_checks_and_indexes.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "integrity_checks_and_indexes_migration",
+        migration_path,
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    connection = Mock()
+    connection.execute.return_value.first.side_effect = [
+        ("tenant", "payment", "cust-2", "cust-1"),
+    ]
+    with pytest.raises(RuntimeError, match="payments contains rows"):
+        migration._assert_no_mismatched_invoice_customers(connection)
+
+    connection.execute.return_value.first.side_effect = [
+        None,
+        ("tenant", "promise", "cust-2", "cust-1"),
+    ]
+    with pytest.raises(RuntimeError, match="promises_to_pay contains rows"):
+        migration._assert_no_mismatched_invoice_customers(connection)
+
+    connection.execute.return_value.first.side_effect = [None, None]
+    migration._assert_no_mismatched_invoice_customers(connection)
 
 
 @pytest.mark.skipif(

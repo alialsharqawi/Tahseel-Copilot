@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal, Protocol, cast
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from configuration.schemas import TenantSettingsSchema
 from core.forecast import PromiseInput as ForecastPromiseInput
@@ -33,6 +34,11 @@ IntegrityReason = Literal[
 class PaymentLike(Protocol):
     payment_date: date
     amount: Decimal
+
+
+class PromiseLike(Protocol):
+    promised_amount: Decimal
+    promise_date: date
 
 
 class FinancialDataIntegrityError(ValueError):
@@ -85,6 +91,21 @@ class LoadedFinancialData:
 def utc_today() -> date:
     """Return the canonical UTC calendar date used as endpoint default clock."""
     return datetime.now(timezone.utc).date()
+
+
+def to_calendar_date(value: datetime, tz_name: str = "UTC") -> date:
+    """Convert a datetime to a calendar date in the given IANA timezone (default UTC)."""
+    if value.tzinfo is not None:
+        return value.astimezone(ZoneInfo(tz_name)).date()
+    return value.date()
+
+
+def tenant_today(settings: TenantSettingsSchema | None = None) -> date:
+    """Return today's calendar date in the tenant's configured timezone (default UTC)."""
+    tz_name = settings.timezone if settings is not None else "UTC"
+    if tz_name == "UTC":
+        return utc_today()
+    return datetime.now(ZoneInfo(tz_name)).date()
 
 
 def load_tenant_settings(
@@ -158,6 +179,99 @@ def derive_promise_status_as_of(
     return "broken", deadline
 
 
+def _promise_sort_timestamp(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def derive_invoice_promises_as_of(
+    *,
+    promises: Sequence[PromiseLike],
+    payments: Iterable[PaymentLike],
+    grace_days: int,
+    reference_date: date,
+    invoice_date: date | None = None,
+    tz_name: str = "UTC",
+) -> dict[int, tuple[PromiseStatus, date | None]]:
+    """Derive statuses for all promises on one invoice without double-counting payments.
+
+    Promises are evaluated chronologically by (promise_date, created_at, id).
+    Each payment's amount is tracked as a remaining unallocated balance so a
+    payment (or partial payment) applied toward an earlier promise cannot be
+    reused to mark a later promise on the same invoice as kept.
+
+    Returns a mapping keyed by ``id(promise)`` to ``(status, resolved_date)``.
+    """
+    if not promises:
+        return {}
+
+    ordered_payments = sorted(
+        list(payments),
+        key=lambda payment: payment.payment_date,
+    )
+    remaining_amounts = [payment.amount for payment in ordered_payments]
+
+    indexed_promises = sorted(
+        enumerate(promises),
+        key=lambda pair: (
+            pair[1].promise_date,
+            _promise_sort_timestamp(getattr(pair[1], "created_at", None)),
+            str(getattr(pair[1], "id", "")),
+            pair[0],
+        ),
+    )
+
+    results: dict[int, tuple[PromiseStatus, date | None]] = {}
+    for _, promise in indexed_promises:
+        try:
+            deadline = promise.promise_date + timedelta(days=grace_days)
+        except OverflowError as exc:
+            raise ValueError("Promise date is out of supported range.") from exc
+
+        created_at = getattr(promise, "created_at", None)
+        created_date = (
+            to_calendar_date(created_at, tz_name) if created_at is not None else None
+        )
+        if created_date is not None:
+            if created_date <= promise.promise_date:
+                min_payment_date = created_date
+            else:
+                min_payment_date = invoice_date
+        else:
+            min_payment_date = invoice_date
+
+        max_payment_date = min(deadline, reference_date)
+        cumulative = Decimal("0.00")
+        kept_date: date | None = None
+        for idx, payment in enumerate(ordered_payments):
+            if payment.payment_date > max_payment_date:
+                break
+            if min_payment_date is not None and payment.payment_date < min_payment_date:
+                continue
+            available = remaining_amounts[idx]
+            if available <= ZERO:
+                continue
+            needed = promise.promised_amount - cumulative
+            take = available if available <= needed else needed
+            remaining_amounts[idx] = available - take
+            cumulative += take
+            if cumulative >= promise.promised_amount:
+                kept_date = payment.payment_date
+                break
+
+        if kept_date is not None:
+            results[id(promise)] = ("kept", kept_date)
+        elif reference_date <= deadline:
+            results[id(promise)] = ("pending", None)
+        else:
+            results[id(promise)] = ("broken", deadline)
+
+    return results
+
+
 def build_financial_data(
     *,
     invoices: Sequence[Invoice],
@@ -165,6 +279,7 @@ def build_financial_data(
     promises: Sequence[PromiseToPay],
     report_date: date,
     grace_days: int = 2,
+    tz_name: str = "UTC",
 ) -> LoadedFinancialData:
     """Apply canonical D45 cutoffs, integrity checks, and as-of promise derivation."""
     all_invoices = tuple(invoices)
@@ -225,15 +340,13 @@ def build_financial_data(
         )
 
     eligible_promises_list: list[PromiseToPay] = []
-    derived_promises_list: list[DerivedPromiseRecord] = []
-    forecast_promise_inputs_list: list[ForecastPromiseInput] = []
-    risk_promise_inputs_mut: dict[UUID, list[RiskPromiseInput]] = {}
-    promises_by_customer_mut: dict[UUID, list[PromiseToPay]] = {}
-    derived_promises_by_customer_mut: dict[UUID, list[DerivedPromiseRecord]] = {}
-
+    eligible_promise_invoices: list[tuple[PromiseToPay, Invoice]] = []
+    promises_by_invoice_mut: dict[UUID, list[PromiseToPay]] = {}
     for promise in promises:
         created_at = getattr(promise, "created_at", None)
-        created_date = created_at.date() if created_at is not None else None
+        created_date = (
+            to_calendar_date(created_at, tz_name) if created_at is not None else None
+        )
         # D45 cutoff: skip future-created promises BEFORE relationship checks.
         if created_date is not None and created_date > report_date:
             continue
@@ -251,24 +364,38 @@ def build_financial_data(
                 "promise_customer_mismatch",
                 "A promise's customer does not match its linked invoice.",
             )
+        eligible_promises_list.append(promise)
+        eligible_promise_invoices.append((promise, invoice))
+        promises_by_invoice_mut.setdefault(invoice.id, []).append(promise)
 
-        invoice_payments = payments_by_invoice_mut.get(invoice.id, ())
-        derived_status, resolved_date = derive_promise_status_as_of(
-            promised_amount=promise.promised_amount,
-            promise_date=promise.promise_date,
-            payments=invoice_payments,
-            grace_days=grace_days,
-            reference_date=report_date,
-            promise_created_date=created_date,
-            invoice_date=invoice.invoice_date,
+    derived_by_promise_obj: dict[int, tuple[PromiseStatus, date | None]] = {}
+    for inv_id, inv_promises in promises_by_invoice_mut.items():
+        invoice = invoice_by_id[inv_id]
+        derived_by_promise_obj.update(
+            derive_invoice_promises_as_of(
+                promises=inv_promises,
+                payments=payments_by_invoice_mut.get(inv_id, ()),
+                grace_days=grace_days,
+                reference_date=report_date,
+                invoice_date=invoice.invoice_date,
+                tz_name=tz_name,
+            )
         )
+
+    derived_promises_list: list[DerivedPromiseRecord] = []
+    forecast_promise_inputs_list: list[ForecastPromiseInput] = []
+    risk_promise_inputs_mut: dict[UUID, list[RiskPromiseInput]] = {}
+    promises_by_customer_mut: dict[UUID, list[PromiseToPay]] = {}
+    derived_promises_by_customer_mut: dict[UUID, list[DerivedPromiseRecord]] = {}
+
+    for promise, invoice in eligible_promise_invoices:
+        derived_status, resolved_date = derived_by_promise_obj[id(promise)]
         derived = DerivedPromiseRecord(
             promise=promise,
             invoice=invoice,
             status=derived_status,
             resolved_date=resolved_date,
         )
-        eligible_promises_list.append(promise)
         derived_promises_list.append(derived)
         promises_by_customer_mut.setdefault(promise.customer_id, []).append(promise)
         derived_promises_by_customer_mut.setdefault(promise.customer_id, []).append(
@@ -335,18 +462,21 @@ def load_financial_data(
     settings: TenantSettingsSchema | None = None,
 ) -> LoadedFinancialData:
     """Load tenant- or customer-scoped invoices, payments, and promises in O(1) queries."""
+    loaded_settings = settings
+    if loaded_settings is None and (grace_days is None and include_promises):
+        loaded_settings = load_tenant_settings(access, fallback_default=True)
+
     resolved_grace_days: int
     if grace_days is not None:
         resolved_grace_days = grace_days
-    elif settings is not None:
-        resolved_grace_days = settings.promise_grace_days
-    elif include_promises:
-        resolved_grace_days = load_tenant_settings(
-            access,
-            fallback_default=True,
-        ).promise_grace_days
+    elif loaded_settings is not None:
+        resolved_grace_days = loaded_settings.promise_grace_days
     else:
         resolved_grace_days = 2
+
+    resolved_tz_name = (
+        loaded_settings.timezone if loaded_settings is not None else "UTC"
+    )
 
     if customer_ids is not None:
         unique_ids = list(dict.fromkeys(customer_ids))
@@ -357,6 +487,7 @@ def load_financial_data(
                 promises=(),
                 report_date=report_date,
                 grace_days=resolved_grace_days,
+                tz_name=resolved_tz_name,
             )
         if len(unique_ids) == 1:
             cid = unique_ids[0]
@@ -386,6 +517,7 @@ def load_financial_data(
         promises=promises,
         report_date=report_date,
         grace_days=resolved_grace_days,
+        tz_name=resolved_tz_name,
     )
 
 

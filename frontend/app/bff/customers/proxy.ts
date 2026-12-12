@@ -64,7 +64,7 @@ export async function proxyCustomerRequest(
   path: string,
   method: "GET" | "POST",
   body?: string,
-  options: { csrfValidated?: boolean } = {},
+  options: { csrfValidated?: boolean; timeoutMs?: number } = {},
 ): Promise<NextResponse> {
   if (method === "POST" && !options.csrfValidated && !hasValidCsrfToken(request)) {
     return csrfInvalidResponse();
@@ -85,6 +85,7 @@ export async function proxyCustomerRequest(
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(body === undefined ? {} : { body }),
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
   } catch {
     return errorResponse("Customer service unavailable", 503);

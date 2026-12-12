@@ -90,11 +90,11 @@ References are by file and section name, not by number.
 | Required item | Source material we already have | Status |
 |---|---|---|
 | Project Planning & Management | `Final_Concept` (goals, scope, tiers), `Decision_Log` (decisions, cut order, D40/D41), `Business_Strength` (business risks), `PRD` (KPIs; its old 8-week plan is superseded) | Done: `docs/lms/parts/01_Project_Planning_and_Management.md` (15 December 2026 plan, owners, gates) |
-| Literature Review | `Business_Strength` (problem evidence, competitive landscape, sources) | Needs expanding: more solutions, strengths and weaknesses, a comparison, and the sources |
-| Requirements Gathering and Stakeholder Analysis | `Business_Strength` (stakeholder analysis), `PRD` (user stories, acceptance criteria, API), `Final_Concept` (scope tiers) | The material exists; it needs formatting as functional and quality requirements |
-| System Architecture | `Final_Concept` (architecture), `Technical_Strength` (pipeline vs agent, ADRs, security), `Adaptability_Strategy` | Needs a drawn diagram |
-| Database Design | `PRD` (data model, field level) and `Final_Concept` (data model) | Needs an ERD |
-| UI/UX Design | `Final_Concept` (demo flow), `Decision_Log` (D14) | Needs wireframes in Arabic and English |
-| GitHub (source code) | none | No code yet; the repository is `Tahseel-Copilot` (D26 as amended) |
-| Presentation PDF and demo video | `Final_Pitch` | Skeleton ready; needs real numbers and screenshots |
+| Literature Review | `Business_Strength` (problem evidence, competitive landscape, sources) | Done: `docs/lms/parts/02_Literature_Review.md` (included in `Tahseel_Project_Documentation_v1.pdf`) |
+| Requirements Gathering and Stakeholder Analysis | `Business_Strength` (stakeholder analysis), `PRD` (user stories, acceptance criteria, API), `Final_Concept` (scope tiers) | Done: `docs/lms/parts/03_Requirements_and_Stakeholders.md` + `docs/diagrams/stakeholder_map.png` |
+| System Architecture | `Final_Concept` (architecture), `Technical_Strength` (pipeline vs agent, ADRs, security), `Adaptability_Strategy` | Done: `docs/lms/parts/04_System_Architecture.md` + architecture diagrams in `docs/diagrams/` |
+| Database Design | `PRD` (data model, field level) and `Final_Concept` (data model) | Done: `docs/lms/parts/05_Database_Design.md` + `docs/diagrams/erd.dot` (synced through migration `0010`) |
+| UI/UX Design | `Final_Concept` (demo flow), `Decision_Log` (D14) | Done: `docs/lms/parts/06_UI_UX_Design.md` + bilingual EN/AR wireframes in `docs/diagrams/` |
+| GitHub (source code) | `backend/`, `frontend/`, `evals/`, `deploy/`, `compose.yaml` | Built on `Tahseel-Copilot` (PRs `#111–#139`; 10 Alembic migrations, 933 backend tests, 386 frontend tests; D26) |
+| Presentation PDF and demo video | `Final_Pitch` | Skeleton ready; 4 defense-week tasks remain (`#57`, `#59`, `#8`, `#60`) |
 | Project name and repository link | `Decision_Log` (D26) | `Tahseel-Copilot` (D26 amended 9 Dec 2026: product renamed) |

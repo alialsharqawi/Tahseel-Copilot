@@ -16,22 +16,22 @@ Tahseel reads the receivables data, scores each customer's risk and explains the
 
 ## Status
 
-As of **7 December 2026**, the core platform and security/evaluation foundation are merged on `main` through PRs `#111–#137`, `#135`, and `#136`, with PR `#130` (`T-070` evaluation harness) reconciled and closing `#51`. **Only 4 defense-week tasks remain open** (`#57` / `T-071` live ablation, `#59` / `T-073` 12-step demo rehearsal, `#8` / `T-092` presentation slides PDF, and `#60` / `T-093` recorded demo video) ahead of the final defense on **Tuesday, 15 December 2026** (Decision Log, D40). All demo data is synthetic; no real customers or live external sending exist (D27). For detailed verification counts and task tracking, see [`PROJECT_STATUS.md`](./PROJECT_STATUS.md).
+As of **12 December 2026**, the core platform, security/evaluation foundation, product rename (`Tahseel-Copilot`, PR `#138`), and data/calculation/pipeline/database hardening (`0010_integrity_checks_indexes`, PR `#139`) are built on top of merged PRs `#111–#138`, with PR `#130` (`T-070` evaluation harness) reconciled and closing `#51`. **Only 4 defense-week tasks remain open** (`#57` / `T-071` live ablation, `#59` / `T-073` 12-step demo rehearsal, `#8` / `T-092` presentation slides PDF, and `#60` / `T-093` recorded demo video) ahead of the final defense on **Tuesday, 15 December 2026** (Decision Log, D40). All demo data is synthetic; no real customers or live external sending exist (D27). For detailed verification counts and task tracking, see [`PROJECT_STATUS.md`](./PROJECT_STATUS.md).
 
 ## What Is Built (Implemented Platform)
 
 - **Bilingual EN/AR (RTL) Mobile-Responsive Web App (9 top-level routes + customer sub-routes):**
   - Modernized **Sign In** (`/`) with show/hide password toggle, HttpOnly-cookie BFF session auth, CSRF protection, and role-based landing routes.
   - **Executive Dashboard** (`/dashboard`, Owner & Finance Manager) with report-date/period filters, SVG Aging & Expected Cash (`7d`/`30d`) charts, live High-Risk Exposure (`HIGH` + `CRITICAL`), Risk Distribution, ADBT/DSO, Top Overdue Accounts, and Receivables Health Report (`GET /api/v1/receivables/health-report`).
-  - **Collection Queue** (`/queue`) ranking overdue non-disputed accounts with urgency multipliers, localized reasons, and suggested actions.
-  - **Customers Directory & Profile** (`/customers`, `/customers/[customerId]`, `/customers/recall`) with unified multi-turn **Customer Copilot** chat, **AI Recommendation & Arabic Draft** generation/approve/edit/reject panel, live explainable risk scoring (`is_live=True` fallback), collector notes/promises/call outcomes, invoice dispute toggling, audited customer profile editing, and cited semantic note recall.
-  - **Disputed Invoices** (`/disputed-invoices`), **4-Step CSV/Excel Import** (`/import`, optional separate payments file, Egyptian normalization, server-side staging, opt-in LLM-assisted column mapping), **Policies & Rules** (`/policies`, upload & list policy docs + manager-confirmed rules), **Settings & Owner User Management** (`/settings`), and **Live Audit Log** (`/audit`, backed by `GET /api/v1/audit-logs` with `action`/`entity_type`/`limit` filters and resolved actor names).
+  - **Collection Queue** (`/queue`) ranking overdue non-disputed accounts with urgency multipliers, localized reasons, suggested actions, and display-only `credit_balance` visibility.
+  - **Customers Directory & Profile** (`/customers`, `/customers/[customerId]`, `/customers/recall`) with unified multi-turn **Customer Copilot** chat, **AI Recommendation & Arabic Draft** generation/approve/edit/reject panel (with 60s/90s BFF timeouts and 120s pending-recommendation deduplication), live explainable risk scoring (`is_live=True` fallback), collector notes/promises/call outcomes, invoice dispute toggling, per-invoice/customer `credit_balance` display, audited customer profile editing, and cited semantic note recall.
+  - **Disputed Invoices** (`/disputed-invoices`), **4-Step CSV/Excel Import** (`/import`, optional separate payments file, Egyptian & Arabic orthographic customer-name normalization, server-side staging with PII-purging replay protection, audited `data_import.confirm`, opt-in LLM-assisted column mapping), **Policies & Rules** (`/policies`, upload & list policy docs + manager-confirmed rules), **Settings & Owner User Management** (`/settings`), and **Live Audit Log** (`/audit`, backed by `GET /api/v1/audit-logs` with `action`/`entity_type`/`limit` filters and resolved actor names).
 - **Deterministic Engines, Execution Gate & Guardrails:**
-  - Exact `Decimal` receivables, aging, ADBT/DSO, explainable risk (`0–100`), priority queue, and cash forecast (`Over 90` cohort fallback with `"low"` confidence cap; `financial_loader.py` shared single source of truth).
-  - Reschedulable payment promises (`0008_promise_pending_unique`), `POST /api/v1/tasks` approval-gated task creation (`require_approved_recommendation`, `GET`/`PATCH /api/v1/tasks`), and database-enforced append-only `audit_logs` via the least-privilege `tahseel_app` role (`0009_audit_append_only`).
+  - Exact `Decimal` receivables, aging, ADBT/DSO (exact `period_start - 1` Opening AR across API and agent tools), explainable risk (`0–100`), priority queue, cash forecast (`Over 90` cohort fallback with `"low"` confidence cap; `financial_loader.py` shared single source of truth), optional IANA `tenant_settings.timezone` (`UTC` default), sequential non-double-counted multi-promise derivation, and display-only `credit_balance` visibility.
+  - Reschedulable payment promises (`0008_promise_pending_unique`), `POST /api/v1/tasks` approval-gated task creation (`require_approved_recommendation`, `GET`/`PATCH /api/v1/tasks`), database-enforced append-only `audit_logs` via the least-privilege `tahseel_app` role (`0009_audit_append_only`), and database-level financial integrity constraints + composite tenant indexes (`0010_integrity_checks_indexes`: customer-match 3-column FKs on `payments`/`promises_to_pay`, 6 numeric/date `CHECK` constraints, and 14 composite B-tree indexes).
   - **FR-24** deterministic EN/AR prohibited-phrase compliance scanner, approval-time dispute guard, and **FR-29** `reminder_cap` enforcement with audited Manager/Owner-only `OVERRIDE_REMINDER_CAP`.
 - **AI, Bilingual RAG & Safety Boundaries:**
-  - Calibrated `intfloat/multilingual-e5-small` embeddings (`0.8365` policy / `0.83` memory thresholds), 20 synthetic bilingual policy documents (`data/policies/`), `GET/POST /api/v1/documents`, hierarchical `source_section` rule matching, and `retrieve_policy_with_conflict_check`.
+  - Calibrated `intfloat/multilingual-e5-small` embeddings (defaults `0.8365` policy / `0.83` memory, overridable via `POLICY_MIN_RELEVANCE` and `MEMORY_MIN_RELEVANCE`), 20 synthetic bilingual policy documents (`data/policies/`), `GET/POST /api/v1/documents`, hierarchical `source_section` rule matching, and `retrieve_policy_with_conflict_check`.
   - **8 read-only Copilot tools** (`6` domain calculation/history tools + `retrieve_policy` + `recall_memory`), **FR-19** numeric provenance post-check with single text-only repair, **FR-17** multi-turn `Conversation`/`Message` compaction excluded from FR-19 provenance and customer memory, **70+ `T-072` safety tests**, and the **T-070** offline evaluation harness (`evals/run_evaluations.py`).
 
 ## Testing, Migrations & Evaluation
@@ -309,8 +309,10 @@ docker compose exec backend python -m scripts.seed_demo
 
 Migration `0009` (`0009_audit_append_only`) creates the non-owner `tahseel_app` login using
 `TAHSEEL_APP_DB_PASSWORD` and grants it only `SELECT` and `INSERT` on `audit_logs`.
-The backend uses `APP_DATABASE_URL` (wired by Compose); Alembic keeps using the
-owner `DATABASE_URL`.
+Migration `0010` (`0010_integrity_checks_indexes`) adds database-level customer-match FKs
+on `payments` and `promises_to_pay`, six numeric/date `CHECK` constraints, and 14 composite
+tenant indexes. The backend uses `APP_DATABASE_URL` (wired by Compose); Alembic keeps using
+the owner `DATABASE_URL`.
 
 See `backend/README.md` for full options and non-destructive repeat-run details.
 The Caddy reverse proxy exposes HTTP and HTTPS on ports 80 and 443. Locally, use

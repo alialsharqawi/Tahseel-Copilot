@@ -51,6 +51,7 @@ export type CustomerInvoice = {
   amount: string;
   paid_amount: string;
   balance: string | null;
+  credit_balance?: string;
   due_date: string;
   status: "open" | "paid" | "disputed";
   days_overdue: number | null;
@@ -63,6 +64,7 @@ export type CustomerInvoiceList = {
   overdue_amount: string;
   disputed_outstanding?: string;
   disputed_invoice_count?: number;
+  total_credit_balance?: string;
   invoices: CustomerInvoice[];
 };
 
@@ -346,6 +348,7 @@ export function parseCustomerInvoice(value: unknown): CustomerInvoice | null {
     !isDecimal(value.amount) ||
     !isDecimal(value.paid_amount) ||
     !(value.balance === null || isDecimal(value.balance)) ||
+    (value.credit_balance !== undefined && !isDecimal(value.credit_balance)) ||
     !isIsoDate(value.due_date) ||
     !isInvoiceStatus(value.status) ||
     !(
@@ -364,6 +367,9 @@ export function parseCustomerInvoice(value: unknown): CustomerInvoice | null {
     amount: value.amount,
     paid_amount: value.paid_amount,
     balance: value.balance,
+    ...(value.credit_balance !== undefined
+      ? { credit_balance: value.credit_balance }
+      : {}),
     due_date: value.due_date,
     status: value.status,
     days_overdue: value.days_overdue,
@@ -385,6 +391,8 @@ export function parseCustomerInvoiceList(
       !isDecimal(value.disputed_outstanding)) ||
     (value.disputed_invoice_count !== undefined &&
       !isNonNegativeInteger(value.disputed_invoice_count)) ||
+    (value.total_credit_balance !== undefined &&
+      !isDecimal(value.total_credit_balance)) ||
     !Array.isArray(value.invoices)
   ) {
     return null;
@@ -405,6 +413,9 @@ export function parseCustomerInvoiceList(
       : {}),
     ...(value.disputed_invoice_count !== undefined
       ? { disputed_invoice_count: value.disputed_invoice_count }
+      : {}),
+    ...(value.total_credit_balance !== undefined
+      ? { total_credit_balance: value.total_credit_balance }
       : {}),
     invoices,
   };

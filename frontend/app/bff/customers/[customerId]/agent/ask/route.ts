@@ -96,6 +96,7 @@ export async function POST(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(payload),
+      timeoutMs: 60_000,
     });
   } catch {
     return errorResponse("Customer memory service unavailable", 503);

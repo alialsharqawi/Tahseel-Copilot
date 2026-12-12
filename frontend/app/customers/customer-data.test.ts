@@ -139,6 +139,26 @@ describe("customer API response parsing", () => {
       balance: "750.00",
       days_overdue: 12,
     });
+
+    const withCredit = {
+      ...invoiceList,
+      total_credit_balance: "10000.00",
+      invoices: [
+        { ...invoiceList.invoices[0], credit_balance: "10000.00" },
+      ],
+    };
+    const parsedWithCredit = parseCustomerInvoiceList(withCredit);
+    expect(parsedWithCredit?.total_credit_balance).toBe("10000.00");
+    expect(parsedWithCredit?.invoices[0].credit_balance).toBe("10000.00");
+    expect(
+      parseCustomerInvoiceList({ ...invoiceList, total_credit_balance: "-5" }),
+    ).toBeNull();
+    expect(
+      parseCustomerInvoiceList({
+        ...invoiceList,
+        invoices: [{ ...invoiceList.invoices[0], credit_balance: 100 }],
+      }),
+    ).toBeNull();
     expect(parseCustomerPayments(payments)?.[0].invoice_number).toBe("INV-1001");
     expect(
       parseCustomerInvoiceList({

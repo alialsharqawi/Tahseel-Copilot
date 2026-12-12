@@ -152,6 +152,7 @@ def test_customer_financial_endpoints_return_tenant_scoped_values(
     assert invoice_body["overdue_amount"] == "750.00"
     assert invoice_body["disputed_outstanding"] == "0"
     assert invoice_body["disputed_invoice_count"] == 0
+    assert invoice_body["total_credit_balance"] == "0"
     assert invoice_body["invoices"] == [
         {
             "id": str(invoice.id),
@@ -159,6 +160,7 @@ def test_customer_financial_endpoints_return_tenant_scoped_values(
             "amount": "1000.00",
             "paid_amount": "250.00",
             "balance": "750.00",
+            "credit_balance": "0",
             "due_date": "2026-11-20",
             "status": "open",
             "days_overdue": 12,

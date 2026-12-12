@@ -3,8 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -22,7 +24,12 @@ from services.embeddings import (
     MultilingualEmbeddingService,
     get_embedding_service,
 )
-from services.financial_loader import derive_promise_status_as_of, utc_today
+from services.financial_loader import (
+    derive_invoice_promises_as_of,
+    derive_promise_status_as_of,
+    to_calendar_date,
+    utc_today,
+)
 
 
 PromiseStatus = Literal["pending", "kept", "broken"]
@@ -141,7 +148,16 @@ class CustomerMemoryService:
             raise ValueError("Promise date cannot precede the invoice date.")
 
         grace_days = self._promise_grace_days()
-        status_date = reference_date or utc_today()
+        tz_name = self._tenant_timezone()
+        status_date = (
+            reference_date
+            if reference_date is not None
+            else (
+                utc_today()
+                if tz_name == "UTC"
+                else datetime.now(ZoneInfo(tz_name)).date()
+            )
+        )
         payments = self.access.list(
             Payment,
             Payment.invoice_id == invoice_id,
@@ -152,19 +168,22 @@ class CustomerMemoryService:
             PromiseToPay.customer_id == customer_id,
             PromiseToPay.invoice_id == invoice_id,
         )
+        existing_derived = derive_invoice_promises_as_of(
+            promises=existing,
+            payments=payments,
+            grace_days=grace_days,
+            reference_date=status_date,
+            invoice_date=invoice.invoice_date,
+            tz_name=tz_name,
+        )
         for prior in existing:
-            prior_created_at = getattr(prior, "created_at", None)
-            prior_created_date = (
-                prior_created_at.date() if prior_created_at is not None else None
-            )
-            prior_status, prior_resolved_at = derive_promise_status(
-                promised_amount=prior.promised_amount,
-                promise_date=prior.promise_date,
-                payments=payments,
-                grace_days=grace_days,
-                reference_date=status_date,
-                promise_created_date=prior_created_date,
-                invoice_date=invoice.invoice_date,
+            prior_status, prior_resolved_date = existing_derived[id(prior)]
+            prior_resolved_at = (
+                datetime.combine(
+                    prior_resolved_date, datetime.min.time(), tzinfo=timezone.utc
+                )
+                if prior_resolved_date is not None
+                else None
             )
             if prior_status == "pending":
                 raise CustomerMemoryAmbiguityError(
@@ -180,14 +199,30 @@ class CustomerMemoryService:
                     },
                 )
 
-        status, resolved_at = derive_promise_status(
+        candidate_created_at = datetime.combine(
+            status_date,
+            datetime.max.time(),
+            tzinfo=ZoneInfo(tz_name),
+        )
+        candidate = SimpleNamespace(
             promised_amount=promised_amount,
             promise_date=promise_date,
+            created_at=candidate_created_at,
+            id=None,
+        )
+        combined_derived = derive_invoice_promises_as_of(
+            promises=[*existing, candidate],
             payments=payments,
             grace_days=grace_days,
             reference_date=status_date,
-            promise_created_date=status_date,
             invoice_date=invoice.invoice_date,
+            tz_name=tz_name,
+        )
+        status, resolved_date = combined_derived[id(candidate)]
+        resolved_at = (
+            datetime.combine(resolved_date, datetime.min.time(), tzinfo=timezone.utc)
+            if resolved_date is not None
+            else None
         )
 
         record_values: dict[str, object] = {
@@ -229,7 +264,16 @@ class CustomerMemoryService:
             PromiseToPay.customer_id == customer_id,
         )
         grace_days = self._promise_grace_days()
-        status_date = reference_date or utc_today()
+        tz_name = self._tenant_timezone()
+        status_date = (
+            reference_date
+            if reference_date is not None
+            else (
+                utc_today()
+                if tz_name == "UTC"
+                else datetime.now(ZoneInfo(tz_name)).date()
+            )
+        )
 
         all_payments = self.access.list(
             Payment,
@@ -239,6 +283,7 @@ class CustomerMemoryService:
             hasattr(payment, "invoice_id") for payment in all_payments
         )
         payments_by_invoice: dict[UUID, list[Payment]] = {}
+        eligible_fallback_payments: list[Payment] = []
         if has_invoice_ids:
             for payment in all_payments:
                 if payment.payment_date <= status_date:
@@ -253,35 +298,57 @@ class CustomerMemoryService:
             ]
 
         invoice_date_cache: dict[UUID, date | None] = {}
-        views: list[PromiseStatusView] = []
+        eligible_promises: list[PromiseToPay] = []
+        promises_by_invoice: dict[UUID, list[PromiseToPay]] = {}
         for promise in promises:
             created_at = getattr(promise, "created_at", None)
-            created_date = created_at.date() if created_at is not None else None
+            created_date = (
+                to_calendar_date(created_at, tz_name)
+                if created_at is not None
+                else None
+            )
             if created_date is not None and created_date > status_date:
                 continue
 
-            invoice_date: date | None = None
-            if created_date is not None and created_date > promise.promise_date:
-                if promise.invoice_id not in invoice_date_cache:
-                    invoice = self.access.get(Invoice, promise.invoice_id)
-                    invoice_date_cache[promise.invoice_id] = (
-                        invoice.invoice_date if invoice is not None else None
-                    )
-                invoice_date = invoice_date_cache[promise.invoice_id]
+            if promise.invoice_id not in invoice_date_cache:
+                invoice = self.access.get(Invoice, promise.invoice_id)
+                invoice_date_cache[promise.invoice_id] = (
+                    invoice.invoice_date if invoice is not None else None
+                )
+            invoice_date = invoice_date_cache[promise.invoice_id]
+            if invoice_date is not None and invoice_date > status_date:
+                continue
 
+            eligible_promises.append(promise)
+            promises_by_invoice.setdefault(promise.invoice_id, []).append(promise)
+
+        derived_by_promise_obj: dict[int, tuple[PromiseStatus, date | None]] = {}
+        for inv_id, inv_promises in promises_by_invoice.items():
             payments = (
-                payments_by_invoice.get(promise.invoice_id, [])
+                payments_by_invoice.get(inv_id, [])
                 if has_invoice_ids
                 else eligible_fallback_payments
             )
-            status, resolved_at = derive_promise_status(
-                promised_amount=promise.promised_amount,
-                promise_date=promise.promise_date,
-                payments=payments,
-                grace_days=grace_days,
-                reference_date=status_date,
-                promise_created_date=created_date,
-                invoice_date=invoice_date,
+            derived_by_promise_obj.update(
+                derive_invoice_promises_as_of(
+                    promises=inv_promises,
+                    payments=payments,
+                    grace_days=grace_days,
+                    reference_date=status_date,
+                    invoice_date=invoice_date_cache.get(inv_id),
+                    tz_name=tz_name,
+                )
+            )
+
+        views: list[PromiseStatusView] = []
+        for promise in eligible_promises:
+            status, resolved_date = derived_by_promise_obj[id(promise)]
+            resolved_at = (
+                datetime.combine(
+                    resolved_date, datetime.min.time(), tzinfo=timezone.utc
+                )
+                if resolved_date is not None
+                else None
             )
             views.append(
                 PromiseStatusView(
@@ -326,6 +393,20 @@ class CustomerMemoryService:
             return 2
         value = settings.settings.get("promise_grace_days", 2)
         return value if isinstance(value, int) and value >= 0 else 2
+
+    def _tenant_timezone(self) -> str:
+        tenant_id = self.access.tenant_id
+        settings = self.access.get(TenantSettings, tenant_id)
+        if settings is None:
+            return "UTC"
+        raw = settings.settings.get("timezone", "UTC")
+        if not isinstance(raw, str) or not raw.strip():
+            return "UTC"
+        try:
+            ZoneInfo(raw.strip())
+        except Exception:
+            return "UTC"
+        return raw.strip()
 
     def _audit(
         self,

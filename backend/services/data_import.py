@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 import time
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -89,10 +90,42 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SLASH_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _DASH_DATE_RE = re.compile(r"^(\d{1,2})-(\d{1,2})-(\d{4})$")
 _PREVIEW_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_ARABIC_DIACRITICS_RE = re.compile(r"[\u064b-\u065f\u0670\u0640]")
+_ARABIC_CHAR_MAP = str.maketrans(
+    {
+        "أ": "ا",
+        "إ": "ا",
+        "آ": "ا",
+        "ٱ": "ا",
+        "ى": "ي",
+        "ة": "ه",
+    }
+)
+_WHITESPACE_RE = re.compile(r"\s+")
 
 
 class ImportFileError(ValueError):
     pass
+
+
+class ImportPreviewAlreadyConfirmedError(ImportFileError):
+    """Raised when an already-confirmed preview token is replayed."""
+
+
+def clean_customer_display_name(name: str) -> str:
+    """Normalize irregular whitespace while preserving the customer's display spelling."""
+    return _WHITESPACE_RE.sub(" ", unicodedata.normalize("NFC", name)).strip()
+
+
+def normalize_customer_name_key(name: str) -> str:
+    """Normalize Arabic/Latin customer names for duplicate-safe import matching.
+
+    Collapses whitespace, strips Arabic diacritics and tatweel, unifies common
+    Arabic orthographic variants (أ/إ/آ/ٱ -> ا, ى -> ي, ة -> ه), and casefolds.
+    """
+    cleaned = clean_customer_display_name(name)
+    stripped = _ARABIC_DIACRITICS_RE.sub("", cleaned)
+    return stripped.translate(_ARABIC_CHAR_MAP).casefold()
 
 
 class SourceRow(dict[str, str]):
@@ -430,7 +463,8 @@ def preview_records(
                         }
                     )
                 continue
-            customer = row["customer_name"].strip()
+            customer = clean_customer_display_name(row["customer_name"])
+            customer_key = normalize_customer_name_key(customer)
             number = row["invoice_number"].strip()
             invoice_date = _date(row["invoice_date"])
             due_date = _date(row["due_date"])
@@ -463,7 +497,10 @@ def preview_records(
                 _validate_money(paid, "Payment amount")
                 if payment_date < invoice_date:
                     raise ValueError("Payment date cannot precede invoice date.")
-                inline_payment = PaymentInput(customer, number, payment_date, paid)
+                canonical_customer = customer_keys.get(customer_key, customer)
+                inline_payment = PaymentInput(
+                    canonical_customer, number, payment_date, paid
+                )
 
             # Row passed every validation; normalize stored values and commit to summary.
             mapped_entry["customer_name"] = customer
@@ -477,15 +514,15 @@ def preview_records(
                 mapped_entry["paid_amount"] = _canonical_decimal(paid)
                 mapped_entry["payment_date"] = payment_date.isoformat()
 
-            customer_keys[customer.casefold()] = customer
+            canonical_customer = customer_keys.setdefault(customer_key, customer)
             sales_rep = row.get("sales_rep", "").strip()
             if sales_rep:
-                previous = sales_reps.setdefault(customer.casefold(), sales_rep)
+                previous = sales_reps.setdefault(customer_key, sales_rep)
                 if previous != sales_rep:
-                    conflict_customers.add(customer.casefold())
+                    conflict_customers.add(customer_key)
             invoices.append(
                 InvoiceInput(
-                    customer,
+                    canonical_customer,
                     number,
                     invoice_date,
                     due_date,
@@ -549,7 +586,9 @@ def preview_records(
             for pay in external_payment_inputs
             if pay.invoice_number not in overflowed_invoices
         ]
-        remaining_customers = {inv.customer_id.casefold() for inv in invoices}
+        remaining_customers = {
+            normalize_customer_name_key(inv.customer_id) for inv in invoices
+        }
         customer_keys = {
             key: name
             for key, name in customer_keys.items()
@@ -580,6 +619,20 @@ def preview_records(
         }
         for key in sorted(conflict_customers)
         if key in customer_keys
+    )
+    warnings.extend(
+        {
+            "field": "status",
+            "reason": (
+                f"Invoice {invoice.invoice_number} is marked 'paid' without payments "
+                "covering the full invoice amount; balances are derived from payment "
+                "records so it will still show an open balance until payments are imported."
+            ),
+        }
+        for invoice in invoices
+        if invoice.status == "paid"
+        and paid_total_by_invoice.get(invoice.invoice_number, Decimal("0"))
+        < invoice.amount
     )
     valid = max(
         0, len(mapped) - len({item["row"] for item in problems if item["row"] > 0})
@@ -735,7 +788,7 @@ def _cleanup_expired_previews(directory: Path, now_ts: float) -> None:
     except OSError:
         return
     for entry in entries:
-        if entry.suffix != ".json":
+        if entry.suffix not in {".json", ".tmp"}:
             continue
         try:
             stat = entry.stat()
@@ -746,6 +799,55 @@ def _cleanup_expired_previews(directory: Path, now_ts: float) -> None:
                 entry.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def _write_staged_record(
+    staging_dir: Path, preview_id: str, record: dict[str, Any]
+) -> None:
+    target_path = staging_dir / f"{preview_id}.json"
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=staging_dir,
+            prefix=f".{preview_id}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            os.chmod(tmp_path, 0o600)
+            json.dump(record, handle, ensure_ascii=False)
+        os.replace(tmp_path, target_path)
+    except OSError as exc:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise ImportFileError("Unable to stage import preview.") from exc
+
+
+def _decode_preview_claims(token: str) -> tuple[dict[str, Any], str]:
+    import jwt
+
+    from core.config import get_auth_secret_key
+
+    try:
+        claims = jwt.decode(
+            token,
+            get_auth_secret_key(),
+            algorithms=["HS256"],
+            options={"require": ["exp", "iat"]},
+        )
+    except jwt.PyJWTError as exc:
+        raise ImportFileError("Preview token is invalid or expired.") from exc
+    if claims.get("kind") != "data-import-preview":
+        raise ImportFileError("Preview token is invalid.")
+    preview_id = claims.get("preview_id")
+    if not isinstance(preview_id, str) or not _PREVIEW_ID_RE.fullmatch(preview_id):
+        raise ImportFileError("Preview token is invalid.")
+    return claims, preview_id
 
 
 def encode_preview(payload: dict[str, Any]) -> str:
@@ -769,28 +871,7 @@ def encode_preview(payload: dict[str, Any]) -> str:
         "user_id": user_id,
         "data": payload,
     }
-    target_path = staging_dir / f"{preview_id}.json"
-    tmp_path: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=staging_dir,
-            prefix=f".{preview_id}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            tmp_path = handle.name
-            os.chmod(tmp_path, 0o600)
-            json.dump(staged_record, handle, ensure_ascii=False)
-        os.replace(tmp_path, target_path)
-    except OSError as exc:
-        if tmp_path is not None:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-        raise ImportFileError("Unable to stage import preview.") from exc
+    _write_staged_record(staging_dir, preview_id, staged_record)
 
     claims: dict[str, Any] = {
         "kind": "data-import-preview",
@@ -810,31 +891,37 @@ def encode_preview(payload: dict[str, Any]) -> str:
     )
 
 
+def consume_preview(token: str) -> None:
+    """Purge staged PII from disk and mark the preview token as consumed."""
+    claims, preview_id = _decode_preview_claims(token)
+    staging_dir = _preview_staging_dir()
+    tombstone = {
+        "consumed": True,
+        "exp": claims.get("exp"),
+        "tenant_id": claims.get("tenant_id"),
+        "user_id": claims.get("user_id"),
+    }
+    _write_staged_record(staging_dir, preview_id, tombstone)
+
+
 def decode_preview(token: str) -> dict[str, Any]:
-    import jwt
-
-    from core.config import get_auth_secret_key
-
+    claims, preview_id = _decode_preview_claims(token)
+    staging_dir = _preview_staging_dir()
+    _cleanup_expired_previews(staging_dir, time.time())
+    target_path = staging_dir / f"{preview_id}.json"
     try:
-        claims = jwt.decode(
-            token,
-            get_auth_secret_key(),
-            algorithms=["HS256"],
-            options={"require": ["exp", "iat"]},
-        )
-    except jwt.PyJWTError as exc:
+        raw_text = target_path.read_text(encoding="utf-8")
+    except OSError as exc:
         raise ImportFileError("Preview token is invalid or expired.") from exc
-    if claims.get("kind") != "data-import-preview":
-        raise ImportFileError("Preview token is invalid.")
-    preview_id = claims.get("preview_id")
-    if not isinstance(preview_id, str) or not _PREVIEW_ID_RE.fullmatch(preview_id):
-        raise ImportFileError("Preview token is invalid.")
-    target_path = _preview_staging_dir() / f"{preview_id}.json"
     try:
-        staged = json.loads(target_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        staged = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        try:
+            target_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise ImportFileError("Preview token is invalid or expired.") from exc
-    if not isinstance(staged, dict) or not isinstance(staged.get("data"), dict):
+    if not isinstance(staged, dict):
         raise ImportFileError("Preview token is invalid or expired.")
     exp_ts = staged.get("exp")
     if isinstance(exp_ts, (int, float)) and time.time() > exp_ts:
@@ -847,4 +934,10 @@ def decode_preview(token: str) -> dict[str, Any]:
         "user_id"
     ) != claims.get("user_id"):
         raise ImportFileError("Preview token is invalid.")
+    if staged.get("consumed") is True:
+        raise ImportPreviewAlreadyConfirmedError(
+            "This import preview has already been confirmed."
+        )
+    if not isinstance(staged.get("data"), dict):
+        raise ImportFileError("Preview token is invalid or expired.")
     return staged["data"]

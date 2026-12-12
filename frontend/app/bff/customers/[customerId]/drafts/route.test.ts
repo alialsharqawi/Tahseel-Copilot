@@ -68,6 +68,7 @@ describe("POST customer draft BFF route", () => {
           "Content-Type": "application/json",
         },
         body,
+        timeoutMs: 60_000,
       },
     );
   });

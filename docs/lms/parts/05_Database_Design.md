@@ -74,11 +74,11 @@ This part describes the PostgreSQL schema of Tahseel-Copilot. It is generated fr
 
 ## 4. Data dictionary
 
-The types in this dictionary are implemented by the SQLAlchemy models and
-initial Alembic migration. UUID keys and `timestamptz` for moments are used.
-`VECTOR` has no dimension until the embedding model is selected after the
-Arabic retrieval test (Decision Log, D16). Fields with a fixed set of values
-are stored as text with a CHECK constraint.
+The types in this dictionary are implemented by the SQLAlchemy models (`backend/db/models.py`) and
+Alembic migrations `0001` through `0010` (19 tables total: `tenants` plus 18 tenant-scoped tables).
+UUID keys and `timestamptz` for moments are used. Vector columns use dimensionless SQL `VECTOR`
+populated by `intfloat/multilingual-e5-small` (384 dimensions) and queried with `cosine_distance` (`<=>`).
+Fields with a fixed set of values are stored as `text` with a `CHECK` constraint.
 
 ### tenants
 
@@ -174,16 +174,21 @@ Promises recorded by a person. Their status is derived by rule from payments.
 | `promised_amount` | numeric(14,2) |  |  |
 | `promise_date` | date |  |  |
 | `status` | text |  | values: pending / kept / broken |
+| `source` | text |  | values: ui / import (nullable; added in `0007`) |
 | `recorded_by` | uuid | FK |  |
 | `created_at` | timestamptz |  |  |
 | `resolved_at` | timestamptz |  |  |
-| `deleted_at` | timestamptz |  | soft deletion |
+| `deleted_at` | timestamptz |  | soft deletion (added in `0006`) |
 
-Promise status is derived by the backend from `promise_grace_days` and payments
-linked to the promise's invoice. `kept` requires payment by the inclusive grace
+Promise status is derived by the backend (`derive_invoice_promises_as_of`) from
+`promise_grace_days` and payments linked to the promise's invoice, consuming payment
+amounts sequentially in chronological order so the same payment is not double-counted
+across multiple promises on one invoice. `kept` requires payment by the inclusive grace
 deadline, `pending` applies while the deadline has not passed, and `broken` applies
-after the deadline if the amount was not reached. Multiple promises for one invoice
-and payment reversals are unresolved and are not allocated or reversed automatically.
+after the deadline if the amount was not reached. Partial unique index
+`uq_promises_to_pay_tenant_invoice_active` (`WHERE deleted_at IS NULL AND status = 'pending'`,
+migrations `0006`/`0008`) guarantees at most one active `pending` promise per invoice
+per tenant while permitting new promises once prior ones are resolved or soft-deleted.
 Deletion is a soft delete through `deleted_at`; the promise row and financial
 records remain intact. Repeated deletion returns `404`.
 
@@ -198,7 +203,7 @@ Customer memory: notes, sales rep notes, and call outcomes, written by humans, w
 | `customer_id` | uuid | FK |  |
 | `note_type` | text |  | values: collector / sales_rep / call_outcome |
 | `text` | text |  |  |
-| `embedding` | vector(dim) |  | vector; D16 |
+| `embedding` | vector |  | pgvector dimensionless `VECTOR` (384-dim `intfloat/multilingual-e5-small`) |
 | `author_id` | uuid | FK |  |
 | `source` | text |  | values: ui / import |
 | `created_at` | timestamptz |  |  |
@@ -317,7 +322,7 @@ Searchable passages of documents with an embedding, for cited retrieval.
 | `page` | integer |  |  |
 | `effective_date` | date |  |  |
 | `text` | text |  |  |
-| `embedding` | vector(dim) |  | vector |
+| `embedding` | vector |  | pgvector dimensionless `VECTOR` (384-dim `intfloat/multilingual-e5-small`) |
 | `created_at` | timestamptz |  |  |
 
 ### policy_rules
@@ -340,7 +345,7 @@ Structured rules evaluated by code, each with its source document and section.
 
 ### tenant_settings
 
-Per-tenant configuration: weights, caps, grace periods, triggers, reminder cap, tone defaults.
+Per-tenant configuration: weights, caps, grace periods, triggers, optional IANA `timezone` (default `"UTC"`), reminder cap, and tone defaults.
 
 | Field | Type | Key | Notes |
 |---|---|---|---|
@@ -400,44 +405,54 @@ Append-only record of every recommendation, approval, edit, rejection, tool call
 | `after` | jsonb |  |  |
 | `created_at` | timestamptz |  |  |
 
-## 5. Indexes and constraints (proposed)
+## 5. Indexes and constraints (implemented, migrations `0001`–`0010`)
 
 | Where | What | Why |
 |---|---|---|
-| `invoices` | unique (`tenant_id`, `invoice_number`) | The same invoice number cannot be imported twice by one tenant |
-| `invoices` | index (`tenant_id`, `customer_id`, `due_date`) | Fast overdue queries per customer |
-| `payments` | index (`tenant_id`, `invoice_id`) | Recompute `paid_amount` quickly |
-| `customer_notes`, `document_chunks` | btree index on `tenant_id` | Tenant filtering; the vector index is deferred until the embedding dimension and distance metric are chosen |
-| `audit_logs` | no UPDATE or DELETE grant for the application role | Append-only |
-| `tenant_settings` | the risk weights total 100 (checked by the typed settings schema) | The score arithmetic stays valid |
-| Tenant-scoped relationships | Composite foreign key (`tenant_id`, related ID) to the same pair on the referenced table | A row cannot reference another tenant's record, even when written outside the application access layer |
-| enumerated fields | CHECK constraint on the allowed values | Bad values are rejected by the database |
+| `users` | unique functional index `uq_users_tenant_lower_email` on `(tenant_id, lower(email))` (`0003`) | Case-insensitive email uniqueness per tenant |
+| `customers` | index `ix_customers_tenant_assigned_collector` on `(tenant_id, assigned_collector)` (`0010`) | Fast collector-scoped customer queries |
+| `invoices` | unique `uq_invoices_tenant_invoice_number` on `(tenant_id, invoice_number)` (`0001`) | The same invoice number cannot be imported twice by one tenant |
+| `invoices` | unique `uq_invoices_tenant_customer_id` on `(tenant_id, customer_id, id)` (`0010`) | Target for 3-column customer-match FKs from `payments` and `promises_to_pay` |
+| `invoices` | index `ix_invoices_tenant_customer_due` on `(tenant_id, customer_id, due_date)` (`0001`) | Fast overdue queries per customer |
+| `payments` | indexes `ix_payments_tenant_invoice` (`0001`) and `ix_payments_tenant_customer_date` on `(tenant_id, customer_id, payment_date)` (`0010`) | Recompute `paid_amount` and load customer payment histories quickly |
+| `promises_to_pay` | index `ix_promises_to_pay_tenant_customer_deleted` on `(tenant_id, customer_id, deleted_at)` (`0006`) | Fast active-promise lookups per customer |
+| `promises_to_pay` | partial unique index `uq_promises_to_pay_tenant_invoice_active` on `(tenant_id, invoice_id) WHERE deleted_at IS NULL AND status = 'pending'` (`0006`, refined in `0008`) | At most one live `pending` promise per invoice while keeping resolved/deleted history |
+| `risk_scores` | index `ix_risk_scores_tenant_customer_calculated` on `(tenant_id, customer_id, calculated_at)` (`0010`) | Fast latest-risk lookup per customer |
+| `customer_notes` | indexes `ix_customer_notes_tenant_id` (`0001`) and `ix_customer_notes_tenant_customer_deleted_created` (`0010`) | Fast tenant + active recent-note lookups |
+| `recommendations`, `draft_versions` | indexes `ix_recommendations_tenant_customer_created` and `ix_draft_versions_tenant_recommendation_created` (`0010`) | Fast customer recommendation history, dedup, and draft lookups |
+| `collection_tasks` | partial unique index `uq_collection_tasks_tenant_recommendation_pending` (`0009`), plus `ix_collection_tasks_tenant_created` and `ix_collection_tasks_tenant_assigned_created` (`0010`) | At most one open `pending` task per recommendation + fast manager/collector task lists |
+| `conversations`, `messages` | indexes `ix_conversations_tenant_user_customer_created` and `ix_messages_tenant_conversation_created` (`0010`) | Fast chat thread listing and chronological turn loading |
+| `documents` | paired partial unique indexes `uq_documents_tenant_name_type_effective_date` (`WHERE effective_date IS NOT NULL`) and `uq_documents_tenant_name_type_null_effective_date` (`WHERE effective_date IS NULL`) (`0004`) | Prevents duplicate policy documents with or without an `effective_date` |
+| `document_chunks`, `policy_rules` | indexes `ix_document_chunks_tenant_id` (`0001`), `ix_document_chunks_tenant_document` (`0010`), and `ix_policy_rules_tenant_active` (`0010`) | Tenant filtering, chunk counts, and active-rule evaluation; pgvector ANN index deferred |
+| `audit_logs`, `agent_runs` | indexes `ix_audit_logs_tenant_created` and `ix_agent_runs_tenant_created` (`0010`), plus least-privilege role `tahseel_app` (`SELECT, INSERT` only on `audit_logs`, `0009`) | Fast chronological audit/run queries and DB-enforced append-only audit history |
+| `tenant_settings` | risk weights total 100 and `timezone` is a valid IANA name (checked by `TenantSettingsSchema`) | Keeps score arithmetic and calendar-date normalization valid |
+| Tenant-scoped & invoice-customer relationships | 7 `uq_<table>_tenant_id` + 31 composite `(tenant_id, related_id)` FKs (`0002`), plus 3-column FKs `(tenant_id, customer_id, invoice_id) -> invoices(tenant_id, customer_id, id)` on `payments` and `promises_to_pay` (`0010`) | Prevents cross-tenant references AND prevents linking a payment or promise to another customer's invoice at the database layer |
+| Enumerated & numeric/date fields | Enum `CHECK` constraints (`0001`, `0007`) + 6 numeric/date `CHECK` constraints (`invoices.amount > 0`, `invoices.paid_amount >= 0`, `invoices.due_date >= invoice_date`, `payments.amount > 0`, `promises_to_pay.promised_amount > 0`, `risk_scores.score BETWEEN 0 AND 100`, `0010`) | Invalid statuses, negative/zero amounts, inverted dates, and out-of-range scores are rejected by PostgreSQL |
 
 ## 6. Open points
 
-- The embedding dimension and the model are not chosen yet (D16).
-- Invoice line items are not modeled; the MVP works at invoice level (see the Adaptability Strategy).
+- Dedicated pgvector ANN indexes (HNSW/IVFFlat) on `customer_notes.embedding` and `document_chunks.embedding` are not yet added; current queries use tenant-scoped exact cosine distance (`<=>`).
+- Invoice line items, cancelled/voided invoice statuses, and negative credit notes are not modeled; the MVP works at positive invoice level (see Decision Log D45/D52 and the Adaptability Strategy).
 
-## 7. T-010 implementation choices
+## 7. Implementation choices (`0001`–`0010`)
 
-The migration uses `gen_random_uuid()` for UUID primary-key defaults and
+The schema uses `gen_random_uuid()` for UUID primary-key defaults and
 `now()` for `created_at`, `updated_at`, and `calculated_at` timestamps. The
 `tenant_settings.tenant_id` is its primary key and has no separate `id`.
 No other column receives a database default; status, boolean, JSONB, and
 financial values must be supplied by the caller.
 
-The dictionary does not specify nullability for most non-key fields. The
-implementation treats identity, required relationships, core record content,
+The implementation treats identity, required relationships, core record content,
 and state as required, and allows `NULL` for values that are inherently
 optional or unavailable before a workflow completes:
 
 - `customers`: `phone`, `email`, `credit_limit`, `sales_rep`,
   `assigned_collector`, `preferred_channel`, and `contact_person`.
 - `invoices`: `dispute_reason`, `disputed_by`, and `disputed_at`.
-- `promises_to_pay`: `resolved_at`.
+- `promises_to_pay`: `source`, `resolved_at`, and `deleted_at`.
 - `customer_notes`: `embedding` and `deleted_at`.
 - `agent_runs`: `output`, `model`, `prompt_tokens`, `completion_tokens`,
-  `cost_estimate`, and `latency_ms`.
+  `cost_estimate` (`NUMERIC(12,8)` since `0005`), and `latency_ms`.
 - `recommendations`: `decided_by`, `decided_at`, and `decision_reason`.
 - `draft_versions`: `edited_text` and `edit_reason`.
 - `collection_tasks`: `notes`.
@@ -450,19 +465,22 @@ optional or unavailable before a workflow completes:
 - `policy_rules`: `confirmed_by` and `confirmed_at`.
 - `audit_logs`: `before` and `after`.
 
-The documented invoice uniqueness constraint and invoice/payment indexes are
-implemented. Tenant B-tree indexes are created for `customer_notes` and
-`document_chunks`; no vector index is created because the embedding dimension
-and distance metric remain undecided. Foreign keys do not cascade deletes.
-The database role's append-only permissions for `audit_logs` remain a
-deployment responsibility and are not granted by this schema migration.
+All documented unique constraints, partial unique indexes, 3-column invoice-customer FKs,
+numeric/date `CHECK` constraints, and composite tenant B-tree indexes are implemented across
+migrations `0001`–`0010`. Embeddings use
+`intfloat/multilingual-e5-small` (384 dimensions) and `cosine_distance` (`<=>`) in
+`TenantScopedDataAccess.search_vectors()`; SQL columns remain dimensionless `VECTOR`
+(for test compatibility with 2D unit vectors in `test_tenant_access.py`) and no ANN vector
+index is created yet. Foreign
+keys do not cascade deletes (`ON DELETE NO ACTION`). Migration `0009_audit_append_only`
+creates/hardens the non-owner runtime role `tahseel_app` (used via `APP_DATABASE_URL`),
+revoking all privileges on `alembic_version` and granting only `SELECT, INSERT` on
+`audit_logs` so append-only history is enforced by PostgreSQL itself.
 
-T-012 adds one `TenantScopedDataAccess` entry point for tenant-owned reads and
-writes. Each operation requires an explicit `TenantContext`; inserts take
-`tenant_id` from that context, while reads, updates, deletes, and vector searches
-include it in the SQL predicate. Composite foreign keys also enforce that
-related rows share the same tenant. Vector search applies this predicate in the
-query before distance ordering and limiting. The trusted context must be
-created from the authenticated principal when T-011 authentication is added.
-Customer notes cannot be arbitrarily updated or hard-deleted; the access layer
-provides an idempotent, tenant-scoped soft-delete operation for them.
+`TenantScopedDataAccess` (`backend/db/tenant_access.py`) provides the single entry point
+for tenant-owned reads and writes using a server-verified `TenantContext` established by
+JWT authentication (`backend/auth/dependencies.py`). Every read, write, soft delete, and
+vector search scopes to `tenant_id` in SQL, automatically filters `deleted_at IS NULL`
+for both `CustomerNote` and `PromiseToPay`, rejects updates/deletes on `AuditLog` and
+`CustomerNote`, and provides idempotent soft deletion for `CustomerNote` and
+`PromiseToPay`.

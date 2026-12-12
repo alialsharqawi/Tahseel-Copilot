@@ -197,6 +197,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         Authorization: `Bearer ${accessToken}`,
       },
       body,
+      timeoutMs: 60_000,
     });
   } catch {
     return errorResponse("Import service unavailable", 503);

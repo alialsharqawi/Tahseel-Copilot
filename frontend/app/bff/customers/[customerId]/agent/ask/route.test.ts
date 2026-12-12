@@ -74,6 +74,7 @@ describe("POST /bff/customers/[customerId]/agent/ask", () => {
           query: "What did we agree?",
           language: "English",
         }),
+        timeoutMs: 60_000,
       },
     );
     expect(await response.json()).toEqual(result);

@@ -1,9 +1,32 @@
 # Project Status
 
-**Last updated:** 9 December 2026
-**Phase:** P1 setup and data foundation is complete; P2 core vertical slice, platform overhaul, safety suite, and approval-gated tasks/audit log are **MERGED** on `origin/main` (PRs `#111–#137`, `#135`, and `#136`; Alembic `0008_promise_pending_unique` and `0009_audit_append_only`; Decisions `D60–D66`). PR `#130` (`T-070` evaluation harness, Decision `D67`) is reconciled against `origin/main` and closing `#51`, leaving **only 4 open issues** (`#57` / `T-071`, `#59` / `T-073`, `#8` / `T-092`, `#60` / `T-093`) before the final defense. **Final defense: Tuesday, 15 December 2026.**
+**Last updated:** 12 December 2026
+**Phase:** P1 setup and data foundation is complete; P2 core vertical slice, platform overhaul, safety suite, approval-gated tasks/audit log, and product rename are **MERGED** on `origin/main` (PRs `#111–#138`; Alembic `0008_promise_pending_unique` and `0009_audit_append_only`; Decisions `D60–D66`). PR `#139` (`fix/data-calculations-pipelines-and-db-hardening`, Alembic `0010_integrity_checks_indexes`) hardens calculations, pipelines, and DB integrity with full live PostgreSQL 17 + backend/frontend CI green. PR `#130` (`T-070` evaluation harness, Decision `D67`) is reconciled against `origin/main` and closing `#51`, leaving **only 4 open issues** (`#57` / `T-071`, `#59` / `T-073`, `#8` / `T-092`, `#60` / `T-093`) before the final defense. **Final defense: Tuesday, 15 December 2026.**
 
-## Product rename to Tahseel-Copilot (9 December 2026)
+## Data Calculations, Pipelines & Database Hardening (PR `#139` — 12 December 2026)
+
+- **Deterministic Calculations & Edge Cases:**
+  - Added optional IANA `TenantSettingsSchema.timezone` (default `"UTC"`) with `to_calendar_date()` and `tenant_today()`, preventing overnight UTC day-shift bugs on overdue days and promise boundaries for tenants in non-UTC zones (e.g., `Africa/Cairo`).
+  - Added sequential `derive_invoice_promises_as_of()` across `financial_loader.py` and `domain_tools.get_customer_history`, preventing a single payment from being double-counted across multiple promises on the same invoice.
+  - Fixed `domain_tools.get_portfolio_kpis` to derive exact `opening_ar` as of `period_start - 1` matching `/api/v1/dashboard`.
+  - Surfaced display-only `credit_balance` and `total_credit_balance` on `/api/v1/customers/{id}/invoices` and `/api/v1/collection/queue` (without offsetting other invoices) so collectors see overpaid invoices clearly; added preview warning when imported rows mark `status="paid"` with no payments.
+- **Pipelines, BFF & Import Hardening:**
+  - Fixed strict frontend queue key validation (`frontend/app/queue/queue-data.ts`) to accept optional `credit_balance`, and updated `frontend/app/customers/customer-data.ts`.
+  - Raised BFF proxy timeouts (`60s` for drafts/agent/imports/documents; `90s` for `/recommendations/generate` and `/copilot/ask`) and added 120-second pending-recommendation deduplication under a `Customer` `FOR UPDATE` lock to prevent duplicate DB records on retries.
+  - Added PII-free `AuditLog` (`action="data_import.confirm"`) on `POST /api/v1/imports/confirm`.
+  - Hardened import preview staging with `consume_preview()` PII-purging tombstone + HTTP `409` on replay/double-click + stale `.tmp` cleanup, and added `normalize_customer_name_key()` Arabic orthographic normalization (`أ/إ/آ→ا`, `ة→ه`, `ى→ي`, tatweel/diacritics/whitespace) during import customer upsert.
+  - Made RAG cosine thresholds env-configurable via `POLICY_MIN_RELEVANCE` (default `0.8365`) and `MEMORY_MIN_RELEVANCE` (default `0.83`).
+- **Database Integrity (`0010_integrity_checks_indexes`):**
+  - Added Alembic migration `backend/alembic/versions/0010_integrity_checks_and_indexes.py` (`revision = "0010_integrity_checks_indexes"`), adding `uq_invoices_tenant_customer_id`, 3-column customer-match FKs on `payments` and `promises_to_pay`, 6 numeric/date `CHECK` constraints (`invoices.amount > 0`, `invoices.paid_amount >= 0`, `invoices.due_date >= invoices.invoice_date`, `payments.amount > 0`, `promises_to_pay.promised_amount > 0`, `risk_scores.score BETWEEN 0 AND 100`), and 14 composite tenant B-tree indexes.
+  - Synced `docs/audit/*.md`, `docs/lms/parts/05_Database_Design.md`, and `docs/diagrams/erd.dot` to match the live schema through `0010`.
+- **Verified live PostgreSQL 17 + full suites:**
+  - Live `alembic upgrade head` (`0009 -> 0010`), `alembic downgrade -1` (`0010 -> 0009`), `alembic upgrade head` (`0009 -> 0010`), and repeatable `python -m scripts.seed_demo` all succeeded cleanly on live PostgreSQL 17 (`tahseel`).
+  - **Backend (non-Postgres):** `853 passed, 0 failed` (`933 tests collected`).
+  - **Live PostgreSQL integration (`tahseel_test`, all 14 `*_postgres.py` files):** `207 passed, 0 skipped, 0 failed`.
+  - **Frontend (`vitest`):** `50/50 files, 386 passed, 0 failed`.
+  - **Lint & CI:** `ruff check backend evals`, `ruff format --check backend evals`, and both GitHub Actions PR `#139` jobs (`CI/Backend lint and tests` and `CI/Frontend lint and tests`) passed.
+
+## Product rename to Tahseel-Copilot (9 December 2026; PR `#138` — MERGED)
 
 - Renamed the product from **Tahseel AI** to **Tahseel-Copilot** in every tracked document, code string, diagram source, wireframe, and the LMS documentation PDF, matching the official repository name. Decision Log D26 carries a new `[User-confirmed]` amendment (the original entry stays as history) and the Consistency Ledger R3 row records the rename.
 - Regenerated the 10 wireframe PNGs from their updated HTML (headless Brave, 1440x900) and `docs/diagrams/stakeholder_map.png` from its updated SVG (2209x1318); rebuilt `Tahseel_Project_Documentation_v1.pdf` in the repository root from all six LMS parts (the previous PDF is backed up under `_private/pdf_backups/`).

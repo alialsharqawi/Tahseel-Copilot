@@ -9,6 +9,7 @@ Terms you will meet in the project files. Where a term is defined by a decision,
 | Receivable | Money customers owe us for goods already delivered | مستحقات العملاء |
 | Invoice | The bill issued for a sale | فاتورة |
 | Outstanding | The unpaid balance of an invoice or of a customer, overdue or not | الرصيد المستحق |
+| Credit balance | Overpayment on a single invoice (`max(payments - invoice amount, 0)`), surfaced for collector visibility without offsetting other invoices | رصيد دائن على الفاتورة |
 | Overdue | Past its due date and still unpaid | متأخر السداد |
 | Overdue exposure | The sum of a customer's overdue unpaid amounts. Used in the priority score (D34) | حجم المتأخرات |
 | Aging | Grouping unpaid invoices by how late they are | تقادم الديون |
@@ -45,7 +46,7 @@ Terms you will meet in the project files. Where a term is defined by a decision,
 | Owner | The role with full access, including users and roles; sees the executive summary | المالك |
 | RBAC | Role-Based Access Control: what each role is allowed to do | الصلاحيات حسب الدور |
 | Tenant | One customer company on the platform; its data is isolated from others | شركة عميلة معزولة البيانات |
-| Tenant settings | Per-tenant configuration (weights, grace periods, triggers, reminder cap, tone defaults) stored in `tenant_settings`, never in code (D22) | إعدادات الشركة |
+| Tenant settings | Per-tenant configuration (weights, grace periods, triggers, reminder cap, tone defaults, optional IANA `timezone`) stored in `tenant_settings`, never in code (D22) | إعدادات الشركة |
 
 ## AI terms
 

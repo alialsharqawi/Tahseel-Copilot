@@ -43,10 +43,11 @@ The roles in the software (Owner, Finance Manager, Collector) are product roles 
 
 ## Contribution log
 
-Repository contribution evidence is based on merged pull requests and issue closures; live PR and issue counts are tracked on GitHub and `docs/team/team-now.html`. As of 7 December 2026, `main` includes merged PRs `#111–#137`, `#135`, and `#136`, PR `#130` (`T-070`) is reconciled closing `#51`, and only four defense-week issues remain open (`#57` / `T-071`, `#59` / `T-073`, `#8` / `T-092`, `#60` / `T-093`).
+Repository contribution evidence is based on merged pull requests and issue closures; live PR and issue counts are tracked on GitHub and `docs/team/team-now.html`. As of 12 December 2026, `main` includes merged PRs `#111–#138`, PR `#139` (data calculations, pipelines & DB `0010` hardening) is open with CI green, PR `#130` (`T-070`) is reconciled closing `#51`, and only four defense-week issues remain open (`#57` / `T-071`, `#59` / `T-073`, `#8` / `T-092`, `#60` / `T-093`).
 
 | Date | Member | Contribution |
 |---|---|---|
+| 9 December 2026 | Ali Al-Sharqawi | Product rename from `Tahseel AI` to `Tahseel-Copilot` across 49 tracked files, wireframes, stakeholder diagram, and rebuilt LMS PDF (`Tahseel_Project_Documentation_v1.pdf`, D26); merged as PR #138 |
 | 7 December 2026 | Mariam Abd Elhady | T-050 approval-gated collection tasks (`POST`/`GET`/`PATCH /api/v1/tasks`), `GET /api/v1/audit-logs` with filters & resolved actor names, and `0009_audit_append_only` (`tahseel_app` runtime role, D65–D66); merged as PR #136 |
 | 7 December 2026 | Mariam Abd Elhady | T-072 safety test suite (70 PostgreSQL/API tests for FR-22 EN/AR injection, `pgvector` cross-tenant isolation, approval boundary, and FR-24 compliance) plus Arabic legal-threat guardrail fix; merged as PR #135 |
 | 7 December 2026 | Ali Al-Sharqawi | Platform overhaul integration across Missions 1–7 and live visual polish pass (D60–D64): import staging & Egyptian normalization, Over-90 forecast fallback, unified financial loader & reschedulable promises (`0008`), calibrated E5 retrieval (`0.8365`/`0.83`), unified Customer Copilot & FR-17 conversations, recommendation generation, T-051 guardrails (FR-24/FR-29/disputes), and all 9 bilingual UI pages; merged as PR #137 |
@@ -86,5 +87,6 @@ Repository contribution evidence is based on merged pull requests and issue clos
 
 | Date | Member | Contribution |
 |---|---|---|
+| 12 December 2026 | Ali Al-Sharqawi | PR #139 (`fix/data-calculations-pipelines-and-db-hardening`): tenant IANA `timezone`, non-double-counted multi-promise derivation, exact `opening_ar` in `get_portfolio_kpis`, display-only `credit_balance`, BFF 60s/90s timeouts & 120s recommendation dedup, PII-purging import replay protection & Arabic customer-name normalization, `data_import.confirm` audit log, configurable RAG thresholds, and Alembic `0010_integrity_checks_indexes` verified on live PostgreSQL 17 (207 live Postgres + 853 non-Postgres + 386 frontend tests passing; CI green) |
 | 7 December 2026 | Alaa Samy | PR #130 (`T-070` evaluation harness): reconciled with `main` (PRs `#137`, `#135`, `#136`), closing `#51` — 25/25 agent replays, 11/11 policy RAG + honest 9/10 `NP-001..NP-010` refusal, 3/3 memory recall, 7/7 safety cases, and `T-071` ablation placeholder (D67); ready for merge |
 | 7 December 2026 | Defense-week backlog (4 open issues) | `#57` (`T-071` live LLM-only vs tool-grounded ablation), `#59` (`T-073` 12-step demo rehearsal), `#8` (`T-092` presentation slides PDF with measured eval numbers), and `#60` (`T-093` recorded demo video) ahead of 15 December 2026 defense |

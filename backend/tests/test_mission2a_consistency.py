@@ -1263,6 +1263,7 @@ def test_collection_queue_schema_keys_unchanged() -> None:
         "priority",
         "suggested_action",
         "requires_manager_review",
+        "credit_balance",
     }
 
 

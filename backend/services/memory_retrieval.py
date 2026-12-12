@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from core.config import get_memory_min_relevance
 from db.models import CustomerNote
 from db.tenant_access import TenantScopedDataAccess
 from services.embeddings import MultilingualEmbeddingService, get_embedding_service
@@ -98,16 +99,24 @@ def recall_memory(
     *,
     recent_count: int = DEFAULT_RECENT_NOTE_COUNT,
     limit: int = DEFAULT_MEMORY_LIMIT,
-    min_relevance: float = DEFAULT_MIN_RELEVANCE,
+    min_relevance: float | None = None,
 ) -> MemoryRetrievalResult:
     """Retrieve recent and semantically relevant notes for one accessible customer."""
+    resolved_min_relevance = (
+        get_memory_min_relevance(DEFAULT_MIN_RELEVANCE)
+        if min_relevance is None
+        else min_relevance
+    )
     if not query.strip():
         raise ValueError("A memory query must not be empty.")
     if recent_count < 0 or limit < 1:
         raise ValueError("Memory limits must be positive (recent_count may be zero).")
     if recent_count > limit:
         raise ValueError("recent_count cannot exceed the memory result limit.")
-    if not math.isfinite(min_relevance) or not -1 <= min_relevance <= 1:
+    if (
+        not math.isfinite(resolved_min_relevance)
+        or not -1 <= resolved_min_relevance <= 1
+    ):
         raise ValueError("min_relevance must be between -1 and 1.")
 
     service = embeddings or get_embedding_service()
@@ -137,7 +146,7 @@ def recall_memory(
         if note.embedding is None:
             continue
         score = _cosine_similarity(query_vector, note.embedding)
-        if score >= min_relevance:
+        if score >= resolved_min_relevance:
             retrieved[note.id] = _as_memory(note, score, is_recent=False)
     for note in recent:
         score = (
@@ -168,7 +177,7 @@ def recall_memory(
         key=lambda memory: (memory.relevance, memory.created_at),
         reverse=True,
     )
-    relevant = any(memory.relevance >= min_relevance for memory in memories)
+    relevant = any(memory.relevance >= resolved_min_relevance for memory in memories)
     return MemoryRetrievalResult(
         query=query,
         customer_id=customer_id,
