@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal
@@ -27,10 +28,15 @@ from db.models import (
     TenantSettings,
 )
 from services.customer_memory import derive_promise_status
-from services.financial_loader import derive_promise_status_as_of
+from services.financial_loader import (
+    derive_invoice_promises_as_of,
+    to_calendar_date,
+)
 from services.priority import calculate_collection_queue
 from services.risk import calculate_customer_risk
 from services.tool_registry import Tool, ToolContext, ToolRegistry
+
+_DEFAULT_DERIVE_PROMISE_STATUS = derive_promise_status
 
 MAX_TOOL_INPUT_ROWS = 20_000
 MAX_TOOL_OUTPUT_ROWS = 100
@@ -249,16 +255,24 @@ def _load_portfolio_inputs(
         )
 
     grace_days = 2
+    tz_name = "UTC"
     if hasattr(access, "get") and hasattr(access, "tenant_id"):
         tenant_settings = access.get(TenantSettings, access.tenant_id)
         if tenant_settings is not None:
-            grace_days = TenantSettingsSchema.model_validate(
+            validated_settings = TenantSettingsSchema.model_validate(
                 tenant_settings.settings
-            ).promise_grace_days
+            )
+            grace_days = validated_settings.promise_grace_days
+            tz_name = validated_settings.timezone
 
-    promise_inputs: list[PromiseInput] = []
+    eligible_promises_with_inv: list[tuple[Any, Any]] = []
+    promises_by_invoice: dict[UUID, list[Any]] = {}
     for promise in _bounded_records(access, PromiseToPay):
-        if promise.created_at.date() > report_date:
+        created_at = getattr(promise, "created_at", None)
+        created_date = (
+            to_calendar_date(created_at, tz_name) if created_at is not None else None
+        )
+        if created_date is not None and created_date > report_date:
             continue
         invoice = invoice_by_id.get(promise.invoice_id)
         if invoice is not None and invoice.invoice_date > report_date:
@@ -267,15 +281,26 @@ def _load_portfolio_inputs(
             continue
         if invoice is None or promise.customer_id != invoice.customer_id:
             raise ValueError("Promise does not match a valid tenant invoice.")
-        derived_status, resolved_date = derive_promise_status_as_of(
-            promised_amount=promise.promised_amount,
-            promise_date=promise.promise_date,
-            payments=payments_by_invoice.get(invoice.id, ()),
-            grace_days=grace_days,
-            reference_date=report_date,
-            promise_created_date=promise.created_at.date(),
-            invoice_date=invoice.invoice_date,
+        eligible_promises_with_inv.append((promise, invoice))
+        promises_by_invoice.setdefault(invoice.id, []).append(promise)
+
+    derived_by_promise_obj: dict[int, tuple[str, date | None]] = {}
+    for inv_id, inv_promises in promises_by_invoice.items():
+        invoice = invoice_by_id[inv_id]
+        derived_by_promise_obj.update(
+            derive_invoice_promises_as_of(
+                promises=inv_promises,
+                payments=payments_by_invoice.get(inv_id, ()),
+                grace_days=grace_days,
+                reference_date=report_date,
+                invoice_date=invoice.invoice_date,
+                tz_name=tz_name,
+            )
         )
+
+    promise_inputs: list[PromiseInput] = []
+    for promise, invoice in eligible_promises_with_inv:
+        derived_status, resolved_date = derived_by_promise_obj[id(promise)]
         promise_inputs.append(
             PromiseInput(
                 customer_id=str(promise.customer_id),
@@ -287,6 +312,30 @@ def _load_portfolio_inputs(
             )
         )
     return invoice_inputs, payment_inputs, promise_inputs
+
+
+def _calculate_opening_ar_from_inputs(
+    invoice_inputs: Sequence[InvoiceInput],
+    payment_inputs: Sequence[PaymentInput],
+    period_start: date,
+) -> Decimal:
+    """Calculate exact opening AR as of period_start - 1 day from loaded inputs."""
+    if period_start <= date.min:
+        return Decimal("0")
+    opening_date = period_start - timedelta(days=1)
+    paid_by_key: dict[tuple[str, str], Decimal] = {}
+    for payment in payment_inputs:
+        if payment.payment_date <= opening_date:
+            key = (payment.customer_id, payment.invoice_number)
+            paid_by_key[key] = paid_by_key.get(key, Decimal("0")) + payment.amount
+    opening_ar = Decimal("0")
+    for invoice in invoice_inputs:
+        if invoice.invoice_date > opening_date:
+            continue
+        key = (invoice.customer_id, invoice.invoice_number)
+        paid = paid_by_key.get(key, Decimal("0"))
+        opening_ar += max(invoice.amount - paid, Decimal("0"))
+    return opening_ar
 
 
 RECEIVABLES_OUTPUT_SCHEMA: dict[str, Any] = {
@@ -686,10 +735,12 @@ def register_domain_tools(
         promises = promises[:MAX_TOOL_OUTPUT_ROWS]
 
         grace_days = 2
+        tz_name = "UTC"
         tenant_settings = context.access.get(TenantSettings, context.access.tenant_id)
         if tenant_settings is not None:
             settings = TenantSettingsSchema.model_validate(tenant_settings.settings)
             grace_days = settings.promise_grace_days
+            tz_name = settings.timezone
 
         invoice_inputs, payment_inputs = _load_customer_inputs(
             context.access, customer_id, report_date
@@ -710,8 +761,18 @@ def register_domain_tools(
             item.invoice_number: item for item in receivables.invoice_results
         }
 
-        promise_rows: list[dict[str, Any]] = []
+        eligible_history_promises: list[tuple[Any, Any]] = []
+        history_promises_by_invoice: dict[UUID, list[Any]] = {}
+        history_invoices_by_id: dict[UUID, Any] = {}
         for promise in promises:
+            created_at = getattr(promise, "created_at", None)
+            created_date = (
+                to_calendar_date(created_at, tz_name)
+                if created_at is not None
+                else None
+            )
+            if created_date is not None and created_date > report_date:
+                continue
             invoice = invoice_by_id.get(promise.invoice_id)
             if invoice is None:
                 invoice = context.access.get(Invoice, promise.invoice_id)
@@ -719,32 +780,89 @@ def register_domain_tools(
                 continue
             if invoice is None or invoice.customer_id != promise.customer_id:
                 raise ValueError("Promise does not match an invoice for the customer.")
-            invoice_payments = [
-                payment
-                for payment in payments
-                if payment.invoice_id == promise.invoice_id
-                and payment.payment_date <= report_date
-            ]
-            status, resolved_at = derive_promise_status(
-                promised_amount=promise.promised_amount,
-                promise_date=promise.promise_date,
-                payments=invoice_payments,
-                grace_days=grace_days,
-                reference_date=report_date,
-            )
-            promise_rows.append(
-                {
-                    "id": str(promise.id),
-                    "invoice_id": str(promise.invoice_id),
-                    "invoice_number": invoice.invoice_number,
-                    "promised_amount": _decimal(promise.promised_amount),
-                    "promise_date": promise.promise_date.isoformat(),
-                    "status": status,
-                    "source": promise.source,
-                    "recorded_by": str(promise.recorded_by),
-                    "resolved_at": _datetime(resolved_at),
-                }
-            )
+            eligible_history_promises.append((promise, invoice))
+            history_promises_by_invoice.setdefault(invoice.id, []).append(promise)
+            history_invoices_by_id[invoice.id] = invoice
+
+        promise_rows: list[dict[str, Any]] = []
+        if derive_promise_status is _DEFAULT_DERIVE_PROMISE_STATUS:
+            history_derived: dict[int, tuple[str, date | None]] = {}
+            for inv_id, inv_promises in history_promises_by_invoice.items():
+                invoice = history_invoices_by_id[inv_id]
+                invoice_payments = [
+                    payment
+                    for payment in payments
+                    if payment.invoice_id == inv_id
+                    and payment.payment_date <= report_date
+                ]
+                history_derived.update(
+                    derive_invoice_promises_as_of(
+                        promises=inv_promises,
+                        payments=invoice_payments,
+                        grace_days=grace_days,
+                        reference_date=report_date,
+                        invoice_date=invoice.invoice_date,
+                        tz_name=tz_name,
+                    )
+                )
+            for promise, invoice in eligible_history_promises:
+                status, resolved_date = history_derived[id(promise)]
+                resolved_at = (
+                    datetime.combine(
+                        resolved_date, datetime.min.time(), tzinfo=timezone.utc
+                    )
+                    if resolved_date is not None
+                    else None
+                )
+                promise_rows.append(
+                    {
+                        "id": str(promise.id),
+                        "invoice_id": str(promise.invoice_id),
+                        "invoice_number": invoice.invoice_number,
+                        "promised_amount": _decimal(promise.promised_amount),
+                        "promise_date": promise.promise_date.isoformat(),
+                        "status": status,
+                        "source": promise.source,
+                        "recorded_by": str(promise.recorded_by),
+                        "resolved_at": _datetime(resolved_at),
+                    }
+                )
+        else:
+            for promise, invoice in eligible_history_promises:
+                created_at = getattr(promise, "created_at", None)
+                created_date = (
+                    to_calendar_date(created_at, tz_name)
+                    if created_at is not None
+                    else None
+                )
+                invoice_payments = [
+                    payment
+                    for payment in payments
+                    if payment.invoice_id == invoice.id
+                    and payment.payment_date <= report_date
+                ]
+                status, resolved_at = derive_promise_status(
+                    promised_amount=promise.promised_amount,
+                    promise_date=promise.promise_date,
+                    payments=invoice_payments,
+                    grace_days=grace_days,
+                    reference_date=report_date,
+                    promise_created_date=created_date,
+                    invoice_date=invoice.invoice_date,
+                )
+                promise_rows.append(
+                    {
+                        "id": str(promise.id),
+                        "invoice_id": str(promise.invoice_id),
+                        "invoice_number": invoice.invoice_number,
+                        "promised_amount": _decimal(promise.promised_amount),
+                        "promise_date": promise.promise_date.isoformat(),
+                        "status": status,
+                        "source": promise.source,
+                        "recorded_by": str(promise.recorded_by),
+                        "resolved_at": _datetime(resolved_at),
+                    }
+                )
 
         eligible_payments = [
             payment for payment in payments if payment.invoice_id in invoice_by_id
@@ -1093,13 +1211,16 @@ def register_domain_tools(
         invoice_inputs, payment_inputs, _ = _load_portfolio_inputs(
             context.access, report_date
         )
+        opening_ar = _calculate_opening_ar_from_inputs(
+            invoice_inputs, payment_inputs, period_start
+        )
         result = calculate_receivables(
             invoices=invoice_inputs,
             payments=payment_inputs,
             report_date=report_date,
             period_start=period_start,
             period_end=report_date,
-            opening_ar=None,
+            opening_ar=opening_ar,
         )
         return {
             "report_date": report_date.isoformat(),

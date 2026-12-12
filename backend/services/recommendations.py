@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
@@ -178,6 +178,56 @@ class RecommendationService:
             )
         return record
 
+    RECENT_PENDING_DEDUP_SECONDS = 120
+
+    def _find_recent_pending_duplicate(
+        self,
+        *,
+        customer_id: UUID,
+        report_date: date,
+        include_draft: bool,
+    ) -> Recommendation | None:
+        """Return a very recent matching pending recommendation to prevent timeout/double-click duplicates."""
+        try:
+            self.access.list(
+                Customer,
+                Customer.id == customer_id,
+                for_update=True,
+                limit=1,
+            )
+        except TypeError:
+            pass
+        pending = self.access.list(
+            Recommendation,
+            Recommendation.customer_id == customer_id,
+            Recommendation.status == "pending",
+            order_by=Recommendation.created_at.desc(),
+            limit=5,
+        )
+        now_utc = datetime.now(timezone.utc)
+        cutoff = now_utc - timedelta(seconds=self.RECENT_PENDING_DEDUP_SECONDS)
+        for rec in pending:
+            created_at = getattr(rec, "created_at", None)
+            if created_at is None:
+                continue
+            created_utc = (
+                created_at.astimezone(timezone.utc)
+                if created_at.tzinfo is not None
+                else created_at.replace(tzinfo=timezone.utc)
+            )
+            if created_utc < cutoff:
+                continue
+            run = self.access.get(AgentRun, rec.agent_run_id)
+            run_input = getattr(run, "input", None) if run is not None else None
+            if not isinstance(run_input, dict):
+                continue
+            if run_input.get("report_date") != report_date.isoformat():
+                continue
+            if bool(run_input.get("include_draft", False)) != include_draft:
+                continue
+            return rec
+        return None
+
     async def generate_recommendation(
         self,
         *,
@@ -192,6 +242,13 @@ class RecommendationService:
         """Generate and persist a grounded pending recommendation (+ draft when needed)."""
         customer = get_accessible_customer(self.access, current_user, customer_id)
         effective_report_date = report_date or utc_today()
+        existing_pending = self._find_recent_pending_duplicate(
+            customer_id=customer.id,
+            report_date=effective_report_date,
+            include_draft=include_draft,
+        )
+        if existing_pending is not None:
+            return existing_pending
         settings = load_tenant_settings(self.access, fallback_default=True)
         financial_data = load_financial_data(
             self.access,

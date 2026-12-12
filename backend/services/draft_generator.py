@@ -23,6 +23,7 @@ from db.models import AgentRun, AuditLog, Customer, Invoice, Payment, TenantSett
 from db.tenant_access import TenantScopedDataAccess
 from services.draft_guardrails import check_draft_compliance, check_reminder_cap
 from services.embeddings import MultilingualEmbeddingService
+from services.financial_loader import utc_today
 from services.llm_client import (
     LLMClient,
     LLMRequestError,
@@ -157,7 +158,7 @@ class _DraftFinancialFacts:
 
 
 def _report_date() -> date:
-    return datetime.now(timezone.utc).date()
+    return utc_today()
 
 
 def _resolve_tone(

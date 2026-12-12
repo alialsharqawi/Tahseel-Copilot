@@ -35,6 +35,7 @@ from services.financial_loader import (
     LoadedFinancialData,
     load_financial_data,
     load_tenant_settings,
+    to_calendar_date,
 )
 from services.risk import (
     RiskConfigurationNotFound,
@@ -63,6 +64,7 @@ class CollectionQueueItem:
     suggested_action: SuggestedAction
     requires_manager_review: bool
     raw_priority: Decimal
+    credit_balance: Decimal = Decimal("0")
 
 
 def calculate_collection_queue(
@@ -148,8 +150,14 @@ def calculate_collection_queue(
         opening_ar=Decimal("0"),
     )
     overdue_by_customer: dict[UUID, tuple[Decimal, int, list[date]]] = {}
+    credit_balance_by_customer: dict[UUID, Decimal] = {}
     for result in receivables.invoice_results:
         customer_id = UUID(result.customer_id)
+        if result.credit_balance > Decimal("0"):
+            credit_balance_by_customer[customer_id] = (
+                credit_balance_by_customer.get(customer_id, Decimal("0"))
+                + result.credit_balance
+            )
         if (
             result.disputed
             or result.balance <= Decimal("0")
@@ -186,13 +194,14 @@ def calculate_collection_queue(
         Recommendation,
         Recommendation.customer_id.in_(eligible_customer_ids),
     )
+    tz_name = settings.timezone
     relevant_recommendation_ids = [
         recommendation.id
         for recommendation in recommendations
         if recommendation.action in {"EMAIL", "WHATSAPP"}
         and recommendation.status in {"approved", "edited"}
         and recommendation.decided_at is not None
-        and recommendation.decided_at.date() <= report_date
+        and to_calendar_date(recommendation.decided_at, tz_name) <= report_date
     ]
     drafts = (
         access.list(
@@ -205,12 +214,12 @@ def calculate_collection_queue(
     draft_recommendation_ids = {
         draft.recommendation_id
         for draft in drafts
-        if draft.created_at.date() <= report_date
+        if to_calendar_date(draft.created_at, tz_name) <= report_date
     }
 
     last_contact_by_customer: dict[UUID, date] = {}
     for note in notes:
-        note_date = note.created_at.date()
+        note_date = to_calendar_date(note.created_at, tz_name)
         if note_date <= report_date:
             _update_latest_date(last_contact_by_customer, note.customer_id, note_date)
     for recommendation in recommendations:
@@ -218,14 +227,14 @@ def calculate_collection_queue(
             recommendation.action not in {"EMAIL", "WHATSAPP"}
             or recommendation.status not in {"approved", "edited"}
             or recommendation.decided_at is None
-            or recommendation.decided_at.date() > report_date
+            or to_calendar_date(recommendation.decided_at, tz_name) > report_date
             or recommendation.id not in draft_recommendation_ids
         ):
             continue
         _update_latest_date(
             last_contact_by_customer,
             recommendation.customer_id,
-            recommendation.decided_at.date(),
+            to_calendar_date(recommendation.decided_at, tz_name),
         )
 
     risk_results: dict[UUID, RiskScoreResult] = {}
@@ -313,6 +322,7 @@ def calculate_collection_queue(
             suggested_action=action_by_customer[customer.id],
             requires_manager_review=review_by_customer[customer.id],
             raw_priority=priority_by_customer[customer.id].raw_priority,
+            credit_balance=credit_balance_by_customer.get(customer.id, Decimal("0")),
         )
         for customer in eligible_customers
     ]

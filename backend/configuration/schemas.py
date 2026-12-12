@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
     BaseModel,
@@ -75,9 +76,22 @@ class TenantSettingsSchema(StrictSchema):
     # promise_grace_days defaults to 2 per PRD §19 (promises_to_pay); PRD §§11–12
     # do not specify a default for it, so the field-level definition in §19 governs.
     promise_grace_days: int = Field(default=2, ge=0)
+    timezone: str = Field(default="UTC")
     grace_period_days: dict[str, int] | None = None
     reminder_cap: ReminderCap | None = None
     tone_defaults_by_tier: dict[Literal["strategic", "regular"], Tone] | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Timezone must be a valid IANA timezone name.")
+        try:
+            ZoneInfo(cleaned)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("Timezone must be a valid IANA timezone name.") from exc
+        return cleaned
 
     @field_validator("escalation_trigger_days")
     @classmethod

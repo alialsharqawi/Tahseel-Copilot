@@ -18,6 +18,8 @@ from db.tenant_access import TenantScopedDataAccess
 from services.financial_loader import (
     FinancialDataIntegrityError,
     load_financial_data,
+    load_tenant_settings,
+    tenant_today,
     utc_today,
 )
 
@@ -80,7 +82,13 @@ def get_forecast(
             detail="window must be 7 or 30.",
         )
     window_days = int(window)
-    resolved_as_of = utc_today() if as_of is None else as_of
+    if as_of is None:
+        settings = load_tenant_settings(access, fallback_default=True)
+        resolved_as_of = (
+            utc_today() if settings.timezone == "UTC" else tenant_today(settings)
+        )
+    else:
+        resolved_as_of = as_of
 
     try:
         financial_data = load_financial_data(access, resolved_as_of)

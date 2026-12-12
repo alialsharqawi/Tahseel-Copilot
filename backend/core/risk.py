@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable
 
@@ -199,7 +199,12 @@ def calculate_risk(
             raise ValueError(f"Invalid promise status: {promise.status}")
         if promise.status != "broken" or promise.resolved_at is None:
             continue
-        resolved_date = promise.resolved_at.date()
+        resolved_at = promise.resolved_at
+        resolved_date = (
+            resolved_at.astimezone(timezone.utc).date()
+            if resolved_at.tzinfo is not None
+            else resolved_at.date()
+        )
         try:
             eligible_date = promise.promise_date + timedelta(
                 days=settings.promise_grace_days

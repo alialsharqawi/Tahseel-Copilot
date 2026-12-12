@@ -45,6 +45,7 @@ export type QueueItem = {
   priority: number;
   suggested_action: QueueSuggestedAction;
   requires_manager_review: boolean;
+  credit_balance?: string;
 };
 
 export type CollectionQueue = {
@@ -121,10 +122,25 @@ const queueItemKeys = [
   "requires_manager_review",
 ] as const;
 
+const queueItemOptionalKeys = ["credit_balance"] as const;
+
+function hasAllowedKeys(
+  value: Record<string, unknown>,
+  requiredKeys: readonly string[],
+  optionalKeys: readonly string[],
+): boolean {
+  const allowed = new Set([...requiredKeys, ...optionalKeys]);
+  const keys = Object.keys(value);
+  return (
+    requiredKeys.every((key) => Object.hasOwn(value, key)) &&
+    keys.every((key) => allowed.has(key))
+  );
+}
+
 function parseQueueItem(value: unknown): QueueItem | null {
   if (
     !isRecord(value) ||
-    !hasExactKeys(value, queueItemKeys) ||
+    !hasAllowedKeys(value, queueItemKeys, queueItemOptionalKeys) ||
     typeof value.customer_id !== "string" ||
     value.customer_id.length === 0 ||
     typeof value.customer_name !== "string" ||
@@ -140,7 +156,9 @@ function parseQueueItem(value: unknown): QueueItem | null {
     !value.urgency_reasons.every(isUrgencyReason) ||
     !isBoundedInteger(value.priority, 0, 100) ||
     !isSuggestedAction(value.suggested_action) ||
-    typeof value.requires_manager_review !== "boolean"
+    typeof value.requires_manager_review !== "boolean" ||
+    (value.credit_balance !== undefined &&
+      !isDecimalString(value.credit_balance))
   ) {
     return null;
   }
@@ -158,6 +176,9 @@ function parseQueueItem(value: unknown): QueueItem | null {
     priority: value.priority,
     suggested_action: value.suggested_action,
     requires_manager_review: value.requires_manager_review,
+    ...(value.credit_balance !== undefined
+      ? { credit_balance: value.credit_balance }
+      : {}),
   };
 }
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -79,3 +80,26 @@ def get_embedding_model_revision() -> str | None:
     """Return an optional immutable revision for the configured embedding model."""
     revision = os.getenv("EMBEDDING_MODEL_REVISION", "").strip()
     return revision or None
+
+
+def _get_relevance_threshold(env_name: str, default: float) -> float:
+    raw = os.getenv(env_name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise AuthConfigurationError(f"{env_name} must be a valid number.") from exc
+    if not math.isfinite(value) or not -1.0 <= value <= 1.0:
+        raise AuthConfigurationError(f"{env_name} must be between -1 and 1.")
+    return value
+
+
+def get_policy_min_relevance(default: float = 0.8365) -> float:
+    """Return the configured cosine-similarity threshold for policy RAG retrieval."""
+    return _get_relevance_threshold("POLICY_MIN_RELEVANCE", default)
+
+
+def get_memory_min_relevance(default: float = 0.83) -> float:
+    """Return the configured cosine-similarity threshold for customer memory recall."""
+    return _get_relevance_threshold("MEMORY_MIN_RELEVANCE", default)

@@ -18,7 +18,7 @@ const ALLOWED_FIELDS = new Set([
   "conversation_id",
 ]);
 
-const COPILOT_TIMEOUT_MS = 60_000;
+const COPILOT_TIMEOUT_MS = 90_000;
 
 type RouteContext = {
   params: Promise<{ customerId: string }>;

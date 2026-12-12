@@ -87,11 +87,22 @@ describe("parseCollectionQueue", () => {
     ["zero days overdue", { max_days_overdue: 0 }],
     ["a missing manager-review flag", { requires_manager_review: "yes" }],
     ["an empty customer name", { customer_name: "" }],
+    ["a numeric credit balance", { credit_balance: 500 }],
+    ["a negative credit balance", { credit_balance: "-10.00" }],
     ["an unexpected item field", { unrecognized: true }],
   ])("rejects the whole queue for %s", (_name, override) => {
     expect(
       parseCollectionQueue({ ...payload, items: [item, { ...item, ...override }] }),
     ).toBeNull();
+  });
+
+  it("accepts and preserves optional credit_balance on queue items", () => {
+    const parsed = parseCollectionQueue({
+      ...payload,
+      items: [{ ...item, credit_balance: "10000.00" }],
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.items[0].credit_balance).toBe("10000.00");
   });
 
   it("rejects unexpected top-level fields", () => {

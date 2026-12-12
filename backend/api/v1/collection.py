@@ -19,7 +19,7 @@ from auth.dependencies import (
 from core.receivables import ReceivablesValidationError
 from core.risk import RiskDateRangeError
 from db.tenant_access import TenantScopedDataAccess
-from services.financial_loader import utc_today
+from services.financial_loader import load_tenant_settings, tenant_today, utc_today
 from services.priority import (
     PriorityDataIntegrityError,
     calculate_collection_queue,
@@ -57,9 +57,15 @@ def get_collection_queue(
     current_user: AuthenticatedUser = Depends(get_current_user),
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> CollectionQueueResponse:
-    resolved_report_date = utc_today() if report_date is None else report_date
     customers = list_accessible_customers(access, current_user)
     try:
+        if report_date is None:
+            settings = load_tenant_settings(access, fallback_default=True)
+            resolved_report_date = (
+                utc_today() if settings.timezone == "UTC" else tenant_today(settings)
+            )
+        else:
+            resolved_report_date = report_date
         items = calculate_collection_queue(access, customers, resolved_report_date)
     except RiskConfigurationNotFound as exc:
         raise HTTPException(
@@ -102,6 +108,7 @@ def get_collection_queue(
                 priority=item.priority,
                 suggested_action=item.suggested_action,
                 requires_manager_review=item.requires_manager_review,
+                credit_balance=item.credit_balance,
             )
             for item in items
         ],

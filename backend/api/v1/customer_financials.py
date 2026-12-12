@@ -35,7 +35,9 @@ from db.tenant_access import TenantScopedDataAccess
 from services.financial_loader import (
     FinancialDataIntegrityError,
     load_financial_data,
+    load_tenant_settings,
     resolve_user_names,
+    tenant_today,
     utc_today,
 )
 
@@ -47,6 +49,13 @@ _ZERO = Decimal("0")
 
 def _utc_report_date() -> date:
     return utc_today()
+
+
+def _default_report_date(access: TenantScopedDataAccess) -> date:
+    settings = load_tenant_settings(access, fallback_default=True)
+    if settings.timezone == "UTC":
+        return _utc_report_date()
+    return tenant_today(settings)
 
 
 @router.get(
@@ -61,7 +70,9 @@ def list_customer_invoices(
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> CustomerInvoiceListResponse:
     get_accessible_customer(access, current_user, customer_id)
-    resolved_report_date = _utc_report_date() if report_date is None else report_date
+    resolved_report_date = (
+        _default_report_date(access) if report_date is None else report_date
+    )
     try:
         financial_data = load_financial_data(
             access,
@@ -110,6 +121,7 @@ def list_customer_invoices(
             else _ZERO
         )
         balance = result.balance if result is not None else None
+        credit_balance = result.credit_balance if result is not None else _ZERO
         days_overdue = (
             result.days_overdue
             if result is not None and result.balance > _ZERO
@@ -122,6 +134,7 @@ def list_customer_invoices(
                 amount=invoice.amount,
                 paid_amount=paid_amount,
                 balance=balance,
+                credit_balance=credit_balance,
                 due_date=invoice.due_date,
                 status=cast(Literal["open", "paid", "disputed"], invoice.status),
                 days_overdue=days_overdue,
@@ -134,6 +147,10 @@ def list_customer_invoices(
         for result in receivables.invoice_results
         if result.disputed and result.balance > _ZERO
     )
+    total_credit_balance = sum(
+        (result.credit_balance for result in receivables.invoice_results),
+        _ZERO,
+    )
 
     return CustomerInvoiceListResponse(
         report_date=resolved_report_date,
@@ -141,6 +158,7 @@ def list_customer_invoices(
         overdue_amount=receivables.overdue_amount,
         disputed_outstanding=receivables.disputed_outstanding,
         disputed_invoice_count=disputed_invoice_count,
+        total_credit_balance=total_credit_balance,
         invoices=rows,
     )
 
@@ -157,7 +175,9 @@ def list_customer_payments(
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> list[CustomerPaymentResponse]:
     get_accessible_customer(access, current_user, customer_id)
-    resolved_report_date = _utc_report_date() if report_date is None else report_date
+    resolved_report_date = (
+        _default_report_date(access) if report_date is None else report_date
+    )
     try:
         financial_data = load_financial_data(
             access,
@@ -382,7 +402,9 @@ def list_disputed_invoices(
     current_user: AuthenticatedUser = Depends(get_current_user),
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> DisputedInvoiceListResponse:
-    resolved_report_date = _utc_report_date() if report_date is None else report_date
+    resolved_report_date = (
+        _default_report_date(access) if report_date is None else report_date
+    )
     accessible_customers = list_accessible_customers(access, current_user)
     customers_by_id = {customer.id: customer for customer in accessible_customers}
     if not customers_by_id:

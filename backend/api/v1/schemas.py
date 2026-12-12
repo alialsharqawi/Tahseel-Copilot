@@ -313,6 +313,7 @@ class CustomerInvoiceResponse(BaseModel):
     amount: DecimalString
     paid_amount: DecimalString
     balance: DecimalString | None
+    credit_balance: DecimalString = Decimal("0")
     due_date: date
     status: Literal["open", "paid", "disputed"]
     days_overdue: int | None
@@ -327,6 +328,7 @@ class CustomerInvoiceListResponse(BaseModel):
     overdue_amount: DecimalString
     disputed_outstanding: DecimalString = Decimal("0")
     disputed_invoice_count: int = 0
+    total_credit_balance: DecimalString = Decimal("0")
     invoices: list[CustomerInvoiceResponse]
 
 
@@ -658,6 +660,7 @@ class CollectionQueueItemResponse(MemoryStrictSchema):
         "TALK_TO_SALES_REP",
     ]
     requires_manager_review: bool
+    credit_balance: DecimalString = Decimal("0")
 
 
 class CollectionQueueResponse(MemoryStrictSchema):

@@ -135,7 +135,7 @@ describe("Customer copilot BFF routes", () => {
       `/api/v1/customers/${customerId}/copilot/ask`,
       expect.objectContaining({
         method: "POST",
-        timeoutMs: 60_000,
+        timeoutMs: 90_000,
         body: JSON.stringify({
           query: "make the message softer",
           language: "English",

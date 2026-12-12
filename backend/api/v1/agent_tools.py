@@ -39,7 +39,7 @@ from services.embeddings import (
     MultilingualEmbeddingService,
     get_embedding_service,
 )
-from services.financial_loader import utc_today
+from services.financial_loader import load_tenant_settings, tenant_today, utc_today
 from services.llm_client import LLMClient, LLMConfigurationError
 from services.memory_tool import register_memory_tool
 from services.policy_retrieval import register_policy_tool
@@ -109,7 +109,13 @@ async def ask_customer_copilot(
     embeddings: MultilingualEmbeddingService = Depends(get_embedding_service),
 ) -> CopilotAskResponse:
     customer = get_accessible_customer(access, current_user, customer_id)
-    effective_report_date = payload.report_date or utc_today()
+    if payload.report_date is not None:
+        effective_report_date = payload.report_date
+    else:
+        settings = load_tenant_settings(access, fallback_default=True)
+        effective_report_date = (
+            utc_today() if settings.timezone == "UTC" else tenant_today(settings)
+        )
 
     try:
         conversation = get_or_create_conversation(

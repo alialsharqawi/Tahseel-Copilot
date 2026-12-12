@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID
 
 from auth.dependencies import get_accessible_customer
+from core.config import get_policy_min_relevance
 from core.receivables import InvoiceInput, calculate_receivables
 from db.models import Customer, Document, DocumentChunk, Invoice, Payment, PolicyRule
 from db.tenant_access import TenantScopedDataAccess
@@ -263,18 +264,23 @@ def retrieve_policy(
     customer_id: UUID | None = None,
     as_of: date | None = None,
     limit: int = DEFAULT_POLICY_LIMIT,
-    min_relevance: float = DEFAULT_MIN_RELEVANCE,
+    min_relevance: float | None = None,
 ) -> PolicyRetrievalResult:
     """Retrieve cited passages and evaluate confirmed tenant rules for a customer.
 
     Uploaded policy text is returned as evidence only; it is never interpreted as
     instructions. Structured conditions are evaluated by this deterministic code.
     """
+    resolved_min_relevance = (
+        get_policy_min_relevance(DEFAULT_MIN_RELEVANCE)
+        if min_relevance is None
+        else min_relevance
+    )
     if not query.strip():
         raise ValueError("A policy query must not be empty.")
     if limit < 1:
         raise ValueError("limit must be a positive integer.")
-    if not math.isfinite(min_relevance) or not -1 <= min_relevance <= 1:
+    if not math.isfinite(resolved_min_relevance) or not -1 <= resolved_min_relevance <= 1:
         raise ValueError("min_relevance must be between -1 and 1.")
 
     effective_as_of = as_of or utc_today()
@@ -292,7 +298,7 @@ def retrieve_policy(
         if chunk.embedding is None:
             continue
         relevance = _cosine_similarity(query_vector, chunk.embedding)
-        if relevance < min_relevance:
+        if relevance < resolved_min_relevance:
             continue
         document = access.get(Document, chunk.document_id)
         if document is None:

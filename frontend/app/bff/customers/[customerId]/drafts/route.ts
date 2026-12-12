@@ -70,6 +70,6 @@ export async function POST(
     `/api/v1/customers/${customerId}/drafts`,
     "POST",
     JSON.stringify(body),
-    { csrfValidated: true },
+    { csrfValidated: true, timeoutMs: 60_000 },
   );
 }

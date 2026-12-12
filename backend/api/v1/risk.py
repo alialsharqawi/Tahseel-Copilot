@@ -23,7 +23,7 @@ from core.risk import RiskDateRangeError, RiskScoreResult
 from db.models import RiskScore
 from db.session import get_db
 from db.tenant_access import TenantScopedDataAccess
-from services.financial_loader import load_tenant_settings, utc_today
+from services.financial_loader import load_tenant_settings, tenant_today, utc_today
 from services.risk import (
     RiskConfigurationNotFound,
     RiskCustomerNotFound,
@@ -135,7 +135,11 @@ def get_customer_risk(
                 max_points,
             )
 
-    resolved_report_date = utc_today() if report_date is None else report_date
+    resolved_report_date = (
+        (utc_today() if settings.timezone == "UTC" else tenant_today(settings))
+        if report_date is None
+        else report_date
+    )
     try:
         result = calculate_customer_risk(
             access,

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from auth.dependencies import AuthenticatedUser, get_tenant_access, require_permission
 from auth.permissions import Permission
-from db.models import Customer, Invoice, Payment, Tenant
+from db.models import AuditLog, Customer, Invoice, Payment, Tenant
 from db.session import get_db
 from db.tenant_access import TenantScopedDataAccess
 from services.column_mapping import merge_mapping_suggestions, propose_column_mapping
@@ -21,9 +21,13 @@ from services.data_import import (
     ALLOWED_FIELDS,
     MAX_IMPORT_BYTES,
     ImportFileError,
+    ImportPreviewAlreadyConfirmedError,
     REQUIRED_FIELDS,
+    clean_customer_display_name,
+    consume_preview,
     decode_preview,
     encode_preview,
+    normalize_customer_name_key,
     parse_upload,
     preview_payment_file,
     preview_records,
@@ -314,6 +318,8 @@ def confirm_import(
         payload = decode_preview(preview_token)
         skips = _parse_skip_rows(skip_rows, "skip_rows")
         payment_skips = _parse_skip_rows(skip_payment_rows, "skip_payment_rows")
+    except ImportPreviewAlreadyConfirmedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ImportFileError, _ImportRequestError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if payload.get("tenant_id") != str(current_user.tenant_id):
@@ -404,14 +410,22 @@ def confirm_import(
                     "invoice_numbers": duplicates,
                 },
             )
-        customers = {
-            item.name.casefold(): item
-            for item in access.list(Customer, for_update=True)
+        existing_customers = access.list(Customer, for_update=True)
+        customers_exact = {
+            item.name.casefold(): item for item in existing_customers
         }
+        customers_normalized: dict[str, Customer] = {}
+        for item in existing_customers:
+            customers_normalized.setdefault(
+                normalize_customer_name_key(item.name), item
+            )
         with session.begin_nested():
             for row in mapped:
-                name = row["customer_name"].strip()
-                customer = customers.get(name.casefold())
+                name = clean_customer_display_name(row["customer_name"])
+                norm_key = normalize_customer_name_key(name)
+                customer = customers_exact.get(name.casefold()) or customers_normalized.get(
+                    norm_key
+                )
                 if customer is None:
                     customer = access.insert(
                         Customer,
@@ -425,20 +439,20 @@ def confirm_import(
                             "sales_rep": row.get("sales_rep") or None,
                         },
                     )
-                    customers[name.casefold()] = customer
+                    customers_exact[name.casefold()] = customer
+                    customers_normalized.setdefault(norm_key, customer)
                     created_customers += 1
                 elif row.get("sales_rep"):
                     customer.sales_rep = row["sales_rep"]
                 if customer is not None and row.get("payment_terms"):
                     customer.payment_terms = row["payment_terms"]
                 amount = Decimal(row["invoice_amount"])
-                paid = (
-                    Decimal(row["paid_amount"])
-                    if row.get("paid_amount")
-                    else Decimal("0")
+                has_inline_payment = bool(
+                    row.get("paid_amount") and row.get("payment_date")
                 )
+                paid = Decimal(row["paid_amount"]) if has_inline_payment else Decimal("0")
                 inline_payment_is_current = bool(
-                    row.get("payment_date")
+                    has_inline_payment
                     and date.fromisoformat(row["payment_date"]) <= date_value
                 )
                 requested_status = row.get("status") or "open"
@@ -504,6 +518,24 @@ def confirm_import(
                 if paid_as_of_report[invoice.invoice_number] >= invoice.amount:
                     invoice.status = "paid"
                 created_payments += 1
+            access.insert(
+                AuditLog,
+                {
+                    "user_id": current_user.id,
+                    "action": "data_import.confirm",
+                    "entity_type": "data_import",
+                    "entity_id": str(current_user.tenant_id),
+                    "before": None,
+                    "after": {
+                        "report_date": date_value.isoformat(),
+                        "customers_created": created_customers,
+                        "invoices_created": created_invoices,
+                        "payments_created": created_payments,
+                        "rows_skipped": len(skips),
+                        "payment_rows_skipped": len(payment_skips) + external_skipped,
+                    },
+                },
+            )
         session.commit()
     except HTTPException:
         raise
@@ -528,6 +560,10 @@ def confirm_import(
     except Exception:
         session.rollback()
         raise
+    try:
+        consume_preview(preview_token)
+    except ImportFileError:
+        logger.warning("Unable to mark import preview as consumed after commit.")
     return {
         "customers_created": created_customers,
         "invoices_created": created_invoices,

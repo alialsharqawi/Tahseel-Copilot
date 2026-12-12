@@ -83,7 +83,7 @@ describe("Customer recommendation generation, risk recalculate, and customer PAT
       `/api/v1/customers/${customerId}/recommendations/generate`,
       expect.objectContaining({
         method: "POST",
-        timeoutMs: 60_000,
+        timeoutMs: 90_000,
         body: JSON.stringify({ report_date: "2026-12-01", include_draft: true }),
       }),
     );

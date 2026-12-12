@@ -12,7 +12,7 @@ import {
 export const runtime = "nodejs";
 
 const ALLOWED_FIELDS = new Set(["report_date", "include_draft"]);
-const RECOMMENDATION_TIMEOUT_MS = 60_000;
+const RECOMMENDATION_TIMEOUT_MS = 90_000;
 
 type RouteContext = {
   params: Promise<{ customerId: string }>;

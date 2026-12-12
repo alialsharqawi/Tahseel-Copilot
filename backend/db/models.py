@@ -121,6 +121,11 @@ class Customer(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
             ["users.tenant_id", "users.id"],
             name="fk_customers_tenant_assigned_collector_users",
         ),
+        Index(
+            "ix_customers_tenant_assigned_collector",
+            "tenant_id",
+            "assigned_collector",
+        ),
     )
 
     name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -151,12 +156,24 @@ class Invoice(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "invoices"
     __table_args__ = (
         _enum_check("status", ("open", "paid", "disputed")),
+        CheckConstraint("amount > 0", name="amount_positive"),
+        CheckConstraint("paid_amount >= 0", name="paid_amount_non_negative"),
+        CheckConstraint(
+            "due_date >= invoice_date",
+            name="due_date_on_or_after_invoice_date",
+        ),
         UniqueConstraint(
             "tenant_id",
             "invoice_number",
             name="uq_invoices_tenant_invoice_number",
         ),
         UniqueConstraint("tenant_id", "id", name="uq_invoices_tenant_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "customer_id",
+            "id",
+            name="uq_invoices_tenant_customer_id",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -204,7 +221,14 @@ class Invoice(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
 class Payment(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "payments"
     __table_args__ = (
+        CheckConstraint("amount > 0", name="amount_positive"),
         Index("ix_payments_tenant_invoice", "tenant_id", "invoice_id"),
+        Index(
+            "ix_payments_tenant_customer_date",
+            "tenant_id",
+            "customer_id",
+            "payment_date",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -214,6 +238,11 @@ class Payment(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
             ["tenant_id", "invoice_id"],
             ["invoices.tenant_id", "invoices.id"],
             name="fk_payments_tenant_invoice_invoices",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id", "invoice_id"],
+            ["invoices.tenant_id", "invoices.customer_id", "invoices.id"],
+            name="fk_payments_tenant_customer_invoice_invoices",
         ),
     )
 
@@ -240,6 +269,7 @@ class PromiseToPay(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __table_args__ = (
         _enum_check("status", ("pending", "kept", "broken")),
         _enum_check("source", ("ui", "import")),
+        CheckConstraint("promised_amount > 0", name="promised_amount_positive"),
         Index(
             "ix_promises_to_pay_tenant_customer_deleted",
             "tenant_id",
@@ -262,6 +292,11 @@ class PromiseToPay(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
             ["tenant_id", "invoice_id"],
             ["invoices.tenant_id", "invoices.id"],
             name="fk_promises_to_pay_tenant_invoice_invoices",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id", "invoice_id"],
+            ["invoices.tenant_id", "invoices.customer_id", "invoices.id"],
+            name="fk_promises_to_pay_tenant_customer_invoice_invoices",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "recorded_by"],
@@ -312,6 +347,13 @@ class CustomerNote(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
         _enum_check("note_type", ("collector", "sales_rep", "call_outcome")),
         _enum_check("source", ("ui", "import")),
         Index("ix_customer_notes_tenant_id", "tenant_id"),
+        Index(
+            "ix_customer_notes_tenant_customer_deleted_created",
+            "tenant_id",
+            "customer_id",
+            "deleted_at",
+            "created_at",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -351,6 +393,7 @@ class AgentRun(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "agent_runs"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_agent_runs_tenant_id"),
+        Index("ix_agent_runs_tenant_created", "tenant_id", "created_at"),
         ForeignKeyConstraint(
             ["tenant_id", "user_id"],
             ["users.tenant_id", "users.id"],
@@ -396,6 +439,12 @@ class Recommendation(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
         ),
         _enum_check("status", ("pending", "approved", "edited", "rejected")),
         UniqueConstraint("tenant_id", "id", name="uq_recommendations_tenant_id"),
+        Index(
+            "ix_recommendations_tenant_customer_created",
+            "tenant_id",
+            "customer_id",
+            "created_at",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -448,6 +497,12 @@ class DraftVersion(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "draft_versions"
     __table_args__ = (
         _enum_check("tone", ("formal", "friendly", "firm")),
+        Index(
+            "ix_draft_versions_tenant_recommendation_created",
+            "tenant_id",
+            "recommendation_id",
+            "created_at",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "recommendation_id"],
             ["recommendations.tenant_id", "recommendations.id"],
@@ -504,6 +559,13 @@ class CollectionTask(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
             "recommendation_id",
             unique=True,
             postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_collection_tasks_tenant_created", "tenant_id", "created_at"),
+        Index(
+            "ix_collection_tasks_tenant_assigned_created",
+            "tenant_id",
+            "assigned_to",
+            "created_at",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
@@ -565,6 +627,13 @@ class Conversation(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "conversations"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_conversations_tenant_id"),
+        Index(
+            "ix_conversations_tenant_user_customer_created",
+            "tenant_id",
+            "user_id",
+            "customer_id",
+            "created_at",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "user_id"],
             ["users.tenant_id", "users.id"],
@@ -596,6 +665,12 @@ class Message(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "messages"
     __table_args__ = (
         _enum_check("role", ("user", "assistant", "tool")),
+        Index(
+            "ix_messages_tenant_conversation_created",
+            "tenant_id",
+            "conversation_id",
+            "created_at",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "conversation_id"],
             ["conversations.tenant_id", "conversations.id"],
@@ -672,6 +747,11 @@ class DocumentChunk(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "document_chunks"
     __table_args__ = (
         Index("ix_document_chunks_tenant_id", "tenant_id"),
+        Index(
+            "ix_document_chunks_tenant_document",
+            "tenant_id",
+            "document_id",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "document_id"],
             ["documents.tenant_id", "documents.id"],
@@ -712,6 +792,7 @@ class PolicyRule(UUIDPrimaryKey, TenantScoped, Base):
             "rule_type",
             ("escalation", "grace_period", "limit", "review_required"),
         ),
+        Index("ix_policy_rules_tenant_active", "tenant_id", "active"),
         ForeignKeyConstraint(
             ["tenant_id", "source_document_id"],
             ["documents.tenant_id", "documents.id"],
@@ -784,6 +865,13 @@ class RiskScore(UUIDPrimaryKey, TenantScoped, Base):
     __tablename__ = "risk_scores"
     __table_args__ = (
         _enum_check("level", ("LOW", "MEDIUM", "HIGH", "CRITICAL")),
+        CheckConstraint("score >= 0 AND score <= 100", name="score_range"),
+        Index(
+            "ix_risk_scores_tenant_customer_calculated",
+            "tenant_id",
+            "customer_id",
+            "calculated_at",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -811,6 +899,7 @@ class RiskScore(UUIDPrimaryKey, TenantScoped, Base):
 class AuditLog(UUIDPrimaryKey, TenantScoped, CreatedAt, Base):
     __tablename__ = "audit_logs"
     __table_args__ = (
+        Index("ix_audit_logs_tenant_created", "tenant_id", "created_at"),
         ForeignKeyConstraint(
             ["tenant_id", "user_id"],
             ["users.tenant_id", "users.id"],
