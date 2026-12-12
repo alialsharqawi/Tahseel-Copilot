@@ -1,4 +1,6 @@
 _private/
+owner/
+docs/presentation/present/
 
 # Python
 __pycache__/

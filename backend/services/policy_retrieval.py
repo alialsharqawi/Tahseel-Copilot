@@ -280,7 +280,10 @@ def retrieve_policy(
         raise ValueError("A policy query must not be empty.")
     if limit < 1:
         raise ValueError("limit must be a positive integer.")
-    if not math.isfinite(resolved_min_relevance) or not -1 <= resolved_min_relevance <= 1:
+    if (
+        not math.isfinite(resolved_min_relevance)
+        or not -1 <= resolved_min_relevance <= 1
+    ):
         raise ValueError("min_relevance must be between -1 and 1.")
 
     effective_as_of = as_of or utc_today()

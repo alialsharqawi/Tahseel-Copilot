@@ -85,7 +85,9 @@ class _InMemoryAccess:
             expected = getattr(right, "value", None)
             if field_name is None:
                 continue
-            operator_name = getattr(getattr(condition, "operator", None), "__name__", "")
+            operator_name = getattr(
+                getattr(condition, "operator", None), "__name__", ""
+            )
             if operator_name == "in_op" and isinstance(expected, (list, tuple, set)):
                 rows = [r for r in rows if getattr(r, field_name, None) in expected]
             elif operator_name == "eq":
@@ -330,7 +332,9 @@ def test_single_large_payment_can_satisfy_two_promises_using_leftover_amount() -
         promise_date=date(2026, 11, 15),
         created_at=datetime(2026, 11, 5, tzinfo=timezone.utc),
     )
-    payment = SimpleNamespace(amount=Decimal("10000.00"), payment_date=date(2026, 11, 5))
+    payment = SimpleNamespace(
+        amount=Decimal("10000.00"), payment_date=date(2026, 11, 5)
+    )
 
     derived = derive_invoice_promises_as_of(
         promises=[p1, p2],
@@ -343,7 +347,9 @@ def test_single_large_payment_can_satisfy_two_promises_using_leftover_amount() -
     assert derived[id(p2)] == ("kept", date(2026, 11, 5))
 
 
-def test_retroactive_promise_after_broken_partial_payment_cannot_reuse_payment() -> None:
+def test_retroactive_promise_after_broken_partial_payment_cannot_reuse_payment() -> (
+    None
+):
     # Promise 1 (10,000 due Nov 5, deadline Nov 7) gets partial 6,000 on Nov 3 -> broken.
     # Retroactive/imported Promise 2 (4,000 due Nov 15, created Nov 25) must NOT reuse the Nov 3 payment.
     p1 = SimpleNamespace(
@@ -420,9 +426,7 @@ def test_domain_tool_get_customer_history_respects_promise_created_date(
     monkeypatch.setattr(
         domain_tools,
         "get_accessible_customer",
-        lambda *_args: SimpleNamespace(
-            id=customer_id, tier="regular", sales_rep=None
-        ),
+        lambda *_args: SimpleNamespace(id=customer_id, tier="regular", sales_rep=None),
     )
 
     user = AuthenticatedUser(actor_id, tenant_id, "Owner", "o@example.test", Role.OWNER)
@@ -552,13 +556,27 @@ def test_credit_balance_is_exposed_without_netting_outstanding() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_import_rejects_cancelled_and_negative_credit_notes_and_warns_paid_without_payment() -> None:
+def test_import_rejects_cancelled_and_negative_credit_notes_and_warns_paid_without_payment() -> (
+    None
+):
     headers = ["Client", "Ref", "Issued", "Due Date", "Amount", "Status"]
     mapping = suggest_mapping(headers)
     rows = [
-        dict(zip(headers, ["Acme", "INV-CANC", "2026-01-01", "2026-02-01", "1000", "cancelled"])),
-        dict(zip(headers, ["Acme", "CN-NEG", "2026-01-01", "2026-02-01", "-500", "open"])),
-        dict(zip(headers, ["Acme", "INV-PAID-NOPAY", "2026-01-01", "2026-02-01", "2500", "paid"])),
+        dict(
+            zip(
+                headers,
+                ["Acme", "INV-CANC", "2026-01-01", "2026-02-01", "1000", "cancelled"],
+            )
+        ),
+        dict(
+            zip(headers, ["Acme", "CN-NEG", "2026-01-01", "2026-02-01", "-500", "open"])
+        ),
+        dict(
+            zip(
+                headers,
+                ["Acme", "INV-PAID-NOPAY", "2026-01-01", "2026-02-01", "2500", "paid"],
+            )
+        ),
     ]
     preview = preview_records(headers, rows, mapping, date(2026, 3, 1))
     assert preview["error_rows"] == 2
@@ -654,7 +672,9 @@ def test_import_confirm_records_audit_log_entry(
 
     from api.v1.imports import confirm_import, create_import_preview
 
-    monkeypatch.setenv("APP_SECRET_KEY", "test-import-audit-secret-key-at-least-32-bytes")
+    monkeypatch.setenv(
+        "APP_SECRET_KEY", "test-import-audit-secret-key-at-least-32-bytes"
+    )
     tenant_id = uuid4()
     user_id = uuid4()
     user = AuthenticatedUser(
@@ -727,4 +747,3 @@ def test_import_confirm_records_audit_log_entry(
         "payment_rows_skipped": 0,
     }
     assert "Audit Customer" not in str(entry.after)
-

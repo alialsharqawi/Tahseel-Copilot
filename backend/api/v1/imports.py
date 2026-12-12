@@ -411,9 +411,7 @@ def confirm_import(
                 },
             )
         existing_customers = access.list(Customer, for_update=True)
-        customers_exact = {
-            item.name.casefold(): item for item in existing_customers
-        }
+        customers_exact = {item.name.casefold(): item for item in existing_customers}
         customers_normalized: dict[str, Customer] = {}
         for item in existing_customers:
             customers_normalized.setdefault(
@@ -423,9 +421,9 @@ def confirm_import(
             for row in mapped:
                 name = clean_customer_display_name(row["customer_name"])
                 norm_key = normalize_customer_name_key(name)
-                customer = customers_exact.get(name.casefold()) or customers_normalized.get(
-                    norm_key
-                )
+                customer = customers_exact.get(
+                    name.casefold()
+                ) or customers_normalized.get(norm_key)
                 if customer is None:
                     customer = access.insert(
                         Customer,
@@ -450,7 +448,9 @@ def confirm_import(
                 has_inline_payment = bool(
                     row.get("paid_amount") and row.get("payment_date")
                 )
-                paid = Decimal(row["paid_amount"]) if has_inline_payment else Decimal("0")
+                paid = (
+                    Decimal(row["paid_amount"]) if has_inline_payment else Decimal("0")
+                )
                 inline_payment_is_current = bool(
                     has_inline_payment
                     and date.fromisoformat(row["payment_date"]) <= date_value

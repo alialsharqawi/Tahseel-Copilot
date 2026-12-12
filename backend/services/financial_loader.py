@@ -474,7 +474,9 @@ def load_financial_data(
     else:
         resolved_grace_days = 2
 
-    resolved_tz_name = loaded_settings.timezone if loaded_settings is not None else "UTC"
+    resolved_tz_name = (
+        loaded_settings.timezone if loaded_settings is not None else "UTC"
+    )
 
     if customer_ids is not None:
         unique_ids = list(dict.fromkeys(customer_ids))

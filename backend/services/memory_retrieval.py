@@ -113,7 +113,10 @@ def recall_memory(
         raise ValueError("Memory limits must be positive (recent_count may be zero).")
     if recent_count > limit:
         raise ValueError("recent_count cannot exceed the memory result limit.")
-    if not math.isfinite(resolved_min_relevance) or not -1 <= resolved_min_relevance <= 1:
+    if (
+        not math.isfinite(resolved_min_relevance)
+        or not -1 <= resolved_min_relevance <= 1
+    ):
         raise ValueError("min_relevance must be between -1 and 1.")
 
     service = embeddings or get_embedding_service()

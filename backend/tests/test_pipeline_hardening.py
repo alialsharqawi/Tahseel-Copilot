@@ -350,16 +350,18 @@ def test_consume_preview_raises_already_confirmed_on_decode(
 def test_arabic_customer_name_normalization_prevents_duplicate_customers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("APP_SECRET_KEY", "test-arabic-norm-secret-key-at-least-32-bytes")
-    assert normalize_customer_name_key("شركة الأمل للتجارة") == normalize_customer_name_key(
-        "  شركه  الامل للتجاره "
+    monkeypatch.setenv(
+        "APP_SECRET_KEY", "test-arabic-norm-secret-key-at-least-32-bytes"
     )
+    assert normalize_customer_name_key(
+        "شركة الأمل للتجارة"
+    ) == normalize_customer_name_key("  شركه  الامل للتجاره ")
     assert normalize_customer_name_key("مؤسسة النورى") == normalize_customer_name_key(
         "مؤسسه النوري"
     )
-    assert normalize_customer_name_key("شَرِكَةُ الأملـ للتجارة") == normalize_customer_name_key(
-        "شركة الامل للتجارة"
-    )
+    assert normalize_customer_name_key(
+        "شَرِكَةُ الأملـ للتجارة"
+    ) == normalize_customer_name_key("شركة الامل للتجارة")
 
     headers = [
         "Customer",
@@ -438,7 +440,12 @@ def test_arabic_customer_name_normalization_prevents_duplicate_customers(
         )
     )
     confirmed = confirm_import(
-        staged["preview_token"], "[]", "[]", user, access, session  # type: ignore[arg-type]
+        staged["preview_token"],
+        "[]",
+        "[]",
+        user,
+        access,
+        session,  # type: ignore[arg-type]
     )
     assert confirmed["customers_created"] == 0
     assert confirmed["invoices_created"] == 2
@@ -508,13 +515,18 @@ def test_rag_relevance_thresholds_respect_env_overrides_and_validate(
             return [1.0, 0.0]
 
     pol_res = retrieve_policy(
-        "grace period", access, _UnitEmbeddings()  # type: ignore[arg-type]
+        "grace period",
+        access,
+        _UnitEmbeddings(),  # type: ignore[arg-type]
     )
     assert pol_res.no_relevant_policy_found is False
     assert len(pol_res.passages) == 1
 
     mem_res = recall_memory(
-        "promise", customer_id, access, _UnitEmbeddings()  # type: ignore[arg-type]
+        "promise",
+        customer_id,
+        access,
+        _UnitEmbeddings(),  # type: ignore[arg-type]
     )
     assert mem_res.no_relevant_memory_found is False
     assert len(mem_res.memories) == 1
