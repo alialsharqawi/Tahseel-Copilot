@@ -23,10 +23,44 @@ from configuration.service import (
     ConfigurationRecordNotFound,
     TenantConfigurationService,
 )
+from db.models import PolicyRule, TenantSettings, User
 from db.session import get_db
 from db.tenant_access import TenantScopedDataAccess
 
 router = APIRouter(tags=["tenant configuration"])
+
+
+def _to_settings_response(
+    record: TenantSettings,
+    access: TenantScopedDataAccess,
+) -> TenantSettingsResponse:
+    response = TenantSettingsResponse.model_validate(record)
+    updated_by = record.updated_by
+    if updated_by is None:
+        return response
+    user = access.get(User, updated_by)
+    user_name = getattr(user, "name", None) if user is not None else None
+    return response.model_copy(update={"updated_by_name": user_name})
+
+
+def _to_policy_rule_response(
+    record: PolicyRule,
+    access: TenantScopedDataAccess,
+    user_cache: dict[UUID, str | None] | None = None,
+) -> PolicyRuleResponse:
+    response = PolicyRuleResponse.model_validate(record)
+    confirmed_by = record.confirmed_by
+    if confirmed_by is None:
+        return response
+    if user_cache is not None and confirmed_by in user_cache:
+        return response.model_copy(
+            update={"confirmed_by_name": user_cache[confirmed_by]}
+        )
+    user = access.get(User, confirmed_by)
+    user_name = getattr(user, "name", None) if user is not None else None
+    if user_cache is not None:
+        user_cache[confirmed_by] = user_name
+    return response.model_copy(update={"confirmed_by_name": user_name})
 
 
 @router.get(
@@ -44,7 +78,7 @@ def get_settings(
         record = TenantConfigurationService(access).get_settings(user.tenant_id)
     except ConfigurationRecordNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return TenantSettingsResponse.model_validate(record)
+    return _to_settings_response(record, access)
 
 
 @router.put(
@@ -77,7 +111,7 @@ def put_settings(
             status_code=500,
             detail="Tenant settings could not be saved.",
         ) from exc
-    return TenantSettingsResponse.model_validate(record)
+    return _to_settings_response(record, access)
 
 
 @router.get(
@@ -92,7 +126,8 @@ def list_policy_rules(
     access: TenantScopedDataAccess = Depends(get_tenant_access),
 ) -> list[PolicyRuleResponse]:
     records = TenantConfigurationService(access).list_policy_rules()
-    return [PolicyRuleResponse.model_validate(record) for record in records]
+    user_cache: dict[UUID, str | None] = {}
+    return [_to_policy_rule_response(record, access, user_cache) for record in records]
 
 
 @router.post(
@@ -128,7 +163,7 @@ def create_policy_rule(
             status_code=500,
             detail="Policy rule could not be created.",
         ) from exc
-    return PolicyRuleResponse.model_validate(record)
+    return _to_policy_rule_response(record, access)
 
 
 @router.patch(
@@ -165,7 +200,7 @@ def update_policy_rule(
             status_code=500,
             detail="Policy rule could not be updated.",
         ) from exc
-    return PolicyRuleResponse.model_validate(record)
+    return _to_policy_rule_response(record, access)
 
 
 @router.post(
@@ -196,4 +231,4 @@ def confirm_policy_rule(
             status_code=500,
             detail="Policy rule could not be confirmed.",
         ) from exc
-    return PolicyRuleResponse.model_validate(record)
+    return _to_policy_rule_response(record, access)

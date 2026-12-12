@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import Link from "next/link";
 
 import { formatMoneyCompact } from "./formatters";
 
@@ -17,6 +18,8 @@ export type AgingBarChartProps = {
   ariaLabel: string;
   totalLegend: string;
   disputedLegend: string;
+  totalPrefix?: string;
+  disputedPrefix?: string;
   rtl?: boolean;
 };
 
@@ -28,6 +31,7 @@ export type RiskDistributionTier = {
   count: number;
   accountsLabel: string;
   exposure: string;
+  href?: string;
 };
 
 export type RiskDistributionChartProps = {
@@ -66,6 +70,8 @@ export function AgingBarChart({
   ariaLabel,
   totalLegend,
   disputedLegend,
+  totalPrefix,
+  disputedPrefix,
   rtl = false,
 }: AgingBarChartProps) {
   const patternId = useId();
@@ -125,12 +131,20 @@ export function AgingBarChart({
               <div className="aging-bar-row-header">
                 {bucket.label}{" "}
                 <span className="aging-bar-values">
+                  {totalPrefix && (
+                    <span className="aging-bar-prefix">{totalPrefix}</span>
+                  )}
                   <bdi className="aging-bar-total" dir={moneyDir}>
                     {compactTotal}
                   </bdi>
                   {compactDisputed && (
                     <>
                       {" · "}
+                      {disputedPrefix && (
+                        <span className="aging-bar-prefix aging-bar-disputed">
+                          {disputedPrefix}
+                        </span>
+                      )}
                       <bdi className="aging-bar-disputed" dir={moneyDir}>
                         {compactDisputed}
                       </bdi>
@@ -272,11 +286,8 @@ export function RiskDistributionChart({
       <div className="dashboard-risk-grid">
         {tiers.map((tier) => {
           const exactExposure = `${currency} ${tier.exposure}`;
-          return (
-            <div
-              key={tier.key}
-              className={`dashboard-risk-card dashboard-risk-card-${tier.key}`}
-            >
+          const cardContent = (
+            <>
               <div className="dashboard-risk-card-head">
                 <span
                   className="chart-tier-dot"
@@ -289,7 +300,7 @@ export function RiskDistributionChart({
               <bdi
                 className="dashboard-money"
                 dir={moneyDir}
-                tabIndex={0}
+                tabIndex={tier.href ? undefined : 0}
                 aria-label={exactExposure}
                 data-exact={exactExposure}
                 title={exactExposure}
@@ -298,6 +309,27 @@ export function RiskDistributionChart({
                   {formatMoneyCompact(tier.exposure, currency)}
                 </span>
               </bdi>
+            </>
+          );
+
+          if (tier.href) {
+            return (
+              <Link
+                key={tier.key}
+                href={tier.href}
+                className={`dashboard-risk-card dashboard-risk-card-${tier.key} dashboard-risk-card-link`}
+              >
+                {cardContent}
+              </Link>
+            );
+          }
+
+          return (
+            <div
+              key={tier.key}
+              className={`dashboard-risk-card dashboard-risk-card-${tier.key}`}
+            >
+              {cardContent}
             </div>
           );
         })}

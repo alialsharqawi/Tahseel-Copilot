@@ -56,6 +56,9 @@ export const optionalImportTargets = [
   "payment_date",
   "sales_rep",
   "payment_terms",
+  "phone",
+  "email",
+  "status",
 ] as const;
 
 export const importTargetFields = [

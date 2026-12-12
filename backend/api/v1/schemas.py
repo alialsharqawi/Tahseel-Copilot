@@ -231,6 +231,12 @@ class CustomerSummaryResponse(BaseModel):
     contact_person: str | None
     status: str
     created_at: datetime
+    outstanding_balance: DecimalString | None = None
+    collectible_overdue: DecimalString | None = None
+    disputed_outstanding: DecimalString | None = None
+    disputed_invoice_count: int | None = None
+    risk_score: int | None = None
+    risk_level: str | None = None
 
 
 class CustomerUpdateRequest(BaseModel):
@@ -446,7 +452,23 @@ class PolicyDocumentResponse(BaseModel):
     type: PolicyDocumentType
     effective_date: date | None
     chunk_count: int
+    sections: list[str] = Field(default_factory=list)
     created_at: datetime | None = None
+
+
+class PolicyDocumentChunkResponse(BaseModel):
+    id: UUID
+    section: str | None = None
+    page: int | None = None
+    text: str
+
+
+class PolicyDocumentChunksResponse(BaseModel):
+    document_id: UUID
+    document_name: str
+    document_type: PolicyDocumentType
+    effective_date: date | None = None
+    chunks: list[PolicyDocumentChunkResponse]
 
 
 class DashboardMetricResponse(BaseModel):
@@ -467,6 +489,7 @@ class DashboardKpisResponse(BaseModel):
     overdue_receivables: DecimalString
     overdue_ratio: DecimalString | None
     disputed_outstanding: DecimalString
+    disputed_overdue: DecimalString = Decimal("0")
     adbt_days: DecimalString | None
     dso: DashboardDsoResponse
     high_risk_exposure: DashboardMetricResponse
@@ -474,6 +497,8 @@ class DashboardKpisResponse(BaseModel):
 
 class DashboardForecastWindowResponse(BaseModel):
     availability: Literal["available", "unavailable"]
+    window_start: date | None = None
+    window_end: date | None = None
     low: DecimalString | None
     expected: DecimalString | None
     high: DecimalString | None
@@ -1041,8 +1066,10 @@ class CollectionTaskResponse(MemoryStrictSchema):
     id: UUID
     tenant_id: UUID
     customer_id: UUID
+    customer_name: str | None = None
     recommendation_id: UUID
     assigned_to: UUID
+    assigned_to_name: str | None = None
     priority: TaskPriority
     action: TaskAction
     due_at: datetime

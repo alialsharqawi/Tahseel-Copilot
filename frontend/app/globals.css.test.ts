@@ -201,7 +201,7 @@ describe("directional layout styles", () => {
     const focusColor =
       focus.match(/outline:\s*3px solid (#[0-9a-f]{6})/i)?.[1] ?? "";
 
-    expect(background.toLowerCase()).toBe("#fffde7");
+    expect(background.toLowerCase()).toBe("#ffffff");
     expect(focus).toMatch(/outline-offset:\s*2px/);
     expect(contrastRatio(focusColor, background)).toBeGreaterThanOrEqual(3);
   });

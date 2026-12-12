@@ -183,8 +183,13 @@ describe("CollectionQueuePage", () => {
     renderPage();
 
     await screen.findByRole("table");
-    expect(await screen.findByText("Disputed invoices: 3")).toBeTruthy();
-    const reviewLink = within(screen.getByRole("main")).getByRole("link", {
+    const disputedHeading = await screen.findByRole("heading", {
+      name: "Disputed invoices paused",
+    });
+    const disputedCard = disputedHeading.closest("article");
+    expect(disputedCard).not.toBeNull();
+    expect(within(disputedCard!).getByText("3")).toBeTruthy();
+    const reviewLink = within(disputedCard!).getByRole("link", {
       name: "Review disputed invoices",
     });
     expect(reviewLink.getAttribute("href")).toBe("/disputed-invoices");
@@ -317,7 +322,7 @@ describe("CollectionQueuePage", () => {
 
     const table = await screen.findByRole("table");
     expect(table.closest("[dir='rtl']")).not.toBeNull();
-    expect(within(table).getByText("\u2066310.0K\u2069 ج.م.")).toBeTruthy();
+    expect(within(table).getByText("\u2066310.0\u2069 ألف ج.م.")).toBeTruthy();
     expect(within(table).getByText(/مرتفعة\s*·\s*70/)).toBeTruthy();
     expect(within(table).getByText("تحدّث مع مندوب المبيعات أولًا")).toBeTruthy();
     expect(within(table).getByText("درجة الاستعجال")).toBeTruthy();

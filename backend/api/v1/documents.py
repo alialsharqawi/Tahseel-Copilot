@@ -3,14 +3,19 @@ from __future__ import annotations
 import logging
 from datetime import date
 from pathlib import PurePosixPath
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from api.v1.schemas import PolicyDocumentResponse, PolicyDocumentType
+from api.v1.schemas import (
+    PolicyDocumentChunkResponse,
+    PolicyDocumentChunksResponse,
+    PolicyDocumentResponse,
+    PolicyDocumentType,
+)
 from auth.dependencies import (
     AuthenticatedUser,
     get_tenant_access,
@@ -18,7 +23,7 @@ from auth.dependencies import (
 )
 from auth.permissions import Permission
 from core.config import get_document_storage_dir
-from db.models import Document, DocumentChunk
+from db.models import AuditLog, Document, DocumentChunk
 from db.session import get_db
 from db.tenant_access import TenantScopedDataAccess
 from services.document_storage import DocumentStorage
@@ -65,6 +70,7 @@ def list_policy_documents(
         return []
     document_ids = [doc.id for doc in documents]
     chunk_counts: dict[object, int] = {}
+    sections_by_doc: dict[object, list[str]] = {}
     if isinstance(db, Session):
         rows = db.execute(
             select(DocumentChunk.document_id, func.count(DocumentChunk.id))
@@ -75,11 +81,31 @@ def list_policy_documents(
             .group_by(DocumentChunk.document_id)
         ).all()
         chunk_counts = {doc_id: int(count) for doc_id, count in rows}
+
+        section_rows = db.execute(
+            select(DocumentChunk.document_id, DocumentChunk.section)
+            .where(
+                DocumentChunk.tenant_id == access.tenant_id,
+                DocumentChunk.document_id.in_(document_ids),
+                DocumentChunk.section.is_not(None),
+            )
+            .order_by(DocumentChunk.section, DocumentChunk.id)
+        ).all()
+        for doc_id, section in section_rows:
+            if section:
+                bucket = sections_by_doc.setdefault(doc_id, [])
+                if section not in bucket:
+                    bucket.append(section)
     else:
         for chunk in access.list(
             DocumentChunk, DocumentChunk.document_id.in_(document_ids)
         ):
             chunk_counts[chunk.document_id] = chunk_counts.get(chunk.document_id, 0) + 1
+            section = getattr(chunk, "section", None)
+            if section:
+                bucket = sections_by_doc.setdefault(chunk.document_id, [])
+                if section not in bucket:
+                    bucket.append(section)
 
     return [
         PolicyDocumentResponse(
@@ -89,10 +115,64 @@ def list_policy_documents(
             type=PolicyDocumentType(doc.type),
             effective_date=doc.effective_date,
             chunk_count=chunk_counts.get(doc.id, 0),
+            sections=sections_by_doc.get(doc.id, []),
             created_at=getattr(doc, "created_at", None),
         )
         for doc in documents
     ]
+
+
+@router.get(
+    "/{document_id}/chunks",
+    response_model=PolicyDocumentChunksResponse,
+    summary="List indexed passages and sections for a policy document",
+    responses={
+        401: {"description": "Authentication is required."},
+        403: {
+            "description": "Only Owners and Finance Managers can view policy document passages."
+        },
+        404: {"description": "Policy document not found."},
+    },
+)
+def get_policy_document_chunks(
+    document_id: UUID,
+    _caller: AuthenticatedUser = Depends(
+        require_permission(Permission.IMPORT_DATA_AND_POLICIES)
+    ),
+    access: TenantScopedDataAccess = Depends(get_tenant_access),
+) -> PolicyDocumentChunksResponse:
+    """Return all indexed chunks and section labels for one tenant-scoped document."""
+    document = access.get(Document, document_id)
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Policy document not found.",
+        )
+
+    chunks = access.list(
+        DocumentChunk,
+        DocumentChunk.document_id == document.id,
+    )
+    ordered_chunks = sorted(
+        chunks,
+        key=lambda chunk: (chunk.section or "", str(getattr(chunk, "id", ""))),
+    )
+
+    return PolicyDocumentChunksResponse(
+        document_id=document.id,
+        document_name=document.name,
+        document_type=PolicyDocumentType(document.type),
+        effective_date=document.effective_date,
+        chunks=[
+            PolicyDocumentChunkResponse(
+                id=chunk.id,
+                section=chunk.section,
+                page=chunk.page,
+                text=chunk.text,
+            )
+            for chunk in ordered_chunks
+        ],
+    )
 
 
 @router.post(
@@ -236,6 +316,24 @@ def upload_policy_document(
                     "embedding": embedding,
                 },
             )
+        access.insert(
+            AuditLog,
+            {
+                "user_id": uploader.id,
+                "action": "document.upload",
+                "entity_type": "document",
+                "entity_id": str(document.id),
+                "before": None,
+                "after": {
+                    "name": document.name,
+                    "type": document.type,
+                    "effective_date": (
+                        effective_date.isoformat() if effective_date else None
+                    ),
+                    "chunk_count": len(chunks),
+                },
+            },
+        )
         db.commit()
         committed = True
     except SQLAlchemyError as exc:
@@ -266,6 +364,11 @@ def upload_policy_document(
                     extra={"tenant_id": str(uploader.tenant_id)},
                 )
 
+    unique_sections: list[str] = []
+    for chunk in chunks:
+        if chunk.section and chunk.section not in unique_sections:
+            unique_sections.append(chunk.section)
+
     return PolicyDocumentResponse(
         id=document.id,
         tenant_id=document.tenant_id,
@@ -273,6 +376,7 @@ def upload_policy_document(
         type=PolicyDocumentType(document.type),
         effective_date=document.effective_date,
         chunk_count=len(chunks),
+        sections=unique_sections,
         created_at=getattr(document, "created_at", None),
     )
 

@@ -122,7 +122,7 @@ describe("DisputedInvoicesPage", () => {
     expect(screen.getByRole("link", { name: "Delta Trading" }).getAttribute("href")).toBe(
       `/customers/${customerId}`,
     );
-    expect(screen.getByText("Omar Adel")).toBeTruthy();
+    expect(screen.getAllByText("Omar Adel").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Damaged goods reported")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Clear dispute" }));
@@ -216,5 +216,85 @@ describe("DisputedInvoicesPage", () => {
     expect(screen.getByText("Showing 21–25 of 25")).toBeTruthy();
     expect(screen.getByText("INV-9121")).toBeTruthy();
     expect(screen.queryByText("INV-9101")).toBeNull();
+  });
+
+  it("filters by due status, collector, sorts by highest balance, and avoids duplicate money or due-date fallbacks", async () => {
+    const multiResponse = {
+      report_date: "2026-12-12",
+      count: 2,
+      total_disputed_outstanding: "3500.00",
+      items: [
+        {
+          ...disputedResponse.items[0],
+          id: "22222222-2222-4222-8222-000000000001",
+          invoice_number: "INV-OVERDUE",
+          amount: "2000.00",
+          paid_amount: "500.00",
+          balance: "1500.00",
+          days_overdue: 45,
+          disputed_at: "2026-11-25T10:00:00Z",
+          assigned_collector: "collector-1",
+          assigned_collector_name: "Collector One",
+        },
+        {
+          ...disputedResponse.items[0],
+          id: "22222222-2222-4222-8222-000000000002",
+          customer_id: "33333333-3333-4333-8333-000000000002",
+          customer_name: "Nile Pharma",
+          invoice_number: "INV-CURRENT",
+          due_date: "2026-12-25",
+          amount: "2000.00",
+          paid_amount: "0.00",
+          balance: "2000.00",
+          days_overdue: null,
+          disputed_at: null,
+          assigned_collector: "collector-2",
+          assigned_collector_name: "Collector Two",
+        },
+      ],
+    };
+
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: baseUser }));
+      }
+      if (url === "/bff/invoices/disputed") {
+        return Promise.resolve(jsonResponse(multiResponse));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("INV-OVERDUE")).toBeTruthy();
+    expect(screen.getByText("INV-CURRENT")).toBeTruthy();
+    expect(screen.getByText("2 accounts")).toBeTruthy();
+    // Partial payment vs unpaid avoids duplicating identical balance/amount
+    expect(screen.getByText("Paid EGP 500.00 of EGP 2,000.00")).toBeTruthy();
+    expect(screen.getByText("Unpaid")).toBeTruthy();
+    // Null disputed_at displays Unavailable instead of misleading due_date
+    expect(screen.getByText("Unavailable")).toBeTruthy();
+
+    // Sort by highest balance puts INV-CURRENT (2000) before INV-OVERDUE (1500)
+    fireEvent.change(screen.getByLabelText("Sort by"), {
+      target: { value: "highest_balance" },
+    });
+    const rows = screen.getAllByRole("row");
+    expect(rows[1].textContent).toContain("INV-CURRENT");
+    expect(rows[2].textContent).toContain("INV-OVERDUE");
+
+    // Filter to Overdue only
+    fireEvent.click(screen.getByRole("button", { name: /^Overdue/i }));
+    expect(screen.getByText("INV-OVERDUE")).toBeTruthy();
+    expect(screen.queryByText("INV-CURRENT")).toBeNull();
+
+    // Clear filters then filter by Assigned collector
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.change(screen.getByLabelText("Assigned collector"), {
+      target: { value: "collector-2" },
+    });
+    expect(screen.getByText("INV-CURRENT")).toBeTruthy();
+    expect(screen.queryByText("INV-OVERDUE")).toBeNull();
   });
 });

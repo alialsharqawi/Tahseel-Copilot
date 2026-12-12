@@ -62,11 +62,11 @@ export function isCustomerId(value: string): boolean {
 export async function proxyCustomerRequest(
   request: NextRequest,
   path: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE" | "PATCH",
   body?: string,
   options: { csrfValidated?: boolean; timeoutMs?: number } = {},
 ): Promise<NextResponse> {
-  if (method === "POST" && !options.csrfValidated && !hasValidCsrfToken(request)) {
+  if (method !== "GET" && !options.csrfValidated && !hasValidCsrfToken(request)) {
     return csrfInvalidResponse();
   }
 
@@ -99,6 +99,16 @@ export async function proxyCustomerRequest(
 
   if (upstream.status >= 500) {
     return errorResponse("Customer service unavailable", 502);
+  }
+
+  if (upstream.status === 204) {
+    return NextResponse.json(
+      { deleted: true },
+      {
+        status: 200,
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
   }
 
   let data: unknown;

@@ -1,11 +1,13 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 
 import { useAuth } from "../components/auth-provider";
@@ -24,6 +26,7 @@ import type { PolicyCitation } from "./recommendation-data";
 type Props = {
   customerId: string;
   reportDate?: string | null;
+  onCollapse?: () => void;
 };
 
 type ConversationSummary = {
@@ -72,6 +75,135 @@ const QUICK_PROMPTS: readonly TranslationKey[] = [
   "copilot.prompts.lastAgreement",
   "copilot.prompts.whichPolicy",
 ];
+
+const TOOL_LABEL_KEYS: Record<string, TranslationKey> = {
+  get_receivables: "copilot.tool.get_receivables",
+  calculate_risk: "copilot.tool.calculate_risk",
+  calculate_priority: "copilot.tool.calculate_priority",
+  get_customer_history: "copilot.tool.get_customer_history",
+  get_portfolio_kpis: "copilot.tool.get_portfolio_kpis",
+  forecast_cash: "copilot.tool.forecast_cash",
+  retrieve_policy: "copilot.tool.retrieve_policy",
+  recall_memory: "copilot.tool.recall_memory",
+};
+
+function stripPreviewMarkdown(text: string): string {
+  return text
+    .replace(/[*#`]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function renderInlineMarkdown(line: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let tokenIndex = 0;
+  while ((match = pattern.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(line.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      nodes.push(
+        <strong key={`b-${tokenIndex}`}>{token.slice(2, -2)}</strong>,
+      );
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push(
+        <code key={`c-${tokenIndex}`} className="le-md-code" dir="ltr">
+          {token.slice(1, -1)}
+        </code>,
+      );
+    }
+    tokenIndex += 1;
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < line.length) {
+    nodes.push(line.slice(lastIndex));
+  }
+  return nodes.length > 0 ? nodes : [line];
+}
+
+function CopilotMarkdownContent({ content }: { content: string }) {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const blocks: ReactNode[] = [];
+  let listItems: string[] = [];
+  let listType: "ul" | "ol" | null = null;
+  let blockKey = 0;
+
+  function flushList() {
+    if (!listType || listItems.length === 0) {
+      return;
+    }
+    const items = listItems.map((item, idx) => (
+      <li key={`li-${idx}`}>{renderInlineMarkdown(item)}</li>
+    ));
+    blocks.push(
+      listType === "ol" ? (
+        <ol key={`blk-${blockKey++}`} className="le-md-list le-md-olist">
+          {items}
+        </ol>
+      ) : (
+        <ul key={`blk-${blockKey++}`} className="le-md-list">
+          {items}
+        </ul>
+      ),
+    );
+    listItems = [];
+    listType = null;
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushList();
+      blocks.push(<hr key={`blk-${blockKey++}`} className="le-md-hr" />);
+      continue;
+    }
+    const headingMatch = /^#{1,4}\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      flushList();
+      blocks.push(
+        <h4 key={`blk-${blockKey++}`} className="le-md-heading">
+          {renderInlineMarkdown(headingMatch[1])}
+        </h4>,
+      );
+      continue;
+    }
+    const ulMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
+    if (ulMatch) {
+      if (listType !== "ul") {
+        flushList();
+        listType = "ul";
+      }
+      listItems.push(ulMatch[1]);
+      continue;
+    }
+    const olMatch = /^\d+[.)]\s+(.+)$/.exec(trimmed);
+    if (olMatch) {
+      if (listType !== "ol") {
+        flushList();
+        listType = "ol";
+      }
+      listItems.push(olMatch[1]);
+      continue;
+    }
+    flushList();
+    blocks.push(
+      <p key={`blk-${blockKey++}`} className="le-md-p">
+        {renderInlineMarkdown(trimmed)}
+      </p>,
+    );
+  }
+  flushList();
+
+  return <Fragment>{blocks}</Fragment>;
+}
 
 function parseConversationSummary(value: unknown): ConversationSummary | null {
   if (
@@ -247,7 +379,11 @@ function statusWarningKey(status: string | undefined): TranslationKey | null {
   return "copilot.status.failed";
 }
 
-export function CopilotChat({ customerId, reportDate = null }: Props) {
+export function CopilotChat({
+  customerId,
+  reportDate = null,
+  onCollapse,
+}: Props) {
   const { status: authStatus, refreshSession } = useAuth();
   const { locale, t } = useLocale();
   const [threads, setThreads] = useState<ConversationSummary[]>([]);
@@ -258,6 +394,7 @@ export function CopilotChat({ customerId, reportDate = null }: Props) {
   const [sending, setSending] = useState(false);
   const [loadingThreadId, setLoadingThreadId] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState<TranslationKey | null>(null);
+  const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
   const askInFlight = useRef(false);
 
   useEffect(() => {
@@ -353,6 +490,7 @@ export function CopilotChat({ customerId, reportDate = null }: Props) {
       askInFlight.current = true;
       setSending(true);
       setErrorKey(null);
+      setLastFailedQuery(null);
 
       try {
         const payload: Record<string, unknown> = {
@@ -426,6 +564,7 @@ export function CopilotChat({ customerId, reportDate = null }: Props) {
         const csrfInvalid =
           error instanceof CustomerApiError && error.code === "csrf_invalid";
         setErrorKey(copilotErrorKey(code, csrfInvalid));
+        setLastFailedQuery(trimmed);
         if (code === 401) {
           await refreshSession({ preserveOnUnauthorized: true });
         }
@@ -444,207 +583,282 @@ export function CopilotChat({ customerId, reportDate = null }: Props) {
 
   return (
     <section
-      className="customer-panel copilot-panel"
+      className="customer-panel copilot-panel le-chat-card"
       aria-labelledby="customer-copilot-title"
       aria-busy={sending || loadingThreadId !== null}
     >
-      <div className="copilot-header">
+      <div className="copilot-header le-chat-header">
         <div>
-          <h2 id="customer-copilot-title">{t("copilot.title")}</h2>
-          <p className="customer-subtle">{t("copilot.subtitle")}</p>
+          <div className="customer-ai-title-wrap">
+            <h2 id="customer-copilot-title" className="le-card-title">
+              {t("copilot.title")}
+            </h2>
+          </div>
+          <p className="le-card-subtitle">{t("copilot.subtitle")}</p>
         </div>
-        <button
-          type="button"
-          className="workspace-btn-secondary workspace-btn-small"
-          onClick={startNewConversation}
-          disabled={sending}
-        >
-          {t("copilot.threads.new")}
-        </button>
+        <div className="workspace-actions">
+          <button
+            type="button"
+            className="le-btn-secondary le-btn-sm"
+            onClick={startNewConversation}
+            disabled={sending}
+          >
+            {t("copilot.threads.new")}
+          </button>
+          {onCollapse && (
+            <button
+              type="button"
+              className="le-btn-secondary le-btn-sm"
+              onClick={onCollapse}
+            >
+              {t("copilot.toggleHide")}
+            </button>
+          )}
+        </div>
       </div>
 
-      <div
-        className="copilot-threads"
-        role="region"
-        aria-label={t("copilot.threads.label")}
-      >
-        {threadsLoading ? (
-          <span className="customer-subtle" role="status">
-            {t("copilot.threads.loading")}
-          </span>
-        ) : threads.length === 0 ? (
-          <span className="customer-subtle">{t("copilot.threads.empty")}</span>
-        ) : (
-          threads.map((thread) => (
-            <button
-              key={thread.id}
-              type="button"
-              className={`copilot-thread-button${
-                conversationId === thread.id ? " is-active" : ""
-              }`}
-              disabled={sending || loadingThreadId === thread.id}
-              onClick={() => void loadConversation(thread.id)}
+      {(threadsLoading || threads.length > 0) && (
+        <details
+          className="le-threads-accordion"
+          role="region"
+          aria-label={t("copilot.threads.label")}
+        >
+          <summary className="le-threads-summary">
+            {threadsLoading
+              ? t("copilot.threads.loading")
+              : t("copilot.threads.toggle").replace(
+                  "{count}",
+                  formatNumber(threads.length, locale),
+                )}
+          </summary>
+          {!threadsLoading && (
+            <div className="copilot-threads le-chat-threads-list">
+              {threads.map((thread) => (
+                <button
+                  key={thread.id}
+                  type="button"
+                  className={`copilot-thread-button${
+                    conversationId === thread.id ? " is-active" : ""
+                  }`}
+                  disabled={sending || loadingThreadId === thread.id}
+                  onClick={() => void loadConversation(thread.id)}
+                >
+                  <span dir="auto">
+                    {thread.last_message_preview
+                      ? stripPreviewMarkdown(thread.last_message_preview)
+                      : t("copilot.threads.untitled")}
+                  </span>{" "}
+                  (
+                  {t("copilot.threads.messagesCount").replace(
+                    "{count}",
+                    formatNumber(thread.message_count, locale),
+                  )}
+                  )
+                </button>
+              ))}
+            </div>
+          )}
+        </details>
+      )}
+
+      <div className="le-chat-stream">
+        {turns.length === 0 ? (
+          <div className="le-chat-empty-center" role="status">
+            <p className="le-chat-empty-title">{t("copilot.emptyTitle")}</p>
+            <p className="le-chat-empty-sub">{t("copilot.empty")}</p>
+            <div
+              className="le-chat-starter-grid"
+              role="group"
+              aria-label={t("copilot.prompts.label")}
             >
-              <span dir="auto">
-                {thread.last_message_preview || t("copilot.threads.untitled")}
-              </span>{" "}
-              (
-              {t("copilot.threads.messagesCount").replace(
-                "{count}",
-                formatNumber(thread.message_count, locale),
-              )}
-              )
-            </button>
-          ))
+              {QUICK_PROMPTS.map((promptKey) => {
+                const promptText = t(promptKey);
+                return (
+                  <button
+                    key={promptKey}
+                    type="button"
+                    className="le-chat-starter-btn"
+                    disabled={sending}
+                    onClick={() => {
+                      setQuestion(promptText);
+                      void submitQuestion(promptText);
+                    }}
+                  >
+                    {promptText}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <ol className="copilot-messages le-chat-messages" aria-live="polite">
+            {turns.map((turn) => {
+              const warningKey = statusWarningKey(turn.status);
+              return (
+                <li
+                  key={turn.id}
+                  className={`copilot-turn ${
+                    turn.is_summary
+                      ? "copilot-turn-summary"
+                      : turn.role === "user"
+                        ? "copilot-turn-user"
+                        : "copilot-turn-assistant"
+                  }`}
+                >
+                  <div className="copilot-turn-header">
+                    <strong>
+                      {turn.role === "user"
+                        ? t("copilot.role.user")
+                        : t("copilot.role.assistant")}
+                    </strong>
+                    <time dateTime={turn.created_at}>
+                      {formatDateTime(new Date(turn.created_at), locale)}
+                    </time>
+                  </div>
+
+                  {turn.is_summary && (
+                    <p className="customer-subtle" role="note">
+                      {t("copilot.summaryNote")}
+                    </p>
+                  )}
+
+                  {turn.role === "assistant" ? (
+                    <div className="copilot-turn-content le-md-body" dir="auto">
+                      <CopilotMarkdownContent content={turn.content} />
+                    </div>
+                  ) : (
+                    <p className="copilot-turn-content" dir="auto">
+                      {turn.content}
+                    </p>
+                  )}
+
+                  {warningKey && (
+                    <p className="customer-ai-review" role="alert">
+                      {t(warningKey)}
+                    </p>
+                  )}
+
+                  {turn.requires_human_review && (
+                    <div className="copilot-badges">
+                      <span className="copilot-badge copilot-badge-warning">
+                        {t("copilot.requiresReview")}
+                      </span>
+                    </div>
+                  )}
+
+                  {turn.no_relevant_policy_found && (
+                    <p className="customer-subtle">{t("copilot.noPolicyFound")}</p>
+                  )}
+
+                  {turn.tools_used && turn.tools_used.length > 0 && (
+                    <div
+                      className="copilot-badges"
+                      aria-label={t("copilot.toolsUsed")}
+                    >
+                      {turn.tools_used.map((tool) => {
+                        const labelKey = TOOL_LABEL_KEYS[tool];
+                        return (
+                          <span
+                            className="copilot-badge"
+                            key={tool}
+                            dir={labelKey ? undefined : "ltr"}
+                          >
+                            {labelKey ? t(labelKey) : tool}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {turn.policy_citations && turn.policy_citations.length > 0 && (
+                    <div>
+                      <strong className="customer-subtle">
+                        {t("copilot.citations")}
+                      </strong>
+                      <ul className="customer-ai-citations">
+                        {turn.policy_citations.map((citation, index) => (
+                          <li key={`${citation.document}-${index}`} dir="auto">
+                            {citation.document}
+                            {citation.section ? `, ${citation.section}` : ""}
+                            {citation.page !== null
+                              ? `, ${t("recommendations.page")} ${citation.page}`
+                              : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {turn.memories_used && turn.memories_used.length > 0 && (
+                    <div>
+                      <strong className="customer-subtle">
+                        {t("copilot.memoriesUsed")}
+                      </strong>
+                      <ul className="customer-ai-citations">
+                        {turn.memories_used.map((memory, index) => (
+                          <li key={memory.id ?? `${index}-${memory.text}`} dir="auto">
+                            {memory.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
         )}
       </div>
 
-      <div
-        className="copilot-prompts"
-        role="group"
-        aria-label={t("copilot.prompts.label")}
-      >
-        {QUICK_PROMPTS.map((promptKey) => {
-          const promptText = t(promptKey);
-          return (
+      {errorKey && (
+        <div className="le-chat-error" role="alert">
+          <p className="customer-error">{t(errorKey)}</p>
+          {lastFailedQuery && (
             <button
-              key={promptKey}
               type="button"
-              className="copilot-prompt-chip"
+              className="le-btn-secondary le-btn-sm"
               disabled={sending}
-              onClick={() => {
-                setQuestion(promptText);
-                void submitQuestion(promptText);
-              }}
+              onClick={() => void submitQuestion(lastFailedQuery)}
             >
-              {promptText}
+              {t("copilot.retry")}
             </button>
-          );
-        })}
-      </div>
+          )}
+        </div>
+      )}
 
-      {turns.length === 0 ? (
-        <p className="customer-empty" role="status">
-          {t("copilot.empty")}
-        </p>
-      ) : (
-        <ol className="copilot-messages" aria-live="polite">
-          {turns.map((turn) => {
-            const warningKey = statusWarningKey(turn.status);
+      {turns.length > 0 && (
+        <div
+          className="copilot-prompts le-chat-prompts"
+          role="group"
+          aria-label={t("copilot.prompts.label")}
+        >
+          {QUICK_PROMPTS.map((promptKey) => {
+            const promptText = t(promptKey);
             return (
-              <li
-                key={turn.id}
-                className={`copilot-turn ${
-                  turn.is_summary
-                    ? "copilot-turn-summary"
-                    : turn.role === "user"
-                      ? "copilot-turn-user"
-                      : "copilot-turn-assistant"
-                }`}
+              <button
+                key={promptKey}
+                type="button"
+                className="copilot-prompt-chip"
+                disabled={sending}
+                onClick={() => {
+                  setQuestion(promptText);
+                  void submitQuestion(promptText);
+                }}
               >
-                <div className="copilot-turn-header">
-                  <strong>
-                    {turn.role === "user"
-                      ? t("copilot.role.user")
-                      : t("copilot.role.assistant")}
-                  </strong>
-                  <time dateTime={turn.created_at}>
-                    {formatDateTime(new Date(turn.created_at), locale)}
-                  </time>
-                </div>
-
-                {turn.is_summary && (
-                  <p className="customer-subtle" role="note">
-                    {t("copilot.summaryNote")}
-                  </p>
-                )}
-
-                <p className="copilot-turn-content" dir="auto">
-                  {turn.content}
-                </p>
-
-                {warningKey && (
-                  <p className="customer-ai-review" role="alert">
-                    {t(warningKey)}
-                  </p>
-                )}
-
-                {turn.requires_human_review && (
-                  <div className="copilot-badges">
-                    <span className="copilot-badge copilot-badge-warning">
-                      {t("copilot.requiresReview")}
-                    </span>
-                  </div>
-                )}
-
-                {turn.no_relevant_policy_found && (
-                  <p className="customer-subtle">{t("copilot.noPolicyFound")}</p>
-                )}
-
-                {turn.tools_used && turn.tools_used.length > 0 && (
-                  <div
-                    className="copilot-badges"
-                    aria-label={t("copilot.toolsUsed")}
-                  >
-                    {turn.tools_used.map((tool) => (
-                      <span className="copilot-badge" key={tool} dir="ltr">
-                        {tool}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {turn.policy_citations && turn.policy_citations.length > 0 && (
-                  <div>
-                    <strong className="customer-subtle">
-                      {t("copilot.citations")}
-                    </strong>
-                    <ul className="customer-ai-citations">
-                      {turn.policy_citations.map((citation, index) => (
-                        <li key={`${citation.document}-${index}`} dir="auto">
-                          {citation.document}
-                          {citation.section ? `, ${citation.section}` : ""}
-                          {citation.page !== null
-                            ? `, ${t("recommendations.page")} ${citation.page}`
-                            : ""}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {turn.memories_used && turn.memories_used.length > 0 && (
-                  <div>
-                    <strong className="customer-subtle">
-                      {t("copilot.memoriesUsed")}
-                    </strong>
-                    <ul className="customer-ai-citations">
-                      {turn.memories_used.map((memory, index) => (
-                        <li key={memory.id ?? `${index}-${memory.text}`} dir="auto">
-                          {memory.text}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </li>
+                {promptText}
+              </button>
             );
           })}
-        </ol>
+        </div>
       )}
 
-      {errorKey && (
-        <p className="customer-error" role="alert">
-          {t(errorKey)}
-        </p>
-      )}
-
-      <form className="copilot-form" onSubmit={handleSubmit}>
-        <label htmlFor={`copilot-input-${customerId}`}>
+      <form className="copilot-form le-chat-input-bar" onSubmit={handleSubmit}>
+        <label htmlFor={`copilot-input-${customerId}`} className="sr-only">
           {t("copilot.input.label")}
         </label>
         <textarea
           id={`copilot-input-${customerId}`}
+          rows={1}
           value={question}
           maxLength={2000}
           placeholder={t("copilot.input.placeholder")}
@@ -656,14 +870,13 @@ export function CopilotChat({ customerId, reportDate = null }: Props) {
             }
           }}
         />
-        <div className="workspace-actions">
-          <button
-            type="submit"
-            disabled={sending || question.trim().length === 0}
-          >
-            {sending ? t("copilot.sending") : t("copilot.send")}
-          </button>
-        </div>
+        <button
+          type="submit"
+          className="le-btn-primary"
+          disabled={sending || question.trim().length === 0}
+        >
+          {sending ? t("copilot.sending") : t("copilot.send")}
+        </button>
       </form>
     </section>
   );

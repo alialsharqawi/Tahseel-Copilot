@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -62,6 +63,9 @@ const fieldLabelKeys: Record<MappingTargetField, TranslationKey> = {
   amount: "import.field.paymentAmount",
   sales_rep: "import.field.salesRep",
   payment_terms: "import.field.paymentTerms",
+  phone: "import.field.phone",
+  email: "import.field.email",
+  status: "import.field.status",
 };
 
 const validationFieldKeys = new Map<string, TranslationKey>([
@@ -245,7 +249,12 @@ function ImportWorkspace() {
   const [busy, setBusy] = useState<"preview" | "confirm" | null>(null);
   const [confirmation, setConfirmation] =
     useState<ImportConfirmationResponse | null>(null);
+  const [draggingZone, setDraggingZone] = useState<
+    "receivables" | "payments" | null
+  >(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
+  const receivablesInputRef = useRef<HTMLInputElement>(null);
+  const paymentsInputRef = useRef<HTMLInputElement>(null);
   const shouldFocusStepRef = useRef(false);
   const previewInFlightRef = useRef(false);
   const confirmInFlightRef = useRef(false);
@@ -330,8 +339,64 @@ function ImportWorkspace() {
     setFile(null);
     setPaymentsFile(null);
     setReportDate("");
+    if (receivablesInputRef.current) {
+      receivablesInputRef.current.value = "";
+    }
+    if (paymentsInputRef.current) {
+      paymentsInputRef.current.value = "";
+    }
     resetPreviewState();
     transitionToStep(1);
+  }
+
+  function handleUseToday() {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    resetPreviewState();
+    setReportDate(`${year}-${month}-${day}`);
+  }
+
+  function handleDownloadTemplate() {
+    const headers = [
+      "customer_name",
+      "invoice_number",
+      "invoice_date",
+      "due_date",
+      "invoice_amount",
+      "paid_amount",
+      "payment_date",
+      "sales_rep",
+      "payment_terms",
+      "phone",
+      "email",
+      "status",
+    ].join(",");
+    const sample = [
+      "شركة النيل للتجارة",
+      "INV-2026-001",
+      "2026-11-01",
+      "2026-12-01",
+      "25000",
+      "10000",
+      "2026-11-20",
+      "أحمد سالم",
+      "Net 30",
+      "+201001234567",
+      "accounts@nile-trade.example",
+      "open",
+    ].join(",");
+    const csv = `\uFEFF${headers}\n${sample}\n`;
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "tahseel-receivables-template.csv";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   async function loadPreview(
@@ -840,7 +905,22 @@ function ImportWorkspace() {
       <section className="import-panel" aria-labelledby="import-validation-title">
         <h3 id="import-validation-title">{t("import.validation.title")}</h3>
         <div className="import-validation">
-          <h4 id="import-errors-title">{t("import.validation.errors")}</h4>
+          <div className="policies-subpanel-head">
+            <h4 id="import-errors-title">{t("import.validation.errors")}</h4>
+            {skippableRows.length > 1 && confirmation === null && (
+              <button
+                type="button"
+                className="le-btn-secondary le-btn-sm"
+                disabled={busy !== null}
+                onClick={() => setSkipRows(skippableRows)}
+              >
+                {t("import.validation.skipAllRows").replace(
+                  "{count}",
+                  formatNumber(skippableRows.length, locale),
+                )}
+              </button>
+            )}
+          </div>
           {renderErrors(
             preview.errors,
             skipRows,
@@ -865,7 +945,22 @@ function ImportWorkspace() {
         {preview.payments_file && (
           <div className="import-validation">
             <h4>{t("import.validation.paymentFileTitle")}</h4>
-            <h5>{t("import.validation.errors")}</h5>
+            <div className="policies-subpanel-head">
+              <h5>{t("import.validation.errors")}</h5>
+              {skippablePaymentRows.length > 1 && confirmation === null && (
+                <button
+                  type="button"
+                  className="le-btn-secondary le-btn-sm"
+                  disabled={busy !== null}
+                  onClick={() => setSkipPaymentRows(skippablePaymentRows)}
+                >
+                  {t("import.validation.skipAllPaymentRows").replace(
+                    "{count}",
+                    formatNumber(skippablePaymentRows.length, locale),
+                  )}
+                </button>
+              )}
+            </div>
             {renderErrors(
               preview.payments_file.errors,
               skipPaymentRows,
@@ -924,6 +1019,25 @@ function ImportWorkspace() {
                 </dd>
               </div>
             </dl>
+            <div className="import-next-links">
+              <p className="import-hint">
+                {t("import.confirmation.nextTitle")}
+              </p>
+              <div className="workspace-actions">
+                <Link href="/dashboard" className="le-btn-secondary le-btn-sm">
+                  {t("import.confirmation.goDashboard")}
+                </Link>
+                <Link href="/queue" className="le-btn-secondary le-btn-sm">
+                  {t("import.confirmation.goQueue")}
+                </Link>
+                <Link href="/customers" className="le-btn-secondary le-btn-sm">
+                  {t("import.confirmation.goCustomers")}
+                </Link>
+                <Link href="/policies" className="le-btn-secondary le-btn-sm">
+                  {t("import.confirmation.goPolicies")}
+                </Link>
+              </div>
+            </div>
           </div>
         ) : (
           <>
@@ -1001,11 +1115,17 @@ function ImportWorkspace() {
                     <tr key={row.row}>
                       <th scope="row">{row.row}</th>
                       <td dir="auto">{rowValue(row, "customer_name")}</td>
-                      <td dir="auto">{rowValue(row, "invoice_number")}</td>
                       <td dir="auto">
-                        {formatImportDate(rowValue(row, "due_date"))}
+                        <bdi dir="ltr">{rowValue(row, "invoice_number")}</bdi>
                       </td>
-                      <td dir="auto">{rowValue(row, "invoice_amount")}</td>
+                      <td dir="auto">
+                        <bdi dir="ltr">
+                          {formatImportDate(rowValue(row, "due_date"))}
+                        </bdi>
+                      </td>
+                      <td dir="auto">
+                        <bdi dir="ltr">{rowValue(row, "invoice_amount")}</bdi>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1086,16 +1206,27 @@ function ImportWorkspace() {
 
       <nav className="import-stepper" aria-label={t("import.steps.label")}>
         <ol>
-          {([1, 2, 3, 4] as const).map((stepNumber) => (
-            <li
-              key={stepNumber}
-              aria-current={step === stepNumber ? "step" : undefined}
-              className={step === stepNumber ? "is-current" : undefined}
-            >
-              <span>{formatNumber(stepNumber, locale)}.</span>{" "}
-              {t(stepKeys[stepNumber])}
-            </li>
-          ))}
+          {([1, 2, 3, 4] as const).map((stepNumber) => {
+            const isComplete = stepNumber < step;
+            return (
+              <li
+                key={stepNumber}
+                aria-current={step === stepNumber ? "step" : undefined}
+                className={
+                  step === stepNumber
+                    ? "is-current"
+                    : isComplete
+                      ? "is-complete"
+                      : undefined
+                }
+              >
+                <span>
+                  {isComplete ? "✓" : `${formatNumber(stepNumber, locale)}.`}
+                </span>{" "}
+                {t(stepKeys[stepNumber])}
+              </li>
+            );
+          })}
         </ol>
       </nav>
 
@@ -1148,55 +1279,248 @@ function ImportWorkspace() {
       )}
 
       {step === 1 && (
-        <form className="import-panel import-upload" onSubmit={submitUpload}>
-          <label>
-            <span>{t("import.upload.file")}</span>
-            <input
-              accept=".csv,.xlsx,.xlsm"
-              disabled={busy !== null}
-              required
-              type="file"
-              onChange={(event) => {
-                resetPreviewState();
-                setFile(event.target.files?.[0] ?? null);
-              }}
-            />
-          </label>
-          <p className="import-hint">{t("import.upload.fileHint")}</p>
-          <label>
-            <span>{t("import.upload.paymentsFile")}</span>
-            <input
-              accept=".csv,.xlsx,.xlsm"
-              disabled={busy !== null}
-              type="file"
-              onChange={(event) => {
-                resetPreviewState();
-                setPaymentsFile(event.target.files?.[0] ?? null);
-              }}
-            />
-          </label>
-          <p className="import-hint">
-            {t("import.upload.paymentsFileHint")}
-          </p>
-          <label>
-            <span>{t("import.upload.reportDate")}</span>
-            <input
-              disabled={busy !== null}
-              required
-              type="date"
-              value={reportDate}
-              onChange={(event) => {
-                resetPreviewState();
-                setReportDate(event.target.value);
-              }}
-            />
-          </label>
-          <div className="import-actions">
-            <button type="submit" disabled={busy !== null}>
-              {t("import.action.toMap")}
-            </button>
-          </div>
-        </form>
+        <div className="import-step1-grid">
+          <form
+            className="import-panel import-upload"
+            noValidate
+            onSubmit={submitUpload}
+          >
+            <div className="import-field-block">
+              <label
+                htmlFor="import-receivables-file"
+                className="import-field-label"
+              >
+                {t("import.upload.file")}
+              </label>
+              <div
+                className={`import-dropzone${draggingZone === "receivables" ? " is-dragging" : ""}${file ? " has-file" : ""}`}
+                onClick={(event) => {
+                  if (event.target !== receivablesInputRef.current) {
+                    receivablesInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  if (busy === null) {
+                    setDraggingZone("receivables");
+                  }
+                }}
+                onDragLeave={() => setDraggingZone(null)}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDraggingZone(null);
+                  if (busy !== null) {
+                    return;
+                  }
+                  const dropped = event.dataTransfer.files?.[0] ?? null;
+                  if (dropped) {
+                    resetPreviewState();
+                    setFile(dropped);
+                  }
+                }}
+              >
+                <span className="import-dropzone-prompt">
+                  {t("import.upload.dropPrompt")}
+                </span>
+                <span className="import-hint">{t("import.upload.fileHint")}</span>
+                <input
+                  ref={receivablesInputRef}
+                  id="import-receivables-file"
+                  className="sr-only"
+                  accept=".csv,.xlsx,.xlsm"
+                  disabled={busy !== null}
+                  required
+                  type="file"
+                  onChange={(event) => {
+                    resetPreviewState();
+                    setFile(event.target.files?.[0] ?? null);
+                  }}
+                />
+              </div>
+              {file && (
+                <div className="import-file-chip">
+                  <bdi dir="ltr" className="workspace-code">
+                    {file.name}
+                  </bdi>
+                  <button
+                    type="button"
+                    className="le-btn-secondary le-btn-sm"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      resetPreviewState();
+                      setFile(null);
+                      if (receivablesInputRef.current) {
+                        receivablesInputRef.current.value = "";
+                      }
+                    }}
+                  >
+                    {t("import.upload.clearFile")}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="import-field-block">
+              <label
+                htmlFor="import-payments-file"
+                className="import-field-label"
+              >
+                {t("import.upload.paymentsFile")}
+              </label>
+              <div
+                className={`import-dropzone${draggingZone === "payments" ? " is-dragging" : ""}${paymentsFile ? " has-file" : ""}`}
+                onClick={(event) => {
+                  if (event.target !== paymentsInputRef.current) {
+                    paymentsInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  if (busy === null) {
+                    setDraggingZone("payments");
+                  }
+                }}
+                onDragLeave={() => setDraggingZone(null)}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDraggingZone(null);
+                  if (busy !== null) {
+                    return;
+                  }
+                  const dropped = event.dataTransfer.files?.[0] ?? null;
+                  if (dropped) {
+                    resetPreviewState();
+                    setPaymentsFile(dropped);
+                  }
+                }}
+              >
+                <span className="import-dropzone-prompt">
+                  {t("import.upload.paymentsDropPrompt")}
+                </span>
+                <span className="import-hint">
+                  {t("import.upload.paymentsFileHint")}
+                </span>
+                <input
+                  ref={paymentsInputRef}
+                  id="import-payments-file"
+                  className="sr-only"
+                  accept=".csv,.xlsx,.xlsm"
+                  disabled={busy !== null}
+                  type="file"
+                  onChange={(event) => {
+                    resetPreviewState();
+                    setPaymentsFile(event.target.files?.[0] ?? null);
+                  }}
+                />
+              </div>
+              {paymentsFile && (
+                <div className="import-file-chip">
+                  <bdi dir="ltr" className="workspace-code">
+                    {paymentsFile.name}
+                  </bdi>
+                  <button
+                    type="button"
+                    className="le-btn-secondary le-btn-sm"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      resetPreviewState();
+                      setPaymentsFile(null);
+                      if (paymentsInputRef.current) {
+                        paymentsInputRef.current.value = "";
+                      }
+                    }}
+                  >
+                    {t("import.upload.clearFile")}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="import-field-block">
+              <label
+                htmlFor="import-report-date"
+                className="import-field-label"
+              >
+                {t("import.upload.reportDate")}
+              </label>
+              <div className="import-date-row">
+                <input
+                  id="import-report-date"
+                  disabled={busy !== null}
+                  required
+                  type="date"
+                  lang={locale === "ar" ? "ar" : "en"}
+                  value={reportDate}
+                  onChange={(event) => {
+                    resetPreviewState();
+                    setReportDate(event.target.value);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="le-btn-secondary le-btn-sm"
+                  disabled={busy !== null}
+                  onClick={handleUseToday}
+                >
+                  {t("import.upload.useToday")}
+                </button>
+              </div>
+              <p className="import-hint">
+                {t("import.upload.reportDateHint")}
+              </p>
+            </div>
+
+            <div className="import-upload-actions">
+              <button type="submit" disabled={busy !== null}>
+                {t("import.action.toMap")}
+              </button>
+            </div>
+          </form>
+
+          <aside className="import-panel import-guide-card">
+            <div>
+              <h3>{t("import.guide.title")}</h3>
+              <p className="import-hint">{t("import.guide.subtitle")}</p>
+            </div>
+
+            <div>
+              <h4>{t("import.guide.requiredHeading")}</h4>
+              <div className="import-col-tags">
+                {requiredImportTargets.map((field) => (
+                  <span
+                    key={field}
+                    className="import-col-tag import-col-tag-required"
+                  >
+                    {t(fieldLabelKeys[field])}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h4>{t("import.guide.optionalHeading")}</h4>
+              <div className="import-col-tags">
+                {optionalImportTargets.map((field) => (
+                  <span key={field} className="import-col-tag">
+                    {t(fieldLabelKeys[field])}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <p className="import-hint">{t("import.guide.limits")}</p>
+
+            <div>
+              <button
+                type="button"
+                className="le-btn-secondary le-btn-sm"
+                onClick={handleDownloadTemplate}
+              >
+                {t("import.guide.downloadTemplate")}
+              </button>
+            </div>
+          </aside>
+        </div>
       )}
 
       {step === 2 && (
@@ -1309,6 +1633,7 @@ export default function ImportPage() {
   return (
     <CustomerPageFrame
       title="navigation.import"
+      subtitle="pageSubtitle.import"
       authRequiredMessage="import.authRequired"
     >
       <ImportWorkspace />

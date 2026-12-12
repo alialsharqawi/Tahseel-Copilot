@@ -66,6 +66,7 @@ export default function Home() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [tenantId, setTenantId] = useState("");
+  const [showAdvancedTenant, setShowAdvancedTenant] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loginError, setLoginError] = useState<TranslationKey | null>(null);
 
@@ -83,7 +84,11 @@ export default function Home() {
     try {
       await login({ email, password, tenant_id: tenantId.trim() || undefined });
     } catch (error) {
-      setLoginError(loginErrorKey(error));
+      const nextError = loginErrorKey(error);
+      setLoginError(nextError);
+      if (nextError === "auth.login.error.multiTenant") {
+        setShowAdvancedTenant(true);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -278,27 +283,42 @@ export default function Home() {
                     </button>
                   </div>
                 </div>
-                <div className="auth-field">
-                  <label htmlFor="login-tenant-id">
-                    {t("auth.login.tenantId")}
-                  </label>
-                  <input
-                    aria-describedby="login-tenant-hint"
-                    aria-invalid={
-                      loginError === "auth.login.error.multiTenant" || undefined
-                    }
-                    autoComplete="off"
-                    id="login-tenant-id"
-                    name="tenant_id"
-                    onChange={(event) => setTenantId(event.target.value)}
-                    placeholder={t("auth.login.tenantPlaceholder")}
-                    type="text"
-                    value={tenantId}
-                  />
-                  <span className="auth-field-hint" id="login-tenant-hint">
-                    {t("auth.login.tenantHint")}
-                  </span>
-                </div>
+                <details
+                  className="auth-advanced"
+                  open={
+                    showAdvancedTenant ||
+                    tenantId.trim().length > 0 ||
+                    loginError === "auth.login.error.multiTenant"
+                  }
+                  onToggle={(event) =>
+                    setShowAdvancedTenant(event.currentTarget.open)
+                  }
+                >
+                  <summary className="auth-advanced-summary">
+                    {t("auth.login.advancedToggle")}
+                  </summary>
+                  <div className="auth-field auth-advanced-body">
+                    <label htmlFor="login-tenant-id">
+                      {t("auth.login.tenantId")}
+                    </label>
+                    <input
+                      aria-describedby="login-tenant-hint"
+                      aria-invalid={
+                        loginError === "auth.login.error.multiTenant" || undefined
+                      }
+                      autoComplete="off"
+                      id="login-tenant-id"
+                      name="tenant_id"
+                      onChange={(event) => setTenantId(event.target.value)}
+                      placeholder={t("auth.login.tenantPlaceholder")}
+                      type="text"
+                      value={tenantId}
+                    />
+                    <span className="auth-field-hint" id="login-tenant-hint">
+                      {t("auth.login.tenantHint")}
+                    </span>
+                  </div>
+                </details>
                 {loginError && (
                   <p className="auth-error-alert" role="alert">
                     {t(loginError)}

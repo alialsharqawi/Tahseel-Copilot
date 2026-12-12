@@ -28,10 +28,10 @@ describe("dashboard decimal formatters", () => {
 
   it.each([
     ["500.00", "\u2066500.00\u2069 ج.م."],
-    ["310000.00", "\u2066310.0K\u2069 ج.م."],
-    ["198500000.00", "\u2066198.5M\u2069 ج.م."],
-    ["-1234.56", "\u2066-1.2K\u2069 ج.م."],
-  ])("isolates compact numeric suffix for Arabic currency %s as %s", (value, expected) => {
+    ["310000.00", "\u2066310.0\u2069 ألف ج.م."],
+    ["198500000.00", "\u2066198.5\u2069 مليون ج.م."],
+    ["-1234.56", "\u2066-1.2\u2069 ألف ج.م."],
+  ])("formats compact Arabic currency %s as %s", (value, expected) => {
     expect(formatMoneyCompact(value, "ج.م.")).toBe(expected);
   });
 

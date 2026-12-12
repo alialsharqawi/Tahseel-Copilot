@@ -17,6 +17,12 @@ export type Customer = {
   contact_person: string | null;
   status: CustomerStatus;
   created_at: string;
+  outstanding_balance?: string | null;
+  collectible_overdue?: string | null;
+  disputed_outstanding?: string | null;
+  disputed_invoice_count?: number | null;
+  risk_score?: number | null;
+  risk_level?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
 };
 
 export type RiskFactor = {
@@ -223,6 +229,19 @@ export function parseCustomer(value: unknown): Customer | null {
     return null;
   }
 
+  const outstandingBalance =
+    value.outstanding_balance !== undefined
+      ? parseDecimal(value.outstanding_balance)
+      : undefined;
+  const collectibleOverdue =
+    value.collectible_overdue !== undefined
+      ? parseDecimal(value.collectible_overdue)
+      : undefined;
+  const disputedOutstanding =
+    value.disputed_outstanding !== undefined
+      ? parseDecimal(value.disputed_outstanding)
+      : undefined;
+
   return {
     id: value.id,
     name: value.name,
@@ -240,6 +259,23 @@ export function parseCustomer(value: unknown): Customer | null {
     contact_person: value.contact_person,
     status: value.status,
     created_at: value.created_at,
+    ...(outstandingBalance !== undefined
+      ? { outstanding_balance: outstandingBalance }
+      : {}),
+    ...(collectibleOverdue !== undefined
+      ? { collectible_overdue: collectibleOverdue }
+      : {}),
+    ...(disputedOutstanding !== undefined
+      ? { disputed_outstanding: disputedOutstanding }
+      : {}),
+    ...(typeof value.disputed_invoice_count === "number" &&
+    Number.isInteger(value.disputed_invoice_count)
+      ? { disputed_invoice_count: value.disputed_invoice_count }
+      : {}),
+    ...(typeof value.risk_score === "number" && Number.isInteger(value.risk_score)
+      ? { risk_score: value.risk_score }
+      : {}),
+    ...(isRiskLevel(value.risk_level) ? { risk_level: value.risk_level } : {}),
   };
 }
 

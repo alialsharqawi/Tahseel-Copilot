@@ -192,3 +192,29 @@ def test_settings_require_key_and_validate_retry_values(
     monkeypatch.setenv("LLM_RETRIES", "-1")
     with pytest.raises(LLMConfigurationError, match="cannot be negative"):
         LLMSettings.from_env()
+
+
+def test_complete_omits_openrouter_usage_flag_for_non_openrouter_endpoints() -> None:
+    captured: list[bytes] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        captured.append(request.read())
+        return httpx.Response(200, json=completion("gemini-2.5-flash"))
+
+    client = LLMClient(
+        settings(
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+            default_model="gemini-2.5-flash",
+            fallback_model=None,
+        ),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    result = asyncio.run(
+        client.complete(
+            task="agent",
+            messages=[{"role": "user", "content": "hello"}],
+        )
+    )
+
+    assert result.model == "gemini-2.5-flash"
+    assert b'"usage"' not in captured[0]

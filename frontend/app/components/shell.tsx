@@ -9,6 +9,7 @@ import { useLocale } from "../i18n/locale-provider";
 import type { TranslationKey } from "../i18n/dictionaries";
 import { getNavigationForRole, type Role } from "../navigation";
 import { LanguageSwitcher } from "./language-switcher";
+import { NavIcon } from "./ui/icons";
 
 const roleLabelKeys: Record<Role, TranslationKey> = {
   owner: "auth.role.owner" as TranslationKey,
@@ -19,13 +20,26 @@ const roleLabelKeys: Record<Role, TranslationKey> = {
 type ShellProps = {
   role: Role;
   title: TranslationKey;
+  subtitle?: TranslationKey;
   children: ReactNode;
 };
 
-export function Shell({ role, title, children }: ShellProps) {
+function initialsFromName(name: string | undefined): string {
+  if (!name || !name.trim()) {
+    return "TC";
+  }
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
+}
+
+export function Shell({ role, title, subtitle, children }: ShellProps) {
   const router = useRouter();
   const { locale, t } = useLocale();
   const {
+    user,
     logout,
     sessionExpired = false,
     dismissSessionExpired,
@@ -61,9 +75,30 @@ export function Shell({ role, title, children }: ShellProps) {
       </a>
       <aside className="shell-sidebar">
         <div className="shell-sidebar-header">
-          <div className="shell-logo">
-            {t("brand")}
-            <span className="shell-logo-sub">{t("dashboard.logoSubtitle")}</span>
+          <div className="shell-brand-lockup">
+            <div className="shell-brand-mark" aria-hidden="true">
+              <svg
+                width="19"
+                height="19"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 7h16" />
+                <path d="M4 12h10" />
+                <path d="M4 17h7" />
+                <circle cx="17.5" cy="15.5" r="3.5" />
+              </svg>
+            </div>
+            <div className="shell-logo">
+              {t("brand")}
+              <span className="shell-logo-sub">
+                {t("dashboard.logoSubtitle")}
+              </span>
+            </div>
           </div>
           <button
             type="button"
@@ -97,7 +132,8 @@ export function Shell({ role, title, children }: ShellProps) {
                   }
                   onClick={() => setMobileNavOpen(false)}
                 >
-                  {t(item.label)}
+                  <NavIcon href={item.href} />
+                  <span>{t(item.label)}</span>
                 </Link>
               </li>
             ))}
@@ -112,11 +148,27 @@ export function Shell({ role, title, children }: ShellProps) {
         dir={locale === "ar" ? "rtl" : "ltr"}
       >
         <header className="shell-top">
-          <h1>{t(title)}</h1>
+          <div className="shell-top-heading">
+            <h1>{t(title)}</h1>
+            {subtitle && (
+              <p className="shell-top-subtitle">{t(subtitle)}</p>
+            )}
+          </div>
           <div className="shell-chips">
-            <span className="shell-chip">
-              {t("dashboard.roleChip")} {t(roleLabelKeys[role])}
-            </span>
+            <LanguageSwitcher />
+            <div className="shell-user-card" title={user?.email ?? undefined}>
+              <span className="shell-user-avatar" aria-hidden="true">
+                {initialsFromName(user?.name)}
+              </span>
+              <div className="shell-user-meta">
+                {user?.name && (
+                  <span className="shell-user-name">{user.name}</span>
+                )}
+                <span className="shell-user-role">
+                  {t("dashboard.roleChip")} {t(roleLabelKeys[role])}
+                </span>
+              </div>
+            </div>
             <div className="shell-account-actions">
               <button
                 type="button"
@@ -132,7 +184,6 @@ export function Shell({ role, title, children }: ShellProps) {
                 </p>
               )}
             </div>
-            <LanguageSwitcher />
           </div>
         </header>
         {sessionExpired && (

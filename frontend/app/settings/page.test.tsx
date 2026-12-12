@@ -65,11 +65,13 @@ const settingsResponse = {
     },
     escalation_trigger_days: [30, 60, 90],
     promise_grace_days: 2,
+    timezone: "Africa/Cairo",
     grace_period_days: null,
     reminder_cap: null,
     tone_defaults_by_tier: { strategic: "formal", regular: "friendly" },
   },
   updated_by: ownerId,
+  updated_by_name: "Tariq Mansour",
   updated_at: "2026-12-01T10:00:00Z",
 };
 
@@ -92,6 +94,7 @@ function renderPage() {
 
 beforeEach(() => {
   window.localStorage.clear();
+  window.location.hash = "";
   document.cookie = `tahseel_csrf_token=${csrfToken}; path=/`;
   fetchMock.mockReset();
   mockUsePathname.mockReturnValue("/settings");
@@ -102,6 +105,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  window.location.hash = "";
   document.cookie = "tahseel_csrf_token=; Max-Age=0; path=/";
   vi.unstubAllGlobals();
 });
@@ -226,15 +230,22 @@ describe("SettingsPage", () => {
       ),
     ).toBeTruthy();
 
-    // Create a new user
+    // Create a new user (form opens via "+ Add user" toggle)
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add user" }));
     fireEvent.change(screen.getByLabelText("Full name"), {
       target: { value: "Salma Adel" },
     });
     fireEvent.change(screen.getByLabelText("Email address"), {
       target: { value: "salma@example.test" },
     });
-    fireEvent.change(screen.getByLabelText("Password"), {
+    const createPwInput = screen.getByLabelText("Password") as HTMLInputElement;
+    expect(createPwInput.type).toBe("password");
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(createPwInput.type).toBe("text");
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(createPwInput.type).toBe("password");
+    fireEvent.change(createPwInput, {
       target: { value: "StrongPass123" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Create user" }));
@@ -262,5 +273,254 @@ describe("SettingsPage", () => {
         "Only an Owner or Finance Manager can view or edit credit control settings.",
       ),
     ).toBeTruthy();
+  });
+
+  it("preserves and saves timezone, grace_period_days, urgency multipliers, updates live examples, and rejects blank insufficient history ratio", async () => {
+    let savedBody: Record<string, unknown> | null = null;
+    const responseWithGrace = {
+      ...settingsResponse,
+      settings: {
+        ...settingsResponse.settings,
+        grace_period_days: { strategic: 5, regular: 2 },
+      },
+    };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        return Promise.resolve(jsonResponse({ user: ownerUser }));
+      }
+      if (url === "/bff/settings" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse(responseWithGrace));
+      }
+      if (url === "/bff/settings" && init?.method === "PUT") {
+        savedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return Promise.resolve(jsonResponse(responseWithGrace));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderPage();
+
+    expect(await screen.findByLabelText("Promise grace days")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "System calculation numbers are configured here; policy exceptions and AI reference clauses live in Policies & rules.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByLabelText("Grace period days — Strategic (optional)"),
+    ).toBeNull();
+    expect(
+      screen.getByText(/becomes 'broken' on day 12\./),
+    ).toBeTruthy();
+
+    const saveBtn = screen.getByRole("button", {
+      name: "Save settings",
+    }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+
+    // Add escalation chip with Arabic-Indic digits
+    fireEvent.change(screen.getByPlaceholderText("Add day (e.g. 120)"), {
+      target: { value: "١٢٠" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(
+      (
+        screen.getByLabelText(
+          "Escalation trigger days (comma-separated, strictly increasing)",
+        ) as HTMLInputElement
+      ).value,
+    ).toContain("120");
+
+    // Uncheck "Unlimited (no cap)" to reveal reminder cap numeric inputs
+    fireEvent.click(screen.getByLabelText("Unlimited (no cap)"));
+    const capCountInput = document.getElementById(
+      "reminder-cap-count",
+    ) as HTMLInputElement;
+    const capPeriodInput = document.getElementById(
+      "reminder-cap-period",
+    ) as HTMLInputElement;
+    fireEvent.change(capCountInput, { target: { value: "2" } });
+    fireEvent.change(capPeriodInput, { target: { value: "5" } });
+
+    fireEvent.change(screen.getByLabelText("Promise grace days"), {
+      target: { value: "5" },
+    });
+    expect(
+      screen.getByText(/becomes 'broken' on day 15\./),
+    ).toBeTruthy();
+    expect(saveBtn.disabled).toBe(false);
+
+    const tzSelect = screen.getByLabelText("Company timezone (IANA)") as HTMLSelectElement;
+    expect(tzSelect.value).toBe("Africa/Cairo");
+
+    // Blank insufficient history ratio must fail validation instead of coercing to 0
+    const ratioInput = screen.getByLabelText("Insufficient history ratio (0 to 1)");
+    fireEvent.change(ratioInput, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(
+      await screen.findByText(
+        "Check that all numeric caps, ratios, and grace periods are valid numbers in range.",
+      ),
+    ).toBeTruthy();
+    expect(savedBody).toBeNull();
+
+    // Restore valid ratio, change timezone & urgency multiplier, and save
+    fireEvent.change(ratioInput, { target: { value: "0.4" } });
+    fireEvent.change(tzSelect, { target: { value: "Asia/Riyadh" } });
+    fireEvent.change(screen.getByLabelText("Broken promise multiplier"), {
+      target: { value: "2.5" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    expect(
+      await screen.findByText("Credit control settings saved."),
+    ).toBeTruthy();
+    expect(savedBody).toMatchObject({
+      timezone: "Asia/Riyadh",
+      promise_grace_days: 5,
+      grace_period_days: { strategic: 5, regular: 2 },
+      urgency: expect.objectContaining({
+        broken_promise_multiplier: 2.5,
+        follow_up_interval_days: 7,
+      }),
+    });
+  });
+
+  it("handles 404 defaults notice, rejects whitespace user edits, maps 400 errors, and refreshes session on self-edit", async () => {
+    let authCalls = 0;
+    let shouldFailNextPatch = true;
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/bff/auth/me") {
+        authCalls += 1;
+        return Promise.resolve(jsonResponse({ user: ownerUser }));
+      }
+      if (url === "/bff/settings") {
+        return Promise.resolve(
+          jsonResponse({ detail: "Tenant settings not found." }, 404),
+        );
+      }
+      if (url === "/bff/users" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse([ownerUser]));
+      }
+      if (url === `/bff/users/${ownerId}` && init?.method === "PATCH") {
+        if (shouldFailNextPatch) {
+          shouldFailNextPatch = false;
+          return Promise.resolve(
+            jsonResponse({ detail: "Invalid user fields" }, 400),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse({ ...ownerUser, name: "Tariq Updated" }, 200),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "Default credit-control settings are shown below. Save to persist them for your company.",
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Users & roles" }));
+    expect(await screen.findByText("You")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const nameInput = screen.getAllByLabelText("Full name")[0];
+    fireEvent.change(nameInput, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText("Name and email cannot be blank."),
+    ).toBeTruthy();
+
+    // Trigger 400 from BFF -> mapped to settings.users.error.invalid
+    fireEvent.change(nameInput, { target: { value: "Tariq Updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText(
+        "The user details could not be validated. Check the email and password and try again.",
+      ),
+    ).toBeTruthy();
+
+    // Successful self-edit triggers refreshSession (/bff/auth/me)
+    const callsBeforeSelfEdit = authCalls;
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText(
+        "Your account details were updated and session permissions refreshed.",
+      ),
+    ).toBeTruthy();
+    expect(authCalls).toBeGreaterThan(callsBeforeSelfEdit);
+  });
+
+  it("supports #users hash, Cairo timezone suggestion, and unsaved tab-switch guard", async () => {
+    window.location.hash = "#users";
+
+    const utcSettingsResponse = {
+      ...settingsResponse,
+      settings: {
+        ...settingsResponse.settings,
+        timezone: "UTC",
+      },
+    };
+
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/bff/auth/me")) {
+        return jsonResponse({ user: ownerUser });
+      }
+      if (url === "/bff/settings") {
+        return jsonResponse(utcSettingsResponse);
+      }
+      if (url === "/bff/users") {
+        return jsonResponse([ownerUser]);
+      }
+      return jsonResponse({ detail: "Not found" }, 404);
+    });
+
+    renderPage();
+
+    // #users hash activates Users tab immediately
+    expect(
+      await screen.findByRole("button", { name: "+ Add user" }),
+    ).toBeTruthy();
+
+    // Switch to Credit tab (clean, so warning does not show)
+    fireEvent.click(
+      screen.getByRole("tab", { name: "Credit control settings" }),
+    );
+    expect(
+      screen.queryByText(
+        "You have unsaved credit-control changes. Switch tabs anyway?",
+      ),
+    ).toBeNull();
+
+    // UTC triggers one-click Cairo suggestion
+    const cairoBtn = await screen.findByRole("button", {
+      name: "Use Cairo (UTC+2)",
+    });
+    fireEvent.click(cairoBtn);
+    expect(
+      (screen.getByLabelText("Company timezone (IANA)") as HTMLSelectElement)
+        .value,
+    ).toBe("Africa/Cairo");
+
+    // Switching back to Users tab while dirty shows inline guard banner
+    fireEvent.click(screen.getByRole("tab", { name: "Users & roles" }));
+    expect(
+      screen.getByText(
+        "You have unsaved credit-control changes. Switch tabs anyway?",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Switch tab anyway" }));
+    expect(
+      await screen.findByRole("button", { name: "+ Add user" }),
+    ).toBeTruthy();
+
+    window.location.hash = "";
   });
 });

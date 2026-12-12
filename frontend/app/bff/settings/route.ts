@@ -17,6 +17,7 @@ const ALLOWED_TOP_LEVEL_FIELDS = new Set([
   "urgency",
   "escalation_trigger_days",
   "promise_grace_days",
+  "timezone",
   "grace_period_days",
   "reminder_cap",
   "tone_defaults_by_tier",
@@ -39,6 +40,13 @@ const URGENCY_FIELDS = new Set([
   "no_contact_multiplier",
   "follow_up_interval_days",
   "default_multiplier",
+]);
+
+const URGENCY_DAY_FIELDS = new Set([
+  "broken_promise_window_days",
+  "escalation_crossing_window_days",
+  "upcoming_promise_window_days",
+  "follow_up_interval_days",
 ]);
 
 const VALID_TONES = new Set(["formal", "friendly", "firm"]);
@@ -153,13 +161,26 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   }
 
   if ("urgency" in body) {
-    const urgency = validateNumberRecord(
-      body.urgency,
-      URGENCY_FIELDS,
-      (val) => isFiniteNumber(val) && val > 0,
-    );
-    if (!urgency) {
+    if (!isPlainObject(body.urgency)) {
       return bffErrorResponse("Invalid urgency settings", 400);
+    }
+    const urgencyKeys = Object.keys(body.urgency);
+    if (urgencyKeys.length !== URGENCY_FIELDS.size) {
+      return bffErrorResponse("Invalid urgency settings", 400);
+    }
+    const urgency: Record<string, number> = {};
+    for (const key of urgencyKeys) {
+      if (!URGENCY_FIELDS.has(key)) {
+        return bffErrorResponse("Invalid urgency settings", 400);
+      }
+      const val = body.urgency[key];
+      const valid = URGENCY_DAY_FIELDS.has(key)
+        ? isPositiveInt(val)
+        : isFiniteNumber(val) && val > 0;
+      if (!valid) {
+        return bffErrorResponse("Invalid urgency settings", 400);
+      }
+      urgency[key] = val as number;
     }
     sanitized.urgency = urgency;
   }
@@ -180,6 +201,17 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
       return bffErrorResponse("Invalid promise_grace_days", 400);
     }
     sanitized.promise_grace_days = body.promise_grace_days;
+  }
+
+  if ("timezone" in body) {
+    if (typeof body.timezone !== "string") {
+      return bffErrorResponse("Invalid timezone", 400);
+    }
+    const trimmedTz = body.timezone.trim();
+    if (!trimmedTz || trimmedTz.length > 64 || /\s/.test(trimmedTz)) {
+      return bffErrorResponse("Invalid timezone", 400);
+    }
+    sanitized.timezone = trimmedTz;
   }
 
   if ("grace_period_days" in body) {

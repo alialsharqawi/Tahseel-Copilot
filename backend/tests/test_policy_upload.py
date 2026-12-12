@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from auth.dependencies import AuthenticatedUser, get_current_user, get_tenant_access
 from auth.permissions import Role
-from db.models import Document, DocumentChunk
+from db.models import AuditLog, Document, DocumentChunk
 from db.session import get_db
 from main import app
 from services.embeddings import (
@@ -55,26 +55,41 @@ class FakeTenantAccess:
         self.tenant_id = tenant_id
         self.documents: list[SimpleNamespace] = []
         self.chunks: list[SimpleNamespace] = []
+        self.audit_logs: list[SimpleNamespace] = []
         self.fail_on_chunk_insert = False
+
+    def get(self, model: type, record_id: object) -> SimpleNamespace | None:
+        if model is Document:
+            for doc in self.documents:
+                if getattr(doc, "id", None) == record_id:
+                    return doc
+        return None
 
     def list(self, model: type, *conditions) -> list[SimpleNamespace]:
         if model is Document:
             return list(self.documents)
+        if model is DocumentChunk:
+            return list(self.chunks)
         return []
 
     def insert(self, model: type, values: dict[str, object]) -> SimpleNamespace:
         if model is DocumentChunk and self.fail_on_chunk_insert:
             raise SQLAlchemyError("synthetic database failure")
         record = SimpleNamespace(**values, tenant_id=self.tenant_id)
+        if getattr(record, "id", None) is None:
+            record.id = uuid4()
         if model is Document:
             self.documents.append(record)
         elif model is DocumentChunk:
             self.chunks.append(record)
+        elif model is AuditLog:
+            self.audit_logs.append(record)
         return record
 
     def clear_pending_records(self) -> None:
         self.documents.clear()
         self.chunks.clear()
+        self.audit_logs.clear()
 
 
 class FakeEmbeddings:
@@ -134,6 +149,10 @@ def test_upload_stores_bilingual_chunks_and_tenant_metadata(
     assert body["tenant_id"] == str(user.tenant_id)
     assert body["type"] == "payment_terms"
     assert body["chunk_count"] == len(access.chunks)
+    assert any("§4.1" in section for section in body["sections"])
+    assert len(access.audit_logs) == 1
+    assert access.audit_logs[0].action == "document.upload"
+    assert access.audit_logs[0].entity_type == "document"
     assert db.commits == 1
     assert db.rollbacks == 0
     assert len(access.documents) == 1
@@ -375,3 +394,39 @@ def test_duplicate_unique_constraint_rolls_back_and_removes_uploaded_source(
     assert access.documents == []
     assert access.chunks == []
     assert list(tmp_path.rglob("*.*")) == []
+
+
+def test_get_policy_document_chunks_returns_passages_and_enforces_rbac_and_404(
+    policy_upload: tuple[TestClient, FakeTenantAccess, FakeDatabase, AuthenticatedUser],
+) -> None:
+    client, access, _db, manager = policy_upload
+    source = POLICY_FILE.read_bytes()
+    uploaded = client.post(
+        "/api/v1/documents",
+        files={"file": (POLICY_FILE.name, source, "text/markdown")},
+        data={"document_type": "payment_terms"},
+    )
+    assert uploaded.status_code == 201
+    doc_id = uploaded.json()["id"]
+
+    res = client.get(f"/api/v1/documents/{doc_id}/chunks")
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["document_id"] == doc_id
+    assert payload["document_name"] == POLICY_FILE.name
+    assert len(payload["chunks"]) == len(access.chunks)
+    assert all(chunk["text"] for chunk in payload["chunks"])
+
+    missing = client.get(f"/api/v1/documents/{uuid4()}/chunks")
+    assert missing.status_code == 404
+
+    collector = AuthenticatedUser(
+        id=uuid4(),
+        tenant_id=manager.tenant_id,
+        name="Synthetic Collector",
+        email="collector@example.test",
+        role=Role.COLLECTOR,
+    )
+    app.dependency_overrides[get_current_user] = lambda: collector
+    forbidden = client.get(f"/api/v1/documents/{doc_id}/chunks")
+    assert forbidden.status_code == 403

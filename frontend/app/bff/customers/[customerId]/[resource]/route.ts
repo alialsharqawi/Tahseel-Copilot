@@ -65,9 +65,15 @@ export async function GET(
     return routeError("Invalid customer resource", 404);
   }
 
+  const liveSuffix =
+    route.resource === "risk" &&
+    request.nextUrl.searchParams.get("live") !== "false"
+      ? "?live=true"
+      : "";
+
   return proxyCustomerRequest(
     request,
-    `/api/v1/customers/${route.customerId}/${route.resource}`,
+    `/api/v1/customers/${route.customerId}/${route.resource}${liveSuffix}`,
     "GET",
   );
 }

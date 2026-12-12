@@ -873,4 +873,74 @@ describe("ImportPage", () => {
       ),
     ).toBeTruthy();
   });
+
+  it("supports Use today button, optional phone/email/status fields, Skip all invalid rows, and post-import next links", async () => {
+    const multiErrorValidated = {
+      ...validatedPreview,
+      valid_rows: 1,
+      error_rows: 2,
+      errors: [
+        { row: 2, field: "due_date", reason: "Required value is missing." },
+        {
+          row: 4,
+          field: "invoice_amount",
+          reason:
+            "Invoice amount must be positive with at most two fractional digits.",
+        },
+      ],
+    };
+    previewResponses = [initialPreview, multiErrorValidated];
+    renderImportPage();
+
+    const fileInput = await screen.findByLabelText("Receivables file");
+    fireEvent.change(fileInput, {
+      target: { files: [new File([""], "arabic.csv", { type: "text/csv" })] },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Use today" }));
+    const dateInput = screen.getByLabelText("Report date") as HTMLInputElement;
+    expect(dateInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    fireEvent.submit(fileInput.closest("form") as HTMLFormElement);
+    await screen.findByRole("heading", { name: "Map columns" });
+
+    // Optional phone, email, and status targets are available
+    const memoSelect = screen.getByLabelText(
+      "Tahseel field for Memo",
+    ) as HTMLSelectElement;
+    const optionValues = Array.from(memoSelect.options).map((o) => o.value);
+    expect(optionValues).toEqual(
+      expect.arrayContaining(["phone", "email", "status"]),
+    );
+
+    fireEvent.change(
+      screen.getByLabelText("Tahseel field for Unrecognized Amount"),
+      { target: { value: "invoice_amount" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Validate mapping" }));
+    await screen.findByRole("heading", { name: "Validate" });
+
+    // Skip all 2 invalid rows with a single click
+    fireEvent.click(
+      screen.getByRole("button", { name: "Skip all invalid rows (2)" }),
+    );
+    const previewBtn = screen.getByRole("button", {
+      name: "Review preview",
+    }) as HTMLButtonElement;
+    expect(previewBtn.disabled).toBe(false);
+
+    fireEvent.click(previewBtn);
+    await screen.findByRole("heading", { name: "Preview" });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and import" }));
+    await screen.findByRole("heading", { name: "Import complete" });
+
+    expect(
+      screen.getByRole("link", { name: "Open Executive Dashboard" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Open Collection Queue" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Browse Customers" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Upload Policies" })).toBeTruthy();
+  });
 });
